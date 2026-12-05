@@ -115,10 +115,12 @@ class AttributeCompletenessCheckTest {
             "INSERT INTO buildings (height, name, raw) VALUES (0, '', x'')",
             "INSERT INTO buildings (height, name, raw) VALUES (NULL, ' ', NULL)",
             "INSERT INTO buildings (height, name, raw) VALUES (12.5, 'NULL', x'01')",
-            "INSERT INTO buildings (height, name, raw) VALUES (7, NULL, NULL)");
-    assertValue(run(gpkg, "height"), "0.75", "4", "3");
-    assertValue(run(gpkg, "name"), "0.5", "4", "2");
-    assertValue(run(gpkg, "raw"), "0.5", "4", "2");
+            "INSERT INTO buildings (height, name, raw) VALUES (7, NULL, NULL)",
+            "INSERT INTO buildings (height, name, raw) VALUES (x'', x'', zeroblob(0))");
+    // binary values are present, also empty ones and in columns not declared BLOB
+    assertValue(run(gpkg, "height"), "0.8", "5", "4");
+    assertValue(run(gpkg, "name"), "0.6", "5", "3");
+    assertValue(run(gpkg, "raw"), "0.6", "5", "3");
   }
 
   @Test

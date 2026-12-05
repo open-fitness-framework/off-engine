@@ -174,7 +174,8 @@ class SchemaConformityCheckTest {
                 + " x'01', '12')",
             "INSERT INTO buildings (id, height, name) VALUES (2, NULL, NULL)",
             "INSERT INTO buildings (id, height, name, code, free) VALUES (3, 'x', 4, 12, 12)",
-            "INSERT INTO buildings (id, free) VALUES (4, 'text')");
+            "INSERT INTO buildings (id, free) VALUES (4, 'text')",
+            "INSERT INTO buildings (id, free, name) VALUES (5, x'0102', zeroblob(1000000))");
     String schema =
         "{\"type\":\"object\",\"required\":[\"id\"],\"properties\":{\"id\":{\"type\":"
             + "\"integer\"},\"height\":{\"type\":\"number\"},\"name\":{\"type\":\"string\"},"
