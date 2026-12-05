@@ -34,7 +34,7 @@
 - [ ] AC-6: Given stderr output, then up to 64 KiB of it go to the engine log, and nothing of it to the report.
 
 **Declaration and registry**
-- [ ] AC-7: Given a configured external-checks directory, when the engine starts, then every subdirectory with a `check.json` is read as one external check: `id`, `version`, `protocol`, `definitions` (`ArtifactRef`s), `command` (non-empty argument list) and optional `timeoutSeconds`; a declaration that does not validate fails startup with `INVALID_DECLARATION` naming the directory.
+- [ ] AC-7: Given a configured external-checks directory, when the engine starts, then every subdirectory with a `check.json` is read as one external check: `id` (an absolute URI, otherwise `INVALID_CHECK` as in PROJ-6 AC-23), `version`, `protocol`, `definitions` (`ArtifactRef`s), `command` (non-empty argument list) and optional `timeoutSeconds`; a declaration that does not validate fails startup with `INVALID_DECLARATION` naming the directory.
 - [ ] AC-8: Given a declaration, then its definition documents are read from `definitions/` in its directory and verified against the declared digests (`DEFINITION_NOT_FOUND`, `DEFINITION_DIGEST_MISMATCH`); a protocol the OFE does not speak fails with `UNSUPPORTED_PROTOCOL`; a first `command` element that is neither on the fixed `PATH` nor an executable file relative to the check directory fails with `COMMAND_NOT_FOUND`; no check is executed at startup.
 - [ ] AC-9: Given `command`, then it is executed as an argument list without a shell; arguments are passed unchanged; nothing in the declaration or request is interpreted by a shell.
 - [ ] AC-10: Given external checks, then they are part of the registry like Java checks: matched by exact `ArtifactRef`, included in the registry digest, `DUPLICATE_CHECK` with any other check, and listed by `ofe checks list` with source `external: <directory>`.
@@ -49,7 +49,7 @@
 - [ ] AC-17: Given the CLI, then external checks run locally under these controls with the user's network; `ofe checks list` marks them as external.
 
 **Python reference check**
-- [ ] AC-18: Given `checks/python-attribute-completeness/` (uv project with `check.py`, `check.json`, `definitions/`), then it speaks protocol v1, implements the attribute completeness definition of PROJ-9 for single-file CSV and GeoPackage with exactly PROJ-9's rules and limitation codes, and uses only the Python standard library at runtime (`csv`, `sqlite3` opened read-only, `decimal`).
+- [ ] AC-18: Given `checks/python-attribute-completeness/` (uv project with `check.py`, `check.json`, `definitions/`), then its check id is `https://open-fitness-framework.org/ofe/checks/python-attribute-completeness`, it speaks protocol v1, implements the attribute completeness definition of PROJ-9 for single-file CSV and GeoPackage with exactly PROJ-9's rules and limitation codes, and uses only the Python standard library at runtime (`csv`, `sqlite3` opened read-only, `decimal`).
 - [ ] AC-19: Given the image, then it contains the check at `/opt/ofe/checks/python-attribute-completeness`, and the default configuration does not register it; enabling it requires pointing the external-checks directory there and listing the Java completeness check in `checks.disable`.
 - [ ] AC-20: Given the parity fixture set (PROJ-10 buildings as CSV and GeoPackage; 2 of 3 present; zero records; missing column; empty strings; whitespace-only values; an unreadable file; an ambiguous GeoPackage; a directory snapshot), when the Java check and the Python check (through the real launcher and protocol) run on each, then their results are identical: status, value string, details and limitation codes.
 - [ ] AC-21: Given the Python check's own tests, then `pytest` runs via uv in CI, and a protocol test runs the check from the OFE's side.
@@ -72,6 +72,7 @@
 - [ ] _none_
 
 ## Product Decisions
+- External check ids are absolute URIs like Java check ids (PROJ-6 AC-23, #35); the reference check is `https://open-fitness-framework.org/ofe/checks/python-attribute-completeness` (2026-12-05).
 - Protocol v1: one JSON request on stdin, one JSON response on stdout, data and evidence passed as paths; exit 0 means "response present"; the response is exactly the PROJ-6 result model (2026-12-05).
 - The protocol, request, response and declaration are one versioned JSON Schema artifact (`…/ofe/check-protocol/v1`) (2026-12-05).
 - External checks are declared by `check.json` in their own directory, run as argument lists without a shell, and join the registry under the same rules as Java checks; they are never run at startup (2026-12-05).
