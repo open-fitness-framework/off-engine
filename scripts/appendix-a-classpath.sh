@@ -5,8 +5,8 @@
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OFE_JAR="$ROOT/off-engine-cli/target/ofe.jar"
 E2E_CLASSES="$ROOT/off-engine-e2e/target/test-classes"
-CORE_TESTS="$(ls "$ROOT"/off-engine-core/target/off-engine-core-*-tests.jar 2>/dev/null | head -n 1)"
-CHECKS_TESTS="$(ls "$ROOT"/off-engine-checks/target/off-engine-checks-*-tests.jar 2>/dev/null | head -n 1)"
+CORE_TESTS="$(ls "$ROOT"/off-engine-core/target/off-engine-core-*-tests.jar 2>/dev/null | head -n 1 || true)"
+CHECKS_TESTS="$(ls "$ROOT"/off-engine-checks/target/off-engine-checks-*-tests.jar 2>/dev/null | head -n 1 || true)"
 
 if [ ! -f "$OFE_JAR" ] || [ ! -d "$E2E_CLASSES/org" ] || [ -z "$CORE_TESTS" ] || [ -z "$CHECKS_TESTS" ]; then
   echo "The build output is missing. Build first, from the repository root:" >&2

@@ -23,7 +23,8 @@ Follows off-core's API guide:
 
 ## CLI (`ofe`)
 
-- Commands: `bind`, `verify-binding`, `assess`, `keys generate|rotate|export-jwks`, `publish`, `serve`, `runner`, `version`.
+- Commands: `bind`, `verify-binding`, `assess`, `keys generate|rotate|export-jwks`, `publish`, `serve`, `runner`, `version`, `conformance info|sign` (PROJ-10).
+- **`conformance`:** the adapter of the off-conformance suite (adapter protocol version 1, class `core-issuer`). It follows that protocol, not the rules below: results only in `--out` (JCS for `info`, the compact JWS without newline for `sign`), nothing on stdout, exit `2` for a malformed case (missing input, input not in the index, digest mismatch), `3` for an internal error.
 - **Output:** results to stdout or to `--out <file>`; diagnostics and logs to stderr, never parsed.
 - **Format:** human-readable by default; `--json` gives one JSON document (JCS for artifacts such as bindings). `assess` writes the compact JWS by default; `--decoded` prints the readable payload.
 - **Exit codes:**
