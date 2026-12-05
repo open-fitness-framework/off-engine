@@ -14,7 +14,7 @@ Next free ID: PROJ-18
 | PROJ-6 | Check SPI, definition registry, in-process plug-ins, result validation, crashes and unexecuted statements | Product | Approved | [PROJ-6-check-spi-registry](PROJ-6-check-spi-registry/) |
 | PROJ-7 | Assessment orders (incl. profiles), report building and signing (`assess`) | Product | Approved | [PROJ-7-orders-reports-assess](PROJ-7-orders-reports-assess/) |
 | PROJ-8 | Evidence: evidence items, evidence store, size limits | Product | Approved | [PROJ-8-evidence](PROJ-8-evidence/) |
-| PROJ-9 | Schema conformity and attribute completeness checks with definitions, hardened parsers, forbidden-apis | Product | In Progress | [PROJ-9-first-checks](PROJ-9-first-checks/) |
+| PROJ-9 | Schema conformity and attribute completeness checks with definitions, hardened parsers, forbidden-apis | Product | Approved | [PROJ-9-first-checks](PROJ-9-first-checks/) |
 | PROJ-10 | Spec example end to end (Appendix A, evaluator FIT / NOT_FIT) and off-conformance issuer adapter | Product | Planned | [PROJ-10-appendix-a-e2e-conformance](PROJ-10-appendix-a-e2e-conformance/) |
 | PROJ-11 | External check protocol v1 and Python reference check | Product | Planned | [PROJ-11-external-check-protocol](PROJ-11-external-check-protocol/) |
 | PROJ-12 | Snapshot downloads: HTTPS file list, SSRF controls, private-host allowlist, binding check | Product | Approved | [PROJ-12-snapshot-downloads](PROJ-12-snapshot-downloads/) |
