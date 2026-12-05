@@ -25,7 +25,7 @@
 ## Acceptance Criteria
 
 **Check SPI (`off-engine-spi`)**
-- [ ] AC-1: Given the SPI, then a check declares its own id and version and a non-empty set of exact definition `ArtifactRef`s (id and digest) it implements, and its execution method receives a read-only context with: the snapshot root (file or directory), for directories the list of files it may read (relative paths, supplied by the caller), the statement's validated `parameters`, the definition document, an optional check configuration (JSON object), an empty output directory for evidence files, and a deadline.
+- [ ] AC-1: Given the SPI, then a check declares its own id (an absolute URI, which reports use as the tool id in `assessment.tools`, OFF 0.3 §6.2) and version and a non-empty set of exact definition `ArtifactRef`s (id and digest) it implements, and its execution method receives a read-only context with: the snapshot root (file or directory), for directories the list of files it may read (relative paths, supplied by the caller), the statement's validated `parameters`, the definition document, an optional check configuration (JSON object), an empty output directory for evidence files, and a deadline.
 - [ ] AC-2: Given the SPI, then a check returns only a result: for a test an EARL outcome (`passed`, `failed`, `cantTell`, `inapplicable`, `untested`) with an optional reason; for a measurement an `executionStatus` with a typed value only for `completed`; plus optional `details` (JSON object), evidence files (relative path in the output directory, media type, role from §6.4) and `limitations` (strings). It cannot set the record `id`, `definition`, `parameters` or `assertedBy`.
 - [ ] AC-3: Given the SPI types, then they reuse off-core's model types (`ArtifactRef`, `AssertionDefinition`, `JsonObject`, `TypedValue`, outcome and execution status enums) instead of defining parallel ones, and a check may additionally supply an off-core `DefinitionPlugin` for definition-specific consistency rules; the registry keeps it with the check, and PROJ-7 runs it on the final report (PROJ-6 does not, because it needs report data).
 
@@ -53,6 +53,7 @@
 - [ ] AC-20: Given any replaced record (AC-15 to AC-19), then no `earl:failed` is ever produced, the limitation text contains only the code and a fixed short English text, and neither exception messages nor check output appear in the record; the engine log records the cause (exception class, violation codes) without record contents.
 - [ ] AC-21: Given one failing statement in an order, then all other statements still run and produce their records.
 - [ ] AC-22: Given the test checks shipped in test scope (crashing, hanging, invalid-output, evidence-outside-directory, wrong-kind), then every row of AC-15 to AC-19 is covered by a test, and none of these checks is part of the shipped registry.
+- [ ] AC-23: Given a check whose id is not an absolute URI (built-in, plug-in JAR or external check), when the engine starts, then startup fails with code `INVALID_CHECK` naming the check and its source; the SPI Javadoc's examples use absolute URIs (e.g. `https://example.org/checks/topology`).
 
 ## Edge Cases
 - EC-1: A Java check ignores the deadline → its thread is abandoned, the record is written as `CHECK_TIMEOUT`, the job finishes; the abandoned thread is not waited for. Process isolation is the runner's job (PROJ-14).
@@ -65,7 +66,7 @@
 - EC-8: A check writes evidence files it does not reference → they are discarded at the end of the statement.
 
 ## Technical Requirements (optional)
-- SPI in `off-engine-spi`; registry and execution API in `off-engine-core`; all codes of our own (`DEFINITION_DIGEST_MISMATCH`, `DEFINITION_NOT_FOUND`, `DUPLICATE_CHECK`, `PLUGIN_LOAD_FAILED`, `CHECK_FAILED`, `CHECK_TIMEOUT`, `CHECK_OUTPUT_INVALID`, `NO_CHECK`) in one documented enum.
+- SPI in `off-engine-spi`; registry and execution API in `off-engine-core`; all codes of our own (`DEFINITION_DIGEST_MISMATCH`, `DEFINITION_NOT_FOUND`, `DUPLICATE_CHECK`, `INVALID_CHECK`, `PLUGIN_LOAD_FAILED`, `CHECK_FAILED`, `CHECK_TIMEOUT`, `CHECK_OUTPUT_INVALID`, `NO_CHECK`) in one documented enum.
 - Javadoc of the SPI states every rule of AC-1 to AC-3 and the failure mapping, so that a plug-in author can work from the Javadoc alone.
 - No network, no clock (the deadline is passed in), no global mutable state in the SPI and the registry.
 
@@ -73,6 +74,7 @@
 - [ ] _none_
 
 ## Product Decisions
+- Revision after the factory's question in #35 (2026-12-05): check ids must be absolute URIs (AC-1, AC-23), because reports list checks as tools and OFF 0.3 §6.2 requires tool ids to be absolute URIs. Wrapping other ids (`urn:x-ofe-check:…`) or mapping them into the OFF namespace was rejected: identifiers should be chosen by the check's author and must not suggest that OFF endorses third-party checks.
 - The OFE has its own check SPI that produces results; off-core's `DefinitionPlugin` stays the validation SPI and can be supplied by a check in addition (2026-12-05).
 - Revision after the factory's question in #28 (2026-12-05): off-core 0.1.0 runs a `DefinitionPlugin` only through `SupportedDefinitions.checkRecord(record, ReportContext)`, which needs the report's subject, assessment and evidence items; the execution API has none of them. PROJ-6 therefore runs only the generic record checks and the evidence file rules; the plug-in check runs once in PROJ-7 on the final report, with the same `CHECK_OUTPUT_INVALID` replacement (option B). Provisional report data (option A) was rejected: a plug-in should judge real data, and PROJ-7 would have to repeat the check anyway.
 - Reuse off-core's model types in the SPI; `off-engine-spi` therefore depends on off-core, which plug-in authors need anyway (2026-12-05).

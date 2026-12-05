@@ -59,6 +59,7 @@
 **Hardening**
 - [ ] AC-24: Given the build, then forbidden-apis rules fail it if `off-engine-checks` uses `java.net`, sockets, `HttpClient`, `URL.openConnection`, `ProcessBuilder` or `Runtime.exec`.
 - [ ] AC-25: Given a GeoPackage that tries to load an extension or attach another database (e.g. through triggers or views), when a check reads it, then nothing is loaded or attached and the check returns its normal result or `UNREADABLE_DATASET`.
+- [ ] AC-26: Given `ofe checks list`, then the schema conformity check has the id `https://open-fitness-framework.org/ofe/checks/schema-conformity` and the attribute completeness check `https://open-fitness-framework.org/ofe/checks/attribute-completeness`, each with the engine's version, and these ids appear in `assessment.tools` of reports that used them.
 
 ## Edge Cases
 - EC-1: CSV with duplicate header names → `UNREADABLE_DATASET`, because columns would be ambiguous.
@@ -78,6 +79,7 @@
 - [ ] _none_
 
 ## Product Decisions
+- The two checks have the ids `https://open-fitness-framework.org/ofe/checks/schema-conformity` and `…/attribute-completeness` (AC-26): check ids are absolute URIs since #35, because they become tool ids in reports (2026-12-05).
 - The OFE publishes its own definitions under `https://open-fitness-framework.org/defs/…`; off-core's `example.org` fixtures are only declared in a test configuration, so PROJ-10 can run off-core's Appendix A profile unchanged (2026-12-05).
 - Single-file snapshots only, no dataset selection parameter: choosing tables or files belongs with scope and coverage (2026-12-05).
 - Unsupported input (directory, other format, ambiguous GeoPackage) is `untested`/`notExecuted`: the check did not assess anything; unreadable data is `cantTell`/`error`; never `failed` (2026-12-05).
