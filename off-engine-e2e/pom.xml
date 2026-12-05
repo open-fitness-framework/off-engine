@@ -18,6 +18,47 @@
   </properties>
 
   <dependencies>
+    <!--
+      Appendix A end to end (PROJ-10): off-core verifies and evaluates the reports of the runnable
+      JAR (off-engine-cli/target/ofe.jar, started as a separate process); the test JARs bring the
+      PROJ-9 test configuration and the Appendix A profile A.1; sqlite-jdbc writes the fixtures.
+    -->
+    <dependency>
+      <groupId>org.open-fitness-framework</groupId>
+      <artifactId>off-core</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.open-fitness-framework</groupId>
+      <artifactId>off-engine-checks</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.open-fitness-framework</groupId>
+      <artifactId>off-engine-checks</artifactId>
+      <version>${project.version}</version>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.open-fitness-framework</groupId>
+      <artifactId>off-engine-core</artifactId>
+      <version>${project.version}</version>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.open-fitness-framework</groupId>
+      <artifactId>off-engine-cli</artifactId>
+      <version>${project.version}</version>
+      <!-- only for the build order: the test runs the module's runnable JAR, never its classes -->
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.xerial</groupId>
+      <artifactId>sqlite-jdbc</artifactId>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>com.networknt</groupId>
       <artifactId>json-schema-validator</artifactId>
@@ -45,6 +86,40 @@
     </dependency>
   </dependencies>
 
+  <build>
+    <plugins>
+      <!--
+        The Appendix A end-to-end test (PROJ-10) starts the runnable JAR of off-engine-cli as a
+        separate process, so it runs after packaging (failsafe), in every full build; it needs no
+        BASE_URL.
+      -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-failsafe-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>appendix-a</id>
+            <goals>
+              <goal>integration-test</goal>
+              <goal>verify</goal>
+            </goals>
+            <configuration>
+              <includes>
+                <include>**/AppendixA*IT.java</include>
+              </includes>
+              <failIfNoTests>true</failIfNoTests>
+              <reportsDirectory>${project.build.directory}/failsafe-reports-appendix-a</reportsDirectory>
+              <summaryFile>${project.build.directory}/failsafe-reports-appendix-a/failsafe-summary.xml</summaryFile>
+              <systemPropertyVariables>
+                <ofe.jar>${project.basedir}/../off-engine-cli/target/ofe.jar</ofe.jar>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+
   <profiles>
     <!--
       The E2E tests (*E2EIT) need a running OFE. They run only when BASE_URL is set, e.g. by the
@@ -62,18 +137,19 @@
           <plugin>
             <groupId>org.apache.maven.plugins</groupId>
             <artifactId>maven-failsafe-plugin</artifactId>
-            <configuration>
-              <includes>
-                <include>**/*E2EIT.java</include>
-              </includes>
-              <failIfNoTests>true</failIfNoTests>
-            </configuration>
             <executions>
               <execution>
+                <id>e2e</id>
                 <goals>
                   <goal>integration-test</goal>
                   <goal>verify</goal>
                 </goals>
+                <configuration>
+                  <includes>
+                    <include>**/*E2EIT.java</include>
+                  </includes>
+                  <failIfNoTests>true</failIfNoTests>
+                </configuration>
               </execution>
             </executions>
           </plugin>

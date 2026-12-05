@@ -1,0 +1,28 @@
+{
+  "artifacts": [
+    {
+      "id": "https://schemas.example.org/buildings/2.1",
+      "digest": {
+        "algorithm": "sha-256",
+        "value": "64f76777f613198851591db93ce62b916c84226e8ff14634678a12dc6f0fb96a"
+      },
+      "path": "buildings-2.1.schema.json"
+    },
+    {
+      "id": "https://profiles.example.org/building-heights",
+      "digest": {
+        "algorithm": "sha-256",
+        "value": "1b0c1b666887d8953e004f7c790c7f04e1fd86c00a9035cbac55079eb878832d"
+      },
+      "path": "profile-0.98.json"
+    },
+    {
+      "id": "https://profiles.example.org/building-heights",
+      "digest": {
+        "algorithm": "sha-256",
+        "value": "1fea44465ed9ae8ab16bb525f1d0d95c0d73608d653b3a0ddb89f326b40108cf"
+      },
+      "path": "profile-0.995.json"
+    }
+  ]
+}

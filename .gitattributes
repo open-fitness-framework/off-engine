@@ -9,3 +9,5 @@ off-engine-core/src/test/resources/assess/** -text
 off-engine-checks/src/main/resources/artifacts/** -text
 off-engine-checks/src/test/resources/appendix-a/** -text
 off-engine-checks/src/test/resources/data/** -text
+# PROJ-10: the Appendix A fixtures keep their exact bytes (digests are recorded; the CSV uses CRLF)
+off-engine-e2e/src/test/resources/appendix-a/** -text
