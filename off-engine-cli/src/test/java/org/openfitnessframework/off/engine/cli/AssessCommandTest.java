@@ -27,6 +27,8 @@ import org.openfitnessframework.off.core.jose.VerifiedReport;
 import org.openfitnessframework.off.core.model.FitnessReport;
 import org.openfitnessframework.off.core.model.FitnessReportCredential;
 import org.openfitnessframework.off.core.model.Outcome;
+import org.openfitnessframework.off.engine.download.TestHttpsServer;
+import org.openfitnessframework.off.engine.download.TestTls;
 import org.openfitnessframework.off.engine.keys.GeneratedKey;
 import org.openfitnessframework.off.engine.keys.KeyHistory;
 import org.openfitnessframework.off.engine.keys.KeyStore;
@@ -598,5 +600,103 @@ class AssessCommandTest {
     assertThat(run("config", "show", "--evidence-base-url", "http://x/", "--max-report-bytes", "0"))
         .isEqualTo(2);
     assertThat(err.toString()).contains("INVALID_EVIDENCE_BASE_URL").contains("INVALID_CONFIG");
+  }
+
+  // ------------------------------------------------------------------------------ PROJ-12
+
+  private Path urlOrder(String url) throws IOException {
+    return Files.writeString(
+        temp.resolve("url-order.json"),
+        "{\"format\":\""
+            + OrderFormat.ID
+            + "\",\"snapshot\":{"
+            + IDS
+            + ",\"location\":{\"url\":\""
+            + url
+            + "\"}},\"statements\":["
+            + statement("topology")
+            + "]}");
+  }
+
+  @Test
+  void urlOrdersAreDownloadedAndTheComputedBindingIsReported() throws IOException {
+    byte[] roads = "id\n1\n".getBytes(StandardCharsets.UTF_8);
+    try (TestHttpsServer server = new TestHttpsServer()) {
+      server.ok("/roads.csv", roads);
+      Path order = urlOrder(server.url("/roads.csv?sig=1"));
+      String ca = TestTls.get().caPem().toString();
+      assertThat(
+              run(
+                  "assess",
+                  "--order",
+                  order.toString(),
+                  "--download-allow",
+                  "localhost",
+                  "--download-ca",
+                  ca,
+                  "--download-parallelism",
+                  "2",
+                  "--download-total-timeout",
+                  "PT5M"))
+          .as(err.toString())
+          .isZero();
+      FitnessReportCredential credential = verify(stdout.toByteArray());
+      assertThat(credential.offReport().subject().digest()).isEqualTo(Digests.sha256(roads));
+      assertThat(err.toString())
+          .contains("binding:    computed from the downloaded data (the order has no binding)");
+
+      assertThat(
+              run(
+                  "assess",
+                  "--order",
+                  order.toString(),
+                  "--json",
+                  "--download-allow",
+                  "localhost:" + server.port(),
+                  "--download-ca",
+                  ca))
+          .isZero();
+      assertThat(err.toString())
+          .contains("\"bindingOrigin\":\"computed-from-download\"")
+          .contains("\"binding\":{\"assetId\":\"https://d.example/a\"");
+
+      // the same order with an empty allowlist: blocked, exit 2, no report
+      assertThat(run("assess", "--order", order.toString(), "--download-ca", ca)).isEqualTo(2);
+      assertThat(err.toString())
+          .contains("ofe: the snapshot: DOWNLOAD_BLOCKED: https://localhost/roads.csv:")
+          .doesNotContain("sig=1");
+      assertThat(stdout.toByteArray()).isEmpty();
+      assertThat(server.count("/roads.csv")).isEqualTo(2);
+    }
+  }
+
+  @Test
+  void localOrdersReportTheirBindingOrigin() throws IOException {
+    assertThat(run("assess", "--order", statementsOrder().toString())).isZero();
+    assertThat(err.toString())
+        .contains("binding:    computed from the data (the order has no binding)");
+    assertThat(
+            run("config", "show", "--download-allow", "a.test", "--download-allow", "b.test:8443"))
+        .isZero();
+    assertThat(out.toString())
+        .contains("downloadAllowlist = a.test,b.test:8443  [option --download-allow]");
+  }
+
+  @Test
+  void invalidDownloadSettingsExitWith2() throws IOException {
+    assertThat(
+            run(
+                "assess",
+                "--order",
+                statementsOrder().toString(),
+                "--download-allow",
+                "*.example",
+                "--download-idle-timeout",
+                "soon"))
+        .isEqualTo(2);
+    assertThat(err.toString())
+        .contains("INVALID_CONFIG")
+        .contains("invalid allowlist entry")
+        .contains("downloadIdleTimeout");
   }
 }

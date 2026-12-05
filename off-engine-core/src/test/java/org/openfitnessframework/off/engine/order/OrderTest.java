@@ -71,9 +71,9 @@ class OrderTest {
     OrderFormat format = OrderFormat.v1();
     assertThat(format.ref().id()).isEqualTo(OrderFormat.ID);
     assertThat(format.ref().digest()).isEqualTo(Digests.sha256(format.bytes()));
-    // v1 bytes never change
+    // v1 bytes never change after the first release (extended for PROJ-12 before it)
     assertThat(format.ref().digest().value())
-        .isEqualTo("ffdeba386d7417c843405f7fb3bded23fde470d7373e84a5c3c20d6a8e7f8d23");
+        .isEqualTo("c7488e530e5870f12b908754e53705a424b563c3e7be662145b07ff71921e505");
     JsonObject schema = (JsonObject) OffJson.parse(format.bytes()).value();
     assertThat(schema.get("$id"))
         .hasValueSatisfying(v -> assertThat(v.toString()).contains(OrderFormat.ID));
@@ -91,7 +91,8 @@ class OrderTest {
     assertThat(order.corrects()).isEqualTo("https://x/r/1");
     assertThat(order.snapshot().binding()).isNull();
     assertThat(order.snapshot().assetId()).isEqualTo("https://d.example/a");
-    assertThat(order.snapshot().location()).isEqualTo(BASE.resolve("data"));
+    assertThat(order.snapshot().location())
+        .isEqualTo(new SnapshotLocation.Local(BASE.resolve("data")));
     assertThat(order.snapshot().manifest()).isNull();
     assertThat(schemaAccepts(json)).isTrue();
   }
@@ -112,8 +113,10 @@ class OrderTest {
         .isEqualTo(
             AssetBinding.read(OffJson.parse(BINDING.getBytes(StandardCharsets.UTF_8)).value())
                 .value());
-    assertThat(order.snapshot().location()).isEqualTo(Path.of("/abs/data"));
-    assertThat(order.snapshot().manifest()).isEqualTo(BASE.resolveSibling("m.json"));
+    assertThat(order.snapshot().location())
+        .isEqualTo(new SnapshotLocation.Local(Path.of("/abs/data")));
+    assertThat(order.snapshot().manifest())
+        .isEqualTo(new ManifestLocation.Local(BASE.resolveSibling("m.json")));
     assertThat(schemaAccepts(json)).isTrue();
   }
 
@@ -212,16 +215,125 @@ class OrderTest {
     assertThat(violations(json)).containsExactly("INVALID_VALUE@/snapshot/location/path");
   }
 
+  // ------------------------------------------------------------------------------ PROJ-12
+
+  @Test
+  void readsUrlLocationsAndManifests() {
+    String content =
+        order(
+            "{" + IDS + ",\"location\":{\"url\":\"https://data.example.org/a.csv?v=1\"}}",
+            ",\"profile\":" + REF);
+    assertThat(read(content).value().snapshot().location())
+        .isEqualTo(new SnapshotLocation.Url("https://data.example.org/a.csv?v=1"));
+    assertThat(schemaAccepts(content)).isTrue();
+
+    String files =
+        order(
+            "{\"binding\":"
+                + BINDING
+                + ",\"location\":{\"files\":[{\"path\":\"a/b.csv\",\"url\":"
+                + "\"https://d.example/b.csv\"},{\"path\":\"c.txt\",\"url\":\"https://d.example/c\"}]},"
+                + "\"manifest\":{\"url\":\"https://d.example/manifest.json\"}}",
+            ",\"profile\":" + REF);
+    OrderSnapshot snapshot = read(files).value().snapshot();
+    assertThat(snapshot.location())
+        .isEqualTo(
+            new SnapshotLocation.FileList(
+                List.of(
+                    new SnapshotLocation.RemoteFile("a/b.csv", "https://d.example/b.csv"),
+                    new SnapshotLocation.RemoteFile("c.txt", "https://d.example/c"))));
+    assertThat(snapshot.manifest())
+        .isEqualTo(new ManifestLocation.Url("https://d.example/manifest.json"));
+    assertThat(schemaAccepts(files)).isTrue();
+    // http URLs are valid order syntax; the network controls refuse them (DOWNLOAD_BLOCKED)
+    String http =
+        order("{" + IDS + ",\"location\":{\"url\":\"http://d.example/a\"}}", ",\"profile\":" + REF);
+    assertThat(read(http).isValid()).isTrue();
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "{}|MISSING_MEMBER@/snapshot/location",
+        "{\"path\":\"a\",\"url\":\"https://d.example/a\"}|CONFLICTING_MEMBERS@/snapshot/location",
+        "{\"url\":\"https://d.example/a\",\"uri\":\"x\"}|UNKNOWN_MEMBER@/snapshot/location/uri",
+        "{\"url\":\"relative/a.csv\"}|INVALID_URI@/snapshot/location/url",
+        "{\"url\":\"mailto:x@d.example\"}|INVALID_URI@/snapshot/location/url",
+        "{\"url\":\"https://bad host/\"}|INVALID_URI@/snapshot/location/url",
+        "{\"url\":5}|WRONG_JSON_TYPE@/snapshot/location/url",
+        "{\"files\":[]}|EMPTY_ARRAY@/snapshot/location/files",
+        "{\"files\":{}}|WRONG_JSON_TYPE@/snapshot/location/files",
+        "{\"files\":[5]}|WRONG_JSON_TYPE@/snapshot/location/files/0",
+        "{\"files\":[{\"path\":\"a\"}]}|MISSING_MEMBER@/snapshot/location/files/0",
+        "{\"files\":[{\"path\":\"/a\",\"url\":\"https://d.example/a\"}]}|INVALID_PATH@/snapshot/location/files/0/path",
+        "{\"files\":[{\"path\":\"a/../b\",\"url\":\"https://d.example/a\"}]}|INVALID_PATH@/snapshot/location/files/0/path",
+        "{\"files\":[{\"path\":\"a\",\"url\":\"https://d.example/a\",\"size\":1}]}|UNKNOWN_MEMBER@/snapshot/location/files/0/size",
+        "{\"files\":[{\"path\":\"a\",\"url\":\"https://d.example/a\"},{\"path\":\"a\",\"url\":\"https://d.example/b\"}]}|DUPLICATE_ENTRY@/snapshot/location/files/1/path",
+        "{\"files\":[{\"path\":\"A.csv\",\"url\":\"https://d.example/a\"},{\"path\":\"a.CSV\",\"url\":\"https://d.example/b\"}]}|CASE_COLLISION@/snapshot/location/files/1/path",
+        "{\"files\":[{\"path\":\"a\",\"url\":\"https://d.example/a\"},{\"path\":\"a/b\",\"url\":\"https://d.example/b\"}]}|INVALID_PATH@/snapshot/location/files/1/path",
+        "{\"files\":[{\"path\":7,\"url\":\"https://d.example/a\"}]}|WRONG_JSON_TYPE@/snapshot/location/files/0/path"
+      })
+  void refusesInvalidLocationsBeforeAnyDownload(String location, String expected) {
+    String json = order("{" + IDS + ",\"location\":" + location + "}", ",\"profile\":" + REF);
+    assertThat(violations(json)).containsExactly(expected);
+  }
+
+  @Test
+  void manifestLocationsArePathOrUrl() {
+    String files = "{\"files\":[{\"path\":\"a\",\"url\":\"https://d.example/a\"}]}";
+    assertThat(
+            violations(
+                order(
+                    "{\"binding\":"
+                        + BINDING
+                        + ",\"location\":"
+                        + files
+                        + ",\"manifest\":"
+                        + files
+                        + "}",
+                    ",\"profile\":" + REF)))
+        .containsExactly(
+            "UNKNOWN_MEMBER@/snapshot/manifest/files", "MISSING_MEMBER@/snapshot/manifest");
+    assertThat(
+            violations(
+                order(
+                    "{\"binding\":"
+                        + BINDING
+                        + ",\"location\":"
+                        + files
+                        + ",\"manifest\":{\"url\":\"nope\"}}",
+                    ",\"profile\":" + REF)))
+        .containsExactly("INVALID_URI@/snapshot/manifest/url");
+    assertThat(
+            violations(
+                order(
+                    "{\"binding\":" + BINDING + ",\"location\":" + files + ",\"manifest\":[]}",
+                    ",\"profile\":" + REF)))
+        .containsExactly("WRONG_JSON_TYPE@/snapshot/manifest");
+    assertThatThrownBy(() -> new SnapshotLocation.FileList(List.of()))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
   @Test
   void modelChecksItsInvariants() {
     OrderSnapshot snapshot =
-        new OrderSnapshot(null, "https://a", "https://r", "https://s", BASE, null);
+        new OrderSnapshot(
+            null, "https://a", "https://r", "https://s", new SnapshotLocation.Local(BASE), null);
     assertThatThrownBy(() -> new Order(snapshot, null, List.of(), null))
         .isInstanceOf(IllegalArgumentException.class);
-    assertThatThrownBy(() -> new OrderSnapshot(null, "https://a", null, null, BASE, null))
+    assertThatThrownBy(() ->
+            new OrderSnapshot(
+                null, "https://a", null, null, new SnapshotLocation.Local(BASE), null))
         .isInstanceOf(IllegalArgumentException.class);
-    assertThatThrownBy(
-            () -> new OrderSnapshot(null, "https://a", "https://r", "https://s", BASE, BASE))
+    assertThatThrownBy(() ->
+            new OrderSnapshot(
+                null,
+                "https://a",
+                "https://r",
+                "https://s",
+                new SnapshotLocation.Local(BASE),
+                new ManifestLocation.Local(BASE)))
         .isInstanceOf(IllegalArgumentException.class);
   }
 }
