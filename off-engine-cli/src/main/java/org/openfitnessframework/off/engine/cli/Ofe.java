@@ -1,5 +1,6 @@
 package org.openfitnessframework.off.engine.cli;
 
+import java.io.OutputStream;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.Map;
@@ -21,6 +22,9 @@ import picocli.CommandLine.Command;
     versionProvider = Ofe.Version.class,
     description = "OFF Engine: snapshot binding, fitness checks and signed fitness reports.",
     subcommands = {
+      BindCommand.class,
+      VerifyBindingCommand.class,
+      ManifestFormatCommand.class,
       ServeCommand.class,
       RunnerCommand.class,
       ConfigCommand.class,
@@ -35,13 +39,33 @@ public final class Ofe {
   /** Exit code for an internal error. */
   static final int EXIT_INTERNAL = 3;
 
+  /** Exit code when {@code verify-binding} found a mismatch. */
+  static final int EXIT_MISMATCH = 1;
+
+  /**
+   * Raw standard output: results are written as exact bytes, independent of the console charset.
+   */
+  private final OutputStream stdout;
+
   private final Map<String, String> environment;
   private final Clock clock;
   private final SecureRandom random;
 
-  /** Creates the root command with the process environment, the system clock and a new RNG. */
+  /**
+   * Creates the root command writing results to {@link System#out}, with the process environment,
+   * the system clock and a new RNG.
+   */
   public Ofe() {
-    this(System.getenv(), Clock.systemUTC(), new SecureRandom());
+    this(System.out, System.getenv(), Clock.systemUTC(), new SecureRandom());
+  }
+
+  /**
+   * Creates the root command writing results to the given stream (tests).
+   *
+   * @param stdout where results go
+   */
+  Ofe(OutputStream stdout) {
+    this(stdout, System.getenv(), Clock.systemUTC(), new SecureRandom());
   }
 
   /**
@@ -52,9 +76,31 @@ public final class Ofe {
    * @param random the random source for keys
    */
   Ofe(Map<String, String> environment, Clock clock, SecureRandom random) {
+    this(System.out, environment, clock, random);
+  }
+
+  /**
+   * Creates the root command with every dependency injected.
+   *
+   * @param stdout where results go
+   * @param environment the environment variables
+   * @param clock the clock
+   * @param random the random source for keys
+   */
+  Ofe(OutputStream stdout, Map<String, String> environment, Clock clock, SecureRandom random) {
+    this.stdout = Objects.requireNonNull(stdout, "stdout");
     this.environment = Map.copyOf(environment);
     this.clock = Objects.requireNonNull(clock, "clock");
     this.random = Objects.requireNonNull(random, "random");
+  }
+
+  /**
+   * Returns the raw standard output for results.
+   *
+   * @return the stream
+   */
+  OutputStream stdout() {
+    return stdout;
   }
 
   Map<String, String> environment() {
