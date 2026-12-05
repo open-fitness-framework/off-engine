@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Regenerates the Appendix A fixtures of PROJ-10 from the fixed seed:
+# buildings.gpkg, buildings.csv, both re-pinned profiles, artifacts.json and fixtures.sha256 in
+# off-engine-e2e/src/test/resources/appendix-a (the schema is written by hand).
+#
+# Usage: scripts/generate-appendix-a-fixtures [<output folder>]
+# Needs a build first: ./mvnw -B -DskipTests install
+set -euo pipefail
+source "$(dirname "$0")/appendix-a-classpath.sh"
+cd "$ROOT"
+exec java -cp "$APPENDIX_A_CP" org.openfitnessframework.off.engine.e2e.appendixa.BuildingsGenerator "$@"
