@@ -1,10 +1,10 @@
 package org.openfitnessframework.off.engine;
 
 /**
- * Codes of the OFF Engine's own problems (configuration, keys, rotation, check registry) and the
- * limitation codes of records the engine writes in place of a check result (PROJ-6). Codes of the
- * OFF specification and of off-core keep their own names; where the same name exists there (e.g.
- * {@code INVALID_URI}), it has the same meaning here.
+ * Codes of the OFF Engine's own problems (configuration, keys, rotation, check registry, evidence)
+ * and the limitation codes of records the engine writes in place of a check result (PROJ-6). Codes
+ * of the OFF specification and of off-core keep their own names; where the same name exists there
+ * (e.g. {@code INVALID_URI}), it has the same meaning here.
  */
 public enum OfeCode {
   /** The configuration has no {@code issuer}, but the command signs or exports keys. */
@@ -98,6 +98,42 @@ public enum OfeCode {
    * the new report's id.
    */
   INVALID_CORRECTS,
+  /**
+   * {@code evidenceBaseUrl} is not an HTTPS URL, contains user info, a query or a fragment, or does
+   * not end with {@code /}; the engine refuses to start (PROJ-8).
+   */
+  INVALID_EVIDENCE_BASE_URL,
+  /**
+   * Evidence is on ({@code evidenceBaseUrl} is configured) but no evidence directory is given (the
+   * CLI's {@code --evidence-dir}); nothing runs (PROJ-8).
+   */
+  EVIDENCE_DIR_REQUIRED,
+  /**
+   * A stored evidence file does not match the digest in its name; it is neither reused nor
+   * replaced, and no report is issued (PROJ-8).
+   */
+  EVIDENCE_STORE_CORRUPT,
+  /**
+   * An evidence file cannot be stored or verified (directory not writable, disk full, the stored
+   * bytes differ when re-read); no report is issued (PROJ-8).
+   */
+  EVIDENCE_STORE_FAILED,
+  /**
+   * The signed report would exceed {@code maxReportBytes}; nothing is signed and no report is
+   * issued (PROJ-8).
+   */
+  REPORT_TOO_LARGE,
+  /**
+   * Violation code inside a {@link #CHECK_OUTPUT_INVALID} limitation: the record's {@code details}
+   * exceed {@code maxDetailsBytes} (PROJ-8).
+   */
+  DETAILS_TOO_LARGE,
+  /**
+   * Violation code inside a {@link #CHECK_OUTPUT_INVALID} limitation: an evidence file exceeds
+   * {@code maxEvidenceFileBytes}, or the record's files would take the report above {@code
+   * maxEvidenceBytesPerReport}; the record's files are dropped (PROJ-8).
+   */
+  EVIDENCE_TOO_LARGE,
   /**
    * Limitation code: the check threw or returned no result; the record is {@code earl:cantTell} /
    * {@code EXECUTION_ERROR} or {@code executionStatus: error}.

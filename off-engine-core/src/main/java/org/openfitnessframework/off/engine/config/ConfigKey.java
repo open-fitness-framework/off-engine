@@ -1,8 +1,8 @@
 package org.openfitnessframework.off.engine.config;
 
 /**
- * The settings of the configuration (issuer, keys, checks, artifacts) with their names in each
- * source.
+ * The settings of the configuration (issuer, keys, checks, artifacts, evidence) with their names in
+ * each source.
  */
 public enum ConfigKey {
   /** The issuer identity, an HTTPS URI. */
@@ -31,7 +31,25 @@ public enum ConfigKey {
   ARTIFACT_DIRECTORIES("artifactDirectories", "OFE_ARTIFACT_DIRS", "--artifact-dir", true),
   /** The check configuration file of the instance (PROJ-7); none by default. */
   CHECK_CONFIGURATION(
-      "checkConfiguration", "OFE_CHECK_CONFIGURATION_FILE", "--check-configuration", true);
+      "checkConfiguration", "OFE_CHECK_CONFIGURATION_FILE", "--check-configuration", true),
+  /**
+   * The base URL of published evidence files (PROJ-8): HTTPS, without user info, query or fragment,
+   * ending with {@code /}. Not set means evidence is off.
+   */
+  EVIDENCE_BASE_URL("evidenceBaseUrl", "OFE_EVIDENCE_BASE_URL", "--evidence-base-url", false),
+  /** The largest signed report (the JWS) in bytes; default 1 MiB. */
+  MAX_REPORT_BYTES("maxReportBytes", "OFE_MAX_REPORT_BYTES", "--max-report-bytes", false),
+  /** The largest {@code details} of one record (JCS bytes); default 64 KiB. */
+  MAX_DETAILS_BYTES("maxDetailsBytes", "OFE_MAX_DETAILS_BYTES", "--max-details-bytes", false),
+  /** The largest evidence file in bytes; default 16 MiB. */
+  MAX_EVIDENCE_FILE_BYTES(
+      "maxEvidenceFileBytes", "OFE_MAX_EVIDENCE_FILE_BYTES", "--max-evidence-file-bytes", false),
+  /** The largest total of distinct evidence files of one report in bytes; default 256 MiB. */
+  MAX_EVIDENCE_BYTES_PER_REPORT(
+      "maxEvidenceBytesPerReport",
+      "OFE_MAX_EVIDENCE_BYTES_PER_REPORT",
+      "--max-evidence-bytes-per-report",
+      false);
 
   /** The separator of several paths in one value: the platform path separator. */
   public static final String PATH_LIST_SEPARATOR = java.io.File.pathSeparator;

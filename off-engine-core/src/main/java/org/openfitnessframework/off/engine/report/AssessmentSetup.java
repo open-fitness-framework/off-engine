@@ -8,10 +8,14 @@ import java.util.Objects;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.engine.Checked;
+import org.openfitnessframework.off.engine.OfeCode;
 import org.openfitnessframework.off.engine.Problem;
+import org.openfitnessframework.off.engine.config.ConfigKey;
 import org.openfitnessframework.off.engine.config.EffectiveConfig;
 import org.openfitnessframework.off.engine.config.IssuerConfig;
 import org.openfitnessframework.off.engine.config.ReportIdGenerator;
+import org.openfitnessframework.off.engine.evidence.EvidenceSettings;
+import org.openfitnessframework.off.engine.evidence.EvidenceStore;
 import org.openfitnessframework.off.engine.execution.ExecutionSettings;
 import org.openfitnessframework.off.engine.keys.KeyStore;
 import org.openfitnessframework.off.engine.keys.LoadedKeys;
@@ -31,6 +35,9 @@ import org.openfitnessframework.off.engine.registry.CheckRegistry;
  * @param ids the generator of report and run ids (UUIDv7)
  * @param workDirectory the existing directory below which each assessment gets a fresh work
  *     directory, deleted at its end
+ * @param evidence whether and where evidence is published, and the size limits (PROJ-8)
+ * @param evidenceStore where the evidence files of issued reports are stored; required when
+ *     evidence is on, {@code null} (and ignored) when it is off
  */
 public record AssessmentSetup(
     CheckRegistry registry,
@@ -41,9 +48,15 @@ public record AssessmentSetup(
     ArtifactDirectories artifactDirectories,
     Clock clock,
     ReportIdGenerator ids,
-    Path workDirectory) {
+    Path workDirectory,
+    EvidenceSettings evidence,
+    @Nullable EvidenceStore evidenceStore) {
 
-  /** Checks that no required component is {@code null}. */
+  /**
+   * Checks that no required component is {@code null}.
+   *
+   * @throws IllegalArgumentException if evidence is on but there is no evidence store
+   */
   public AssessmentSetup {
     Objects.requireNonNull(registry, "registry");
     Objects.requireNonNull(execution, "execution");
@@ -53,13 +66,55 @@ public record AssessmentSetup(
     Objects.requireNonNull(clock, "clock");
     Objects.requireNonNull(ids, "ids");
     Objects.requireNonNull(workDirectory, "workDirectory");
+    Objects.requireNonNull(evidence, "evidence");
+    if (evidence.isOn() && evidenceStore == null) {
+      throw new IllegalArgumentException("evidence is on but there is no evidence store");
+    }
+    if (!evidence.isOn()) {
+      evidenceStore = null;
+    }
   }
 
   /**
-   * Loads the setup from the configuration: issuer configuration, signing key and key history (with
-   * test signature), execution settings, check configuration and artifact directories. Every
-   * problem is reported at once; the issuer configuration and the keys come first, so that a
-   * missing signing key is reported before anything runs.
+   * A setup with evidence off and the default size limits.
+   *
+   * @param registry the registered checks
+   * @param execution parallelism and timeout of checks
+   * @param issuer the issuer configuration
+   * @param signingKey the current signing key
+   * @param checkConfiguration the pinned check configuration, or {@code null}
+   * @param artifactDirectories the local profile sources
+   * @param clock the clock
+   * @param ids the id generator
+   * @param workDirectory the work directory
+   */
+  public AssessmentSetup(
+      CheckRegistry registry,
+      ExecutionSettings execution,
+      IssuerConfig issuer,
+      SigningKey signingKey,
+      @Nullable CheckConfiguration checkConfiguration,
+      ArtifactDirectories artifactDirectories,
+      Clock clock,
+      ReportIdGenerator ids,
+      Path workDirectory) {
+    this(
+        registry,
+        execution,
+        issuer,
+        signingKey,
+        checkConfiguration,
+        artifactDirectories,
+        clock,
+        ids,
+        workDirectory,
+        EvidenceSettings.off(),
+        null);
+  }
+
+  /**
+   * Loads the setup without an evidence directory: see {@link #load(EffectiveConfig, CheckRegistry,
+   * KeyStore, Clock, ReportIdGenerator, Path, Path)}.
    *
    * @param config the merged configuration
    * @param registry the loaded check registry
@@ -76,6 +131,35 @@ public record AssessmentSetup(
       Clock clock,
       ReportIdGenerator ids,
       Path workDirectory) {
+    return load(config, registry, keyStore, clock, ids, workDirectory, null);
+  }
+
+  /**
+   * Loads the setup from the configuration: issuer configuration, signing key and key history (with
+   * test signature), execution settings, check configuration, artifact directories and the evidence
+   * settings (PROJ-8). Every problem is reported at once; the issuer configuration and the keys
+   * come first, so that a missing signing key is reported before anything runs.
+   *
+   * @param config the merged configuration
+   * @param registry the loaded check registry
+   * @param keyStore the key store
+   * @param clock the clock
+   * @param ids the id generator
+   * @param workDirectory the work directory
+   * @param evidenceDirectory the directory evidence files are stored in (the CLI's {@code
+   *     --evidence-dir}, the service's {@code <data directory>/evidence}), or {@code null};
+   *     required when evidence is on ({@link OfeCode#EVIDENCE_DIR_REQUIRED}), ignored when it is
+   *     off
+   * @return the setup, or every problem
+   */
+  public static Checked<AssessmentSetup> load(
+      EffectiveConfig config,
+      CheckRegistry registry,
+      KeyStore keyStore,
+      Clock clock,
+      ReportIdGenerator ids,
+      Path workDirectory,
+      @Nullable Path evidenceDirectory) {
     List<Problem> problems = new ArrayList<>();
     Checked<IssuerConfig> issuer = IssuerConfig.from(config);
     problems.addAll(issuer.problems());
@@ -91,6 +175,18 @@ public record AssessmentSetup(
     problems.addAll(checkConfiguration.problems());
     Checked<ArtifactDirectories> directories = ArtifactDirectories.from(config);
     problems.addAll(directories.problems());
+    Checked<EvidenceSettings> evidence = EvidenceSettings.from(config);
+    problems.addAll(evidence.problems());
+    if (evidence.isOk() && evidence.value().isOn() && evidenceDirectory == null) {
+      problems.add(
+          new Problem(
+              OfeCode.EVIDENCE_DIR_REQUIRED,
+              "configuration",
+              "evidence is on ("
+                  + ConfigKey.EVIDENCE_BASE_URL.fileName()
+                  + " is configured) but no evidence directory is given (--evidence-dir for"
+                  + " ofe assess); without it reports would link to files that exist nowhere"));
+    }
     if (!problems.isEmpty() || keys == null) {
       return Checked.failed(problems);
     }
@@ -104,6 +200,8 @@ public record AssessmentSetup(
             directories.value(),
             clock,
             ids,
-            workDirectory));
+            workDirectory,
+            evidence.value(),
+            evidenceDirectory == null ? null : new EvidenceStore(evidenceDirectory)));
   }
 }

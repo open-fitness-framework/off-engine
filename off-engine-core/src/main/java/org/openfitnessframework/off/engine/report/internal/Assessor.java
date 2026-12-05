@@ -9,6 +9,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.security.interfaces.ECPublicKey;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -25,6 +26,7 @@ import org.openfitnessframework.off.core.OffException;
 import org.openfitnessframework.off.core.Validation;
 import org.openfitnessframework.off.core.Violation;
 import org.openfitnessframework.off.core.ViolationCode;
+import org.openfitnessframework.off.core.canon.Digests;
 import org.openfitnessframework.off.core.canon.Jcs;
 import org.openfitnessframework.off.core.definition.RecordCheck;
 import org.openfitnessframework.off.core.definition.ReportContext;
@@ -32,6 +34,7 @@ import org.openfitnessframework.off.core.definition.SupportedDefinition;
 import org.openfitnessframework.off.core.definition.SupportedDefinitions;
 import org.openfitnessframework.off.core.jose.InMemoryKeyLookup;
 import org.openfitnessframework.off.core.jose.ReportVerifier;
+import org.openfitnessframework.off.core.jose.Signer;
 import org.openfitnessframework.off.core.jose.VerifiedReport;
 import org.openfitnessframework.off.core.json.JsonObject;
 import org.openfitnessframework.off.core.json.JsonPointer;
@@ -59,6 +62,7 @@ import org.openfitnessframework.off.core.resolve.ArtifactResolver;
 import org.openfitnessframework.off.core.resolve.Resolution;
 import org.openfitnessframework.off.core.resolve.VerifiedResolution;
 import org.openfitnessframework.off.core.value.Uris;
+import org.openfitnessframework.off.engine.AssessmentFailedException;
 import org.openfitnessframework.off.engine.EngineValidation;
 import org.openfitnessframework.off.engine.EngineViolation;
 import org.openfitnessframework.off.engine.OfeCode;
@@ -70,6 +74,10 @@ import org.openfitnessframework.off.engine.binding.ManifestDifferences;
 import org.openfitnessframework.off.engine.binding.VerificationResult;
 import org.openfitnessframework.off.engine.binding.internal.SnapshotException;
 import org.openfitnessframework.off.engine.binding.internal.SnapshotScanner;
+import org.openfitnessframework.off.engine.evidence.EvidenceStore;
+import org.openfitnessframework.off.engine.evidence.StoredEvidence;
+import org.openfitnessframework.off.engine.evidence.internal.EvidenceAssembly;
+import org.openfitnessframework.off.engine.evidence.internal.UsedFile;
 import org.openfitnessframework.off.engine.execution.CheckExecutor;
 import org.openfitnessframework.off.engine.execution.CheckSnapshot;
 import org.openfitnessframework.off.engine.execution.CheckStatement;
@@ -81,6 +89,7 @@ import org.openfitnessframework.off.engine.order.OrderSnapshot;
 import org.openfitnessframework.off.engine.order.OrderStatement;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
 import org.openfitnessframework.off.engine.registry.RegisteredCheck;
+import org.openfitnessframework.off.engine.report.AssessmentResult;
 import org.openfitnessframework.off.engine.report.AssessmentSetup;
 import org.openfitnessframework.off.engine.report.CheckConfiguration;
 import org.openfitnessframework.off.engine.report.MethodDocument;
@@ -90,8 +99,9 @@ import org.slf4j.LoggerFactory;
 /**
  * Turns an order into a signed report (PROJ-7). Every step that can reject the order runs before
  * any check: {@code corrects}, profile resolution, binding verification (or binding) and statement
- * validation. After the checks only an internal error ({@link IllegalStateException}) can stop the
- * report.
+ * validation. After the checks only an internal error ({@link IllegalStateException}, also {@link
+ * AssessmentFailedException} for an oversized report or an evidence store failure) can stop the
+ * report. Size limits and evidence items follow PROJ-8.
  */
 public final class Assessor {
 
@@ -126,7 +136,7 @@ public final class Assessor {
    *     (nothing is returned then)
    * @throws UncheckedIOException if the work directory cannot be created
    */
-  public EngineValidation<IssuedReport> assess(Order order, byte @Nullable [] profileFile) {
+  public EngineValidation<AssessmentResult> assess(Order order, byte @Nullable [] profileFile) {
     LOG.info(
         "assess.started: {}",
         order.profile() == null
@@ -159,7 +169,7 @@ public final class Assessor {
     }
   }
 
-  private EngineValidation<IssuedReport> run(
+  private EngineValidation<AssessmentResult> run(
       Order order, Plan plan, Bound bound, String reportId, Path work) {
     CheckExecutor executor = new CheckExecutor(setup.registry(), setup.execution(), setup.clock());
     Instant startedAt = setup.clock().instant();
@@ -169,13 +179,27 @@ public final class Assessor {
     if (!results.isValid()) {
       return rejected(statementViolations(results.violations(), plan));
     }
+    // size limits and evidence items (PROJ-8), record by record in order
+    EvidenceAssembly assembly = new EvidenceAssembly(setup.evidence());
     List<AssertionRecord> records = new ArrayList<>();
+    List<List<UsedFile>> files = new ArrayList<>();
     for (StatementResult result : results.value()) {
-      records.add(withoutEvidence(result.record()));
+      EvidenceAssembly.Checked checked = assembly.limitCodes(result.record(), result.evidence());
+      if (checked.codes().isEmpty()) {
+        records.add(result.record());
+        files.add(checked.files());
+      } else {
+        LOG.warn(
+            "evidence.limit_exceeded: record {}, violations {}",
+            result.record().id(),
+            checked.codes());
+        records.add(replace(result.record(), checked.codes()));
+        files.add(List.of());
+      }
     }
+    List<EvidenceItem> evidence = numbered(records, files);
     Instant signedAt = setup.clock().instant().truncatedTo(ChronoUnit.SECONDS);
     Assessment assessment = assessment(records, startedAt, endedAt);
-    List<EvidenceItem> evidence = List.of(); // PROJ-8 adds evidence items
     FitnessReport body =
         body(bound.binding(), signedAt, assessment, records, evidence, order.corrects());
 
@@ -199,18 +223,131 @@ public final class Assessor {
             setup.registry().find(record.definition()).map(RegisteredCheck::id).orElse("?"),
             codes);
         records.set(i, replace(record, codes));
+        files.set(i, List.of());
         replaced.add(record.id());
       }
     }
     if (!replaced.isEmpty()) {
-      evidence = keepReferenced(evidence, records);
+      // the files of replaced records are dropped; the remaining items are numbered again
+      evidence = numbered(records, files);
       body = body(bound.binding(), signedAt, assessment, records, evidence, order.corrects());
     }
 
     validate(body, plan.profile(), replaced);
+    checkSize(body, reportId, signedAt);
+    List<StoredEvidence> stored = store(files);
     IssuedReport issued = sign(body, reportId, signedAt);
-    LOG.info("assess.issued: report {}, {} record(s)", reportId, records.size());
-    return EngineValidation.valid(issued);
+    LOG.info(
+        "assess.issued: report {}, {} record(s), {} evidence file(s)",
+        reportId,
+        records.size(),
+        stored.size());
+    return EngineValidation.valid(new AssessmentResult(issued, stored));
+  }
+
+  /** Numbers the items and writes each record's references into it. */
+  private static List<EvidenceItem> numbered(
+      List<AssertionRecord> records, List<List<UsedFile>> files) {
+    EvidenceAssembly.Numbered numbered = EvidenceAssembly.number(files);
+    for (int i = 0; i < records.size(); i++) {
+      records.set(i, withEvidence(records.get(i), numbered.references().get(i)));
+    }
+    return numbered.items();
+  }
+
+  // ------------------------------------------------------------------------------------ evidence
+
+  /**
+   * AC-16: the exact size of the JWS, measured from the signing input before anything is signed.
+   */
+  private void checkSize(FitnessReport body, String reportId, Instant signedAt) {
+    long size = measure(body, reportId, signedAt);
+    long limit = setup.evidence().limits().reportBytes();
+    if (size > limit) {
+      LOG.error("report.too_large: report {}, {} bytes, limit {}", reportId, size, limit);
+      throw new AssessmentFailedException(
+          OfeCode.REPORT_TOO_LARGE,
+          "the signed report would have "
+              + size
+              + " bytes, more than maxReportBytes ("
+              + limit
+              + "); nothing was signed");
+    }
+  }
+
+  /** Thrown by the measuring signer to stop before anything is signed. */
+  private static final class Measured extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+
+    Measured() {
+      super("measured", null, false, false);
+    }
+  }
+
+  private long measure(FitnessReport body, String reportId, Instant signedAt) {
+    long[] input = {-1};
+    Signer real = setup.signingKey().signer();
+    Signer probe =
+        new Signer() {
+          @Override
+          public ECPublicKey publicKey() {
+            return real.publicKey();
+          }
+
+          @Override
+          public byte[] sign(byte[] signingInput) {
+            input[0] = signingInput.length;
+            throw new Measured();
+          }
+        };
+    try {
+      Validation<IssuedReport> issued = issue(body, reportId, signedAt, probe);
+      if (input[0] < 0) {
+        required(issued, "credential");
+      }
+    } catch (Measured expected) {
+      // the signing input is known; nothing was signed
+    }
+    if (input[0] < 0) {
+      throw new IllegalStateException("the size of the signed report cannot be determined");
+    }
+    return input[0] + 1 + ES256_SIGNATURE_CHARS;
+  }
+
+  /** Base64url length of a 64-byte ES256 signature. */
+  private static final int ES256_SIGNATURE_CHARS = 86;
+
+  /** AC-8, AC-9, AC-11: every distinct file is stored write-once and verified before signing. */
+  private List<StoredEvidence> store(List<List<UsedFile>> files) {
+    EvidenceStore store = setup.evidenceStore();
+    Map<String, UsedFile> distinct = new LinkedHashMap<>();
+    files.forEach(list -> list.forEach(f -> distinct.putIfAbsent(f.hex(), f)));
+    if (store == null || distinct.isEmpty()) {
+      return List.of();
+    }
+    List<StoredEvidence> stored = new ArrayList<>();
+    int reused = 0;
+    for (UsedFile file : distinct.values()) {
+      byte[] bytes = EvidenceAssembly.read(file.source(), file.size());
+      if (bytes == null || !Digests.sha256(bytes).value().equals(file.hex())) {
+        throw new AssessmentFailedException(
+            OfeCode.EVIDENCE_STORE_FAILED,
+            "evidence file sha-256 " + file.hex() + " changed after it was checked");
+      }
+      EvidenceStore.Stored result;
+      try {
+        result = store.store(bytes, file.item().mediaType());
+      } catch (AssessmentFailedException e) {
+        LOG.error("evidence.store_failed: {}, sha-256 {}", e.code(), file.hex());
+        throw e;
+      }
+      if (result.reused()) {
+        reused++;
+      }
+      stored.add(result.evidence());
+    }
+    LOG.info("evidence.stored: {} file(s), {} reused", stored.size(), reused);
+    return stored;
   }
 
   // ------------------------------------------------------------------------------------ corrects
@@ -469,9 +606,9 @@ public final class Assessor {
 
   // ------------------------------------------------------------------------------------ report
 
-  /** Evidence references stay out of records until PROJ-8 adds evidence items. */
-  private static AssertionRecord withoutEvidence(AssertionRecord r) {
-    if (r.evidence().isEmpty()) {
+  /** The record with exactly these evidence references. */
+  private static AssertionRecord withEvidence(AssertionRecord r, List<String> evidence) {
+    if (r.evidence().equals(evidence)) {
       return r;
     }
     return new AssertionRecord(
@@ -484,7 +621,7 @@ public final class Assessor {
         r.executionStatus(),
         r.value(),
         r.details(),
-        List.of(),
+        List.copyOf(evidence),
         r.limitations());
   }
 
@@ -603,21 +740,31 @@ public final class Assessor {
     }
   }
 
-  private IssuedReport sign(FitnessReport body, String reportId, Instant signedAt) {
-    String issuer = setup.issuer().issuer();
+  private Validation<IssuedReport> issue(
+      FitnessReport body, String reportId, Instant signedAt, Signer signer) {
     Instant validUntil =
         setup.issuer().validFor() == null ? null : setup.issuer().validFor().addTo(signedAt);
-    Validation<IssuedReport> issued =
-        ReportIssuer.issue(
-            body,
-            reportId,
-            issuer,
-            signedAt,
-            validUntil,
-            setup.signingKey().signer(),
-            setup.signingKey().kid(),
-            reportId);
-    IssuedReport report = required(issued, "credential");
+    return ReportIssuer.issue(
+        body,
+        reportId,
+        setup.issuer().issuer(),
+        signedAt,
+        validUntil,
+        signer,
+        setup.signingKey().kid(),
+        reportId);
+  }
+
+  private IssuedReport sign(FitnessReport body, String reportId, Instant signedAt) {
+    String issuer = setup.issuer().issuer();
+    IssuedReport report =
+        required(issue(body, reportId, signedAt, setup.signingKey().signer()), "credential");
+    long limit = setup.evidence().limits().reportBytes();
+    if (report.jws().length > limit) {
+      throw new AssessmentFailedException(
+          OfeCode.REPORT_TOO_LARGE,
+          "the signed report has " + report.jws().length + " bytes, more than " + limit);
+    }
     Validation<VerifiedReport> verified =
         ReportVerifier.verify(
             report.jws(),
@@ -648,7 +795,7 @@ public final class Assessor {
 
   // ------------------------------------------------------------------------------------ shared
 
-  private EngineValidation<IssuedReport> rejected(List<EngineViolation> violations) {
+  private EngineValidation<AssessmentResult> rejected(List<EngineViolation> violations) {
     LOG.info(
         "assess.rejected: {}",
         violations.stream().map(EngineViolation::code).distinct().sorted().toList());
