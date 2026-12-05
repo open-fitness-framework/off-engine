@@ -38,7 +38,7 @@
 
 ## Technical Requirements (optional)
 - Basis is the guide `conventions/README.md` of the Software Factory (in the job at `/factory/conventions/README.md`).
-- `.factory/delivery.json` stays valid against `factory-pipelines/schema/delivery.schema.json` at v0.1.0.
+- `.factory/delivery.json` stays valid against `factory-pipelines/schema/delivery.schema.json` at v0.3.1.
 
 ## Open Questions
 - [ ] _none_
