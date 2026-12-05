@@ -26,8 +26,8 @@ off-engine-core (engine, knows neither HTTP service nor CLI)
 +-- report/internal Assessor   new step "fetch": creates the job directory first, downloads,
 |                              verifies (or binds) the downloaded bytes, then runs the checks;
 |                              deletes the job directory at the end of every job
-+-- OffEngine                  assess(order) as before; new assessDetailed(order) also says how the
-|                              binding came about (given and verified, computed, computed from download)
++-- OffEngine                  assess(order) returns AssessmentResult, which also says how the binding
+|                              came about (given and verified, computed, computed from download)
 +-- OfeCode                    new codes DOWNLOAD_BLOCKED, DOWNLOAD_FAILED, DOWNLOAD_TOO_LARGE,
 |                              DOWNLOAD_TIMEOUT (BINDING_MISMATCH exists)
 +-- config                     new settings for downloads (see B)
@@ -108,6 +108,7 @@ No. Downloads are an engine capability; the HTTP job API that uses them is PROJ-
 - **All files of an order are tried after a failure** | **Alternative:** cancel the rest at the first failure | **Trade-off:** may download more before rejecting, but the error names every affected path at once (2026-12-05)
 - **Content snapshot file named after the last URL path segment** | **Alternative:** a fixed name | **Trade-off:** checks that look at the file extension (CSV, GeoPackage) see the real name; invalid names fall back to `snapshot` (2026-12-05)
 - **`assessDetailed` next to `assess`** | **Alternative:** change the return type of `assess` | **Trade-off:** one more method, but existing callers keep working (2026-12-05)
+- **Revised when rebasing onto PROJ-8 (2026-12-05):** PROJ-8 had already changed `assess` to return `AssessmentResult` (report and stored evidence files). The two results were merged into one: `AssessmentResult` now also carries the `binding` and its `bindingOrigin`; `AssessOutcome` and `assessDetailed` were removed, so callers get everything from one `assess` call (PROJ-8 AC-17, PROJ-12 AC-4). The CLI summary shows both the evidence files and the binding's origin. `AssessmentSetup` has both the evidence settings and the download settings.
 
 ## Implementation
 - **Built as planned:** `order` has the new location forms (`SnapshotLocation`, `ManifestLocation`); `download` holds `DownloadSettings`, `Allowlist` and `HostResolver`; `download.internal` holds the HTTPS client (`HttpsFetcher`), URL and address rules (`TargetUrl`, `IpAddresses`, `AddressPolicy`), streams and the per-order `SnapshotDownloader`. `report.internal.SnapshotStage` replaces the snapshot step of the `Assessor` for local and remote data. `OffEngine.assessDetailed` returns `AssessOutcome` (report, binding, `BindingOrigin`); `assess` delegates to it. The CLI summary has a `binding:` line, `--json` the members `binding` and `bindingOrigin`.
