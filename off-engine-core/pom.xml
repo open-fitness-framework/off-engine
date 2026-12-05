@@ -68,7 +68,10 @@
 
   <build>
     <plugins>
-      <!-- Test helpers (BindingTestData) and their resources for the CLI tests -->
+      <!--
+        Test JAR for the CLI tests: binding test data (PROJ-4) and the check fixtures (test
+        definitions, misbehaving checks, plug-in JAR builder; PROJ-6), with their resources
+      -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-jar-plugin</artifactId>

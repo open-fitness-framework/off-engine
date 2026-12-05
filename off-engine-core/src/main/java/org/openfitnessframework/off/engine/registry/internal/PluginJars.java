@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.TreeMap;
@@ -147,7 +148,7 @@ public final class PluginJars {
         }
         fromJar.add(new Loaded(provider.get(), name));
       }
-    } catch (LinkageError | RuntimeException e) {
+    } catch (ServiceConfigurationError | LinkageError | RuntimeException e) {
       // ServiceConfigurationError, NoClassDefFoundError, exceptions of a provider's constructor
       problems.add(
           new Problem(

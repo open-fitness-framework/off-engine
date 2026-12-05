@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.TreeSet;
@@ -93,7 +94,7 @@ public final class CheckRegistry {
       List<Check> found = new ArrayList<>();
       ServiceLoader.load(Check.class, CheckRegistry.class.getClassLoader()).forEach(found::add);
       return Checked.ok(found);
-    } catch (LinkageError | RuntimeException e) {
+    } catch (ServiceConfigurationError | LinkageError | RuntimeException e) {
       return Checked.failed(
           OfeCode.PLUGIN_LOAD_FAILED,
           "built-in checks",
