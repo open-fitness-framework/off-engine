@@ -1,19 +1,80 @@
 # Stack
 
-> Wird mit `/init` festgelegt. Die Software Factory liest diese Datei vor jeder Architektur-, Build- und QA-Phase und hält sich daran.
+> Decided with `/init` on 2026-12-05. The Software Factory reads this file before every architecture, build and QA phase and follows it.
 
-- **Sprache / Laufzeit:** _z. B. TypeScript / Node 24_
-- **Framework:** _z. B. Next.js (App Router)_
-- **Oberfläche:** _z. B. Tailwind CSS + shadcn/ui_
-- **Datenhaltung:** _z. B. Supabase (Postgres) oder localStorage_
-- **Login:** _z. B. Supabase Auth oder keins_
-- **Tests:** _z. B. Vitest + Playwright_
-- **Paketmanager:** _z. B. npm_
-- **Hosting:** _z. B. Hostinger VPS_
-- **Stack-Packs:** _Factory-Hinweise für diesen Stack, z. B. `nextjs`, `supabase` (siehe Factory-Repo `workflows/starter-kit/stacks/`)_
+- **Language / runtime:** Java, minimum version 21 (`maven.compiler.release=21`); CI tests on Java 21 and 25. The reference external check is Python ≥ 3.12.
+- **Framework:** multi-module Maven build (parent `off-engine-parent`); HTTP adapter on **Javalin 7** (Jetty 12, virtual threads) with Jackson 3 as its JSON mapper; CLI on **picocli**.
+- **UI:** none. CLI (`ofe`), Java engine API and HTTP job API. The HTTP API is described by a hand-written **OpenAPI 3.1** document (`off-engine-server/src/main/resources/openapi/openapi.yaml`), served at `/openapi.json`. No generated code, no annotations: the implementation is tested against the document.
+- **Data storage:** no database. Jobs in memory (bounded queue, fixed worker pool, retention 24 h by default) behind a `JobStore` interface. Reports and evidence in a configured data directory (content-addressed evidence); keys in a separate key directory; downloads and check inputs/outputs in a per-job directory on the job volume, deleted at the end of the job.
+- **Migration tool:** none (no database).
+- **Login:** none in the OFE. A gateway in front of OFE, OFC and OVA (combined deployment) handles OIDC and roles and forwards a signed JWT; the OFE verifies it (issuer, audience, JWKS URL; ES256 and RS256) and checks job ownership by subject. Without a configured gateway the job API binds to loopback only. `/health` uses `HEALTH_TOKEN`.
+- **Libraries (runtime):**
+  - `org.open-fitness-framework:off-core` (released versions from Maven Central only; 0.1.0 at `/init`): model, strict JSON, JCS, digests, `ArtifactRef`, resolvers, `Signer`, report building and verification, definition checks;
+  - Jackson 3 (`tools.jackson`), the generation off-core uses; no Jackson 2 on the classpath;
+  - Javalin 7 (brings Jetty 12 and the Kotlin standard library);
+  - picocli;
+  - FastCSV (`de.siegmar:fastcsv`) for CSV: RFC 4180, streaming;
+  - `org.xerial:sqlite-jdbc` for GeoPackage, opened read-only, extension loading and `ATTACH` disabled; no geometry parsing in v1;
+  - JSON Schema validation through off-core (networknt 3.x, remote `$ref` off);
+  - SLF4J 2.0 with Logback, JSON lines through Logback's `JsonEncoder`;
+  - JSpecify (`@Nullable`).
+- **JWT / JWS:** the JDK's crypto plus strict parsers, as in off-core (report signing through off-core's `Signer`, gateway JWT verification in `off-engine-server`). No JOSE library at runtime; Nimbus JOSE+JWT in test scope only.
+- **Tests:**
+  - JUnit 5 + AssertJ for unit tests in every module;
+  - `off-engine-e2e`: end-to-end tests against `BASE_URL` (the built image in the CI test environment); every response is validated against `openapi.yaml`;
+  - Testcontainers only where a test needs the OFE and runner pair locally;
+  - the reference external check: pytest via uv.
+- **Quality:**
+  - Spotless with google-java-format (pinned as in off-core);
+  - Error Prone + NullAway (JSpecify mode);
+  - `-Xlint:all -Werror`;
+  - JaCoCo gates per module (set by the feature that adds code; target ≥ 90 % line and ≥ 85 % branch for `off-engine-spi`, `off-engine-core` and `off-engine-checks`);
+  - javadoc with doclint for the published modules;
+  - forbidden-apis: no `java.net`, sockets, `HttpClient`, `ProcessBuilder` or `Runtime.exec` in `off-engine-checks` and the check SPI (ArchUnit where forbidden-apis cannot express a rule);
+  - actionlint for workflows; hadolint for the `Dockerfile` (from PROJ-2);
+  - reproducible JARs (`project.build.outputTimestamp`).
+- **Package manager / build:** Maven via the Maven Wrapper (`./mvnw`), versions of all libraries and plugins as properties in the parent POM. uv for the Python reference check.
+- **Image:** `Dockerfile` in the repo root: Eclipse Temurin 21 JRE + Python 3, non-root user, build arguments `GIT_COMMIT` and `APP_VERSION`. Default command `ofe serve`; `ofe runner` and every CLI command run from the same image. Published as `ghcr.io/open-fitness-framework/off-engine` (amd64).
+- **Dependency updates:** Dependabot (Maven, GitHub Actions, Docker, uv).
+- **Hosting:** none in this project (see `docs/operations.md`). Delivered as the runnable JAR (GitHub Releases), the OCI image (GHCR) and the Maven modules (Maven Central), released with PROJ-16.
+- **License:** Apache License 2.0.
+- **Stack packs:** none (no Java pack exists in the factory). The key conventions are below.
 
-## Konventionen
-_Ordnerstruktur, Namensregeln, Besonderheiten. Was die Factory wissen muss, um sich in den Code einzufügen._
+## Conventions
 
-## Befehle
-_Stehen in `.factory/setup.json` (install, dev, preview, checks)._
+**Coordinates and packages**
+- groupId `org.open-fitness-framework`; artifactIds `off-engine-parent`, `off-engine-spi`, `off-engine-core`, `off-engine-checks`, `off-engine-server`, `off-engine-cli`, `off-engine-e2e` (not published). Version `0.1.0-SNAPSHOT` until the first release.
+- Base package `org.openfitnessframework.off.engine`, one JPMS module per published Maven module:
+  - `…engine.spi` (`off-engine-spi`): check SPI (`Check`, `CheckContext`, `CheckResult`, test and measurement results, evidence files, limitations) and the external check protocol version;
+  - `…engine` (`off-engine-core`): the façade `OffEngine` (`bind`, `verifyBinding`, `assess`, key management) with subpackages `binding`, `order`, `registry`, `report`, `evidence`, `keys`, `download`, `runner` (launcher and runner protocol), `job`;
+  - `…engine.checks` (`off-engine-checks`): `schema`, `completeness`, `input` (CSV and GeoPackage readers);
+  - `…engine.server` (`off-engine-server`): routes, gateway JWT, problem details, OpenAPI serving;
+  - `…engine.cli` (`off-engine-cli`): picocli commands.
+- Implementation packages end in `.internal` and are not exported.
+
+**Layout**
+```
+pom.xml                                  parent: versions, plugins, quality gates
+off-engine-spi/                          check SPI (small, stable, for third-party plug-ins)
+off-engine-core/                         engine API, no HTTP, no CLI
+off-engine-checks/                       first checks + their AssertionDefinition documents and the manifest-format artifact (src/main/resources/artifacts/)
+off-engine-server/                       Javalin adapter, openapi.yaml
+off-engine-cli/                          picocli, builds the runnable JAR (shaded, main class …engine.cli.Ofe)
+off-engine-e2e/                          end-to-end tests against BASE_URL (not published)
+checks/python-attribute-completeness/    reference external check (uv project)
+deploy/compose.test.yml                  OFE + runner for CI (PROJ-2)
+Dockerfile                               image (PROJ-2)
+```
+
+**Rules**
+- The engine (`off-engine-core`) knows neither HTTP nor picocli. Adapters only translate between their protocol and the engine API.
+- Every check result passes off-core's definition validation before the OFE builds a record; invalid check output is never signed. A crash or timeout becomes `earl:cantTell` / EXECUTION_ERROR or `executionStatus: error`, never `earl:failed`.
+- Check code runs only in the runner when the OFE serves HTTP (`checks.runner=remote`); `checks.runner=local` is an explicit opt-in that logs a warning. The CLI runs checks locally.
+- Versioned artifacts (manifest format, external check protocol, OpenAPI document, the definitions) carry a version; an incompatible change is a new version. Their JSON shapes are decided in the specs of PROJ-4 and PROJ-11.
+- No record contents, tokens, key material or URL query strings in logs, errors or exception messages.
+- Clock and randomness are injected (`Clock`, id generator) so that tests are deterministic.
+- Spec ambiguities become issues on the specification repository, not silent decisions in code.
+
+## Commands
+
+Defined in `.factory/setup.json` (install, checks). `dev` and `preview` stay empty until PROJ-2 provides `ofe serve`.
