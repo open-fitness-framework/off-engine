@@ -13,6 +13,11 @@
   <name>OFF Engine Core</name>
   <description>Engine API of the OFF Engine: snapshot binding, assessment orders, check execution, report building and signing, evidence and keys.</description>
 
+  <properties>
+    <coverage.line.minimum>0.90</coverage.line.minimum>
+    <coverage.branch.minimum>0.85</coverage.branch.minimum>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>org.open-fitness-framework</groupId>
