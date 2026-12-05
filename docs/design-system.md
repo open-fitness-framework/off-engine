@@ -43,7 +43,7 @@ Follows off-core's API guide:
   - `GET /v1/jobs/{id}/report` → the compact JWS as `application/vc+jwt`.
   - A job belongs to the subject that created it; other subjects get `404`, never `403`, so that job ids leak nothing.
 - **Errors:** RFC 9457 `application/problem+json` with `type`, `title`, `status`, a stable `code` and, for invalid input, `violations` (`code`, `pointer`, `message`). Error text never contains file paths, internal host names, record contents or tokens.
-- **Public endpoints:** the issuer JWKS (path from the issuer configuration, default `/.well-known/jwks.json`), `/openapi.json`, `/evidence/{digest}` (only when the OFE hosts evidence), `/livez`, `/readyz`; `/health` with `HEALTH_TOKEN`; `/metrics` when switched on.
+- **Public endpoints:** the issuer JWKS (path from the issuer configuration, default `/.well-known/jwks.json`), `/openapi.json`, `/evidence/{digest}` (only when the OFE hosts evidence), `/livez`, `/readyz`; `/health` with the health token (from `HEALTH_TOKEN_FILE`); `/metrics` when switched on.
 - Limits (request size, number of files, download size) are part of the OpenAPI document and answered with `413` / `422` and a problem code.
 
 ## Logs
