@@ -56,8 +56,8 @@
 ```
 pom.xml                                  parent: versions, plugins, quality gates
 off-engine-spi/                          check SPI (small, stable, for third-party plug-ins)
-off-engine-core/                         engine API, no HTTP, no CLI
-off-engine-checks/                       first checks + their AssertionDefinition documents and the manifest-format artifact (src/main/resources/artifacts/)
+off-engine-core/                         engine API, no HTTP, no CLI; the manifest-format artifact (src/main/resources/artifacts/, PROJ-4)
+off-engine-checks/                       first checks + their AssertionDefinition documents (src/main/resources/artifacts/)
 off-engine-server/                       Javalin adapter, openapi.yaml
 off-engine-cli/                          picocli, builds the runnable JAR (shaded, main class …engine.cli.Ofe)
 off-engine-e2e/                          end-to-end tests against BASE_URL (not published)

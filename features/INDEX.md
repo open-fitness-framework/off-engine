@@ -9,7 +9,7 @@ Next free ID: PROJ-18
 | PROJ-1 | Conventions check | Platform | Approved | [PROJ-1-conventions-check](PROJ-1-conventions-check/) |
 | PROJ-2 | CI and test environment (Java 21/25, image, OFE + runner in compose, minimal `serve`) | Platform | Approved | [PROJ-2-ci-test](PROJ-2-ci-test/) |
 | PROJ-3 | Health check (`signing-key`, `storage`, `runner`, `gateway-jwks`, `ofc`) | Platform | Planned | [PROJ-3-health-check](PROJ-3-health-check/) |
-| PROJ-4 | Snapshot binding: manifest format v1, `bind`, `verify-binding` (incl. `--from-report`, `--from-request`, `--decision`) | Product | Planned | [PROJ-4-snapshot-binding](PROJ-4-snapshot-binding/) |
+| PROJ-4 | Snapshot binding: manifest format v1, `bind`, `verify-binding` (incl. `--from-report`, `--from-request`, `--decision`) | Product | Architected | [PROJ-4-snapshot-binding](PROJ-4-snapshot-binding/) |
 | PROJ-5 | Issuer configuration, software keys, JWKS export and rotation (`keys`) | Product | Approved | [PROJ-5-issuer-keys-jwks](PROJ-5-issuer-keys-jwks/) |
 | PROJ-6 | Check SPI, definition registry, in-process plug-ins, result validation, crashes and unexecuted statements | Product | Planned | [PROJ-6-check-spi-registry](PROJ-6-check-spi-registry/) |
 | PROJ-7 | Assessment orders (incl. profiles), report building and signing (`assess`) | Product | Planned | [PROJ-7-orders-reports-assess](PROJ-7-orders-reports-assess/) |
