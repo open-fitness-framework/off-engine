@@ -191,8 +191,29 @@ class AttributeCompletenessCheckTest {
 
   @Test
   void quotedFieldsWithCommasAndLineBreaksAreOneField() throws Exception {
-    String csv = "id,note\r\n1,\"a, b\"\r\n2,\"line\nbreak\"\r\n3,\r\n\r\n";
+    String csv = "id,note\r\n1,\"a, b\"\r\n2,\"line\nbreak\"\r\n3,\r\n";
     assertValue(run(harness.file("q.csv", csv), "note"), "0.666666666666", "3", "2");
+  }
+
+  @Test
+  void anEmptyLineInAOneColumnFileIsARecordWithAMissingValue() throws Exception {
+    // RFC 4180: an empty line is a record with one empty field; the final line break is no record
+    assertValue(run(harness.file("one.csv", "h\n1\n\n2\n"), "h"), "0.666666666666", "3", "2");
+    assertValue(run(harness.file("end.csv", "h\n1\n2\n\n"), "h"), "0.666666666666", "3", "2");
+    assertValue(run(harness.file("crlf.csv", "h\r\n1\r\n\r\n2"), "h"), "0.666666666666", "3", "2");
+  }
+
+  @Test
+  void anEmptyLineInAMultiColumnFileIsUnreadable() throws Exception {
+    // EC-2: an empty line is a row with fewer fields than the header
+    assertRefused(
+        run(harness.file("blank.csv", "id,h\n1,1\n\n2,2\n"), "h"),
+        ExecutionStatus.ERROR,
+        CheckLimitation.UNREADABLE_DATASET);
+    assertRefused(
+        run(harness.file("tail.csv", "id,h\n1,1\n\n"), "h"),
+        ExecutionStatus.ERROR,
+        CheckLimitation.UNREADABLE_DATASET);
   }
 
   @Test

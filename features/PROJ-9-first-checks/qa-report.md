@@ -39,7 +39,7 @@
 
 ## Edge Cases
 - ✅ EC-1: duplicate CSV header names → `UNREADABLE_DATASET`.
-- ✅ EC-2: more or fewer fields than the header → `UNREADABLE_DATASET`.
+- ✅ EC-2: more or fewer fields than the header → `UNREADABLE_DATASET`, including an empty line in a file with several columns (an empty line is a row with one empty field, RFC 4180).
 - ✅ EC-3: `1e3` converts; `01` and `+5` stay strings and fail `type`.
 - ✅ EC-4: REAL infinity (`1e999`, `-1e999`) → `type` error of that record, no crash (SQLite stores NaN as NULL, so infinity is the case that occurs).
 - ✅ EC-5: 1,200 errors → 1,000 listed in record order, `errorCount` 1200, `truncated` true.
@@ -49,6 +49,8 @@
 ## Bugs
 - Found and fixed during QA (Medium): a binary value in a GeoPackage column that is not declared `BLOB` was read into memory before being left out, so one very large blob could exhaust a small heap. SQLite now replaces such values by an empty blob inside the query; tests insert a 1 MB blob into a `TEXT` column.
 
+- Found in acceptance round 1 and fixed (F-1, High): empty CSV lines were skipped instead of read per RFC 4180, so a one-column CSV with an empty record overstated completeness (`h\n1\n\n2\n` gave `1` instead of `0.666666666666`) and an empty line in a multi-column CSV was not `UNREADABLE_DATASET`. Empty lines are now rows with one empty field; only the final line break of the file starts no new row; an empty first line is no header row. Both definitions' `interpretation` states this rule, so their bytes and pinned digests changed (they are not published yet). New tests in `AttributeCompletenessCheckTest` and `SchemaConformityCheckTest` cover both cases (LF, CRLF, a blank last line).
+
 ## Security
 - No network or process APIs in the checks (forbidden-apis, all of `java.net`); networknt's schema loader has remote fetching off and blocks every external load, so no schema is ever fetched or read from disk or the class path.
 - GeoPackages: read-only, immutable, `query_only`, `trusted_schema` off, extensions never enabled (enabling them is a forbidden API), no attachments; crafted SQL in views or generated columns is refused.
@@ -56,7 +58,7 @@
 - Residual risk (Low, by design): a schema `pattern` with catastrophic backtracking can run until the statement deadline; the engine then abandons the check (`CHECK_TIMEOUT`), and process isolation is the runner's job (PROJ-14).
 
 ## Automated Tests
-- Unit/integration (`off-engine-checks`, 72 tests): `AttributeCompletenessCheckTest`, `SchemaConformityCheckTest`, `CompletenessPluginTest`, `DefinitionsTest`, `EngineIntegrationTest`, `GeoPackageHardeningTest`, `ForbiddenApisTest`, `LargeDatasetTest`; coverage 92.4 % lines, 85.8 % branches (gates 90 % / 85 %).
+- Unit/integration (`off-engine-checks`, 75 tests): `AttributeCompletenessCheckTest`, `SchemaConformityCheckTest`, `CompletenessPluginTest`, `DefinitionsTest`, `EngineIntegrationTest`, `GeoPackageHardeningTest`, `ForbiddenApisTest`, `LargeDatasetTest`; coverage 92.4 % lines, 85.8 % branches (gates 90 % / 85 %).
 - `off-engine-core`: `ArtifactAccessTest`; `off-engine-spi`: `CheckResultTest` (context with artifacts); `off-engine-cli`: `ChecksCommandTest` (built-in checks).
 - `./mvnw -B verify` green for all modules (format, Error Prone + NullAway, forbidden-apis, tests, coverage, javadoc). No HTTP changes, so no E2E change.
 

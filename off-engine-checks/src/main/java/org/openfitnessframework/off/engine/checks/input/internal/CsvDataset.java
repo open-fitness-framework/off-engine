@@ -24,9 +24,12 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * A CSV file read by RFC 4180 (PROJ-9 AC-4): UTF-8, an optional byte order mark, comma as
- * separator, double quotes, a mandatory header row. Completely empty lines are skipped. Duplicate
- * header names, a row with more or fewer fields than the header, broken quoting or an oversized
- * field make the file unreadable. Every field is text; an empty field is missing.
+ * separator, double quotes, a mandatory header row. Empty lines are not skipped: an empty line is a
+ * row with one empty field (only the line break at the end of the file starts no new row, RFC 4180
+ * section 2.2), so it is a record of a one-column file and an unreadable row otherwise. An empty
+ * first line is no header row. Duplicate header names, a row with more or fewer fields than the
+ * header, broken quoting or an oversized field make the file unreadable. Every field is text; an
+ * empty field is missing.
  */
 final class CsvDataset implements DatasetReader {
 
@@ -60,7 +63,7 @@ final class CsvDataset implements DatasetReader {
               .fieldSeparator(',')
               .quoteCharacter('"')
               .commentStrategy(CommentStrategy.NONE)
-              .skipEmptyLines(true)
+              .skipEmptyLines(false)
               .extraFieldStrategy(FieldMismatchStrategy.STRICT)
               .missingFieldStrategy(FieldMismatchStrategy.STRICT)
               .allowUnclosedQuote(false)
@@ -72,7 +75,7 @@ final class CsvDataset implements DatasetReader {
     try {
       Iterator<CsvRecord> records = csv.iterator();
       CsvRecord header = nextRecord(records);
-      if (header == null) {
+      if (header == null || isEmptyLine(header)) {
         throw new UnreadableDatasetException("the CSV file has no header row");
       }
       List<String> columns = List.copyOf(header.getFields());
@@ -87,6 +90,11 @@ final class CsvDataset implements DatasetReader {
       closeQuietly(csv);
       throw e;
     }
+  }
+
+  /** An empty line (or a lone empty quoted field): one field, empty. */
+  private static boolean isEmptyLine(CsvRecord header) {
+    return header.getFieldCount() == 1 && header.getField(0).isEmpty();
   }
 
   private static Reader withoutBom(Reader reader) throws IOException {
@@ -120,9 +128,16 @@ final class CsvDataset implements DatasetReader {
 
   @Override
   public boolean next() throws UnreadableDatasetException {
-    current = nextRecord(records);
-    if (current == null) {
+    CsvRecord record = nextRecord(records);
+    current = record;
+    if (record == null) {
       return false;
+    }
+    // FastCSV exempts empty lines from its field count check; an empty line is one empty field
+    if (record.getFieldCount() != columns.size()) {
+      current = null;
+      throw new UnreadableDatasetException(
+          "the CSV file is malformed (quoting, field count or field size)");
     }
     position++;
     return true;

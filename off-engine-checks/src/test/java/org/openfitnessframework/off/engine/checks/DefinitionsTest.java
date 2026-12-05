@@ -26,10 +26,10 @@ class DefinitionsTest {
 
   /** The pinned digests; a change to a published document must fail this test. */
   private static final String SCHEMA_CONFORMITY_DIGEST =
-      "f83fa5afeea8a48295174b332bc58aee4a58b536eb40eca992a8182f31feff63";
+      "f28ab4abc86d1fd29aabbd6273461206c2b1967f7220f371a75eecb5b64ff343";
 
   private static final String ATTRIBUTE_COMPLETENESS_DIGEST =
-      "53b0215b6a0ac4cd8f87054a899aa5791dc551a20c801589fba6c5a9478a2aae";
+      "9e7cf7fe3bb8bc75386792a6a24b3ec1fcd91796af3c1828219dda427edf59ce";
 
   private static byte[] bytes(Check check, ArtifactRef ref) throws IOException {
     try (InputStream in = check.openDefinition(ref)) {
@@ -91,8 +91,8 @@ class DefinitionsTest {
   @Test
   void theDocumentsStateEveryRule() throws IOException {
     String shared =
-        "application_id|GPKG|UTF-8|RFC 4180|comma|byte order mark|header row|empty lines are"
-            + " skipped|data row number, starting at 1|read-only|no SQLite extension is loaded|no"
+        "application_id|GPKG|UTF-8|RFC 4180|comma|byte order mark|header row|Empty lines are"
+            + " not skipped|one empty field|end of the file|data row number, starting at 1|read-only|no SQLite extension is loaded|no"
             + " other database is attached|gpkg_contents|features or attributes|not a view|rowid"
             + "|UNSUPPORTED_SNAPSHOT|UNSUPPORTED_FORMAT|AMBIGUOUS_DATASET|UNREADABLE_DATASET"
             + "|never from the file name";
