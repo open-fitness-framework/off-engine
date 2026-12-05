@@ -108,3 +108,11 @@ No. Downloads are an engine capability; the HTTP job API that uses them is PROJ-
 - **All files of an order are tried after a failure** | **Alternative:** cancel the rest at the first failure | **Trade-off:** may download more before rejecting, but the error names every affected path at once (2026-12-05)
 - **Content snapshot file named after the last URL path segment** | **Alternative:** a fixed name | **Trade-off:** checks that look at the file extension (CSV, GeoPackage) see the real name; invalid names fall back to `snapshot` (2026-12-05)
 - **`assessDetailed` next to `assess`** | **Alternative:** change the return type of `assess` | **Trade-off:** one more method, but existing callers keep working (2026-12-05)
+
+## Implementation
+- **Built as planned:** `order` has the new location forms (`SnapshotLocation`, `ManifestLocation`); `download` holds `DownloadSettings`, `Allowlist` and `HostResolver`; `download.internal` holds the HTTPS client (`HttpsFetcher`), URL and address rules (`TargetUrl`, `IpAddresses`, `AddressPolicy`), streams and the per-order `SnapshotDownloader`. `report.internal.SnapshotStage` replaces the snapshot step of the `Assessor` for local and remote data. `OffEngine.assessDetailed` returns `AssessOutcome` (report, binding, `BindingOrigin`); `assess` delegates to it. The CLI summary has a `binding:` line, `--json` the members `binding` and `bindingOrigin`.
+- **Order schema v1** gained the `url` and `files` forms and the manifest `url` form; its pinned digest changed (the format has not been released).
+- **Job directory:** it is now created before the snapshot step (downloads need it), so the work directory itself exists after a rejected order, but stays empty.
+- **`Content-Length` above a limit:** the request has been sent, but no body byte is read; the response is closed at once. That is the earliest point the announced size is known.
+- **Time limits:** a read or connect whose timeout was shortened by the order deadline counts as the deadline (`DOWNLOAD_TIMEOUT`, no retry); otherwise as idle or connect timeout (retried).
+- **Tests:** a raw HTTPS test server on `127.0.0.1` and a test CA, both created at test time (`keytool`), allowlisted `localhost` and a controllable resolver for the rebinding and blocked-range tests. No test reaches the internet.
