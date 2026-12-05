@@ -86,3 +86,13 @@ No. Everything runs locally on files; an HTTP endpoint is out of scope (PROJ-13)
 - **Manifest written entry by entry** | **Alternative:** one off-core JSON tree for the whole manifest | **Trade-off:** a few lines of framing code, but memory stays small for 100,000 files; a test proves byte equality with off-core's JCS (2026-12-05)
 - **Streaming SHA-256 with the JDK** | **Alternative:** read files into memory for off-core's `Digests.sha256` | **Trade-off:** none in result (same algorithm, same off-core `Digest`), required for files over 4 GB (2026-12-05)
 - **Without `--manifest`, forbidden entries count as mismatch** | **Alternative:** exit 2 as in `bind` | **Trade-off:** consistent with AC-17 (such entries are "added") and AC-18 (an added file gives exit 1) (2026-12-05)
+
+## Implementation
+
+- Built as planned: `OffEngine` (`manifestFormat`, `bind`, `verifyBinding`), `EngineValidation` / `EngineViolation`, the `binding` package (`BindingCode`, `ManifestFormat`, `BindResult`, `VerificationResult`, `ManifestDifferences`, `BindingSource`, `BindingSources`) and its `internal` package (scanner, streaming digester, manifest writer and reader, path rules); CLI commands `manifest-format`, `bind`, `verify-binding`.
+- `BindingCode` also has `NOT_FOUND` (path does not exist) besides the codes listed above.
+- `bind` output: without `--out` the binding goes to stdout and the human summary to stderr, so `ofe bind … > binding.json` works; with `--out` the summary goes to stdout; `--json` prints one document with the binding and the summary facts.
+- Ids are checked one by one with off-core's `Uris.checkAbsolute` (the rule `AssetBinding` applies), so each violation names its option; a missing id is `MISSING_MEMBER`. The finished binding is still built with off-core's `AssetBinding` builder.
+- Names that are not valid UTF-8 are detected by resolving the decoded name again: on Linux an undecodable byte becomes U+FFFD and the re-encoded name does not exist. This needs a UTF-8 platform encoding for file names (the Temurin image sets `LANG=en_US.UTF-8`).
+- A report given as JWS may end with a newline (common in `.jwt` files); only the form is checked (`MALFORMED_JWS`), the payload then goes through off-core's credential reader.
+- `off-engine-core` publishes a test JAR with `BindingTestData` so the CLI tests share the generated reports, requests and decisions.
