@@ -33,6 +33,8 @@ import picocli.CommandLine.Spec;
  */
 @Command(
     name = "verify-binding",
+    mixinStandardHelpOptions = true,
+    versionProvider = Ofe.Version.class,
     description = {
       "Check a file or directory against an asset binding; compares bytes only.",
       "Exactly one of --binding, --from-report, --from-request; --decision only with",

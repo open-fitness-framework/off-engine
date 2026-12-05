@@ -37,6 +37,8 @@ import picocli.CommandLine.Spec;
  */
 @Command(
     name = "bind",
+    mixinStandardHelpOptions = true,
+    versionProvider = Ofe.Version.class,
     description = {
       "Bind a file (digestKind content) or a directory (digestKind manifest) to an asset binding.",
       "Directories need --manifest-out: the manifest is written there and the binding digest is",
