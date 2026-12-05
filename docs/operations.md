@@ -39,6 +39,8 @@ No environment runs on the factory server, so no capacity calculation is needed.
 | volume (file) | `ofe-keys` | key directory: the key history file with the previous **public** keys (`OFE_KEY_HISTORY_FILE`, PROJ-5); not secret | yes: losing the history drops earlier keys from the JWKS and breaks verification of earlier reports; a configured but missing history file stops the OFE from starting |
 | volume | `ofe-jobs` | job directory: downloads and per-job check inputs and outputs, shared with the runner; also holds the runner's Unix socket | no: temporary, deleted at the end of each job |
 | directory (read-only) | `ofe-plugins` | optional plug-in directory with third-party check JARs (PROJ-6) | no: provided by the deployment from its own source (image or release artifacts), not written by the OFE |
+| directory (read-only) | `ofe-artifacts` | optional artifact directories with the fitness profiles orders may name, index (`artifacts.json`) or content-addressed (`sha-256/<hex>`); `artifactDirectories` / `OFE_ARTIFACT_DIRS` (PROJ-7) | no: provided by the deployment from its own source; profiles are checked by digest on every order |
+| file (read-only) | `ofe-check-configuration` | optional check configuration `{"id": <uri>, "checks": {…}}`, pinned at startup and named in every report as `assessment.configuration`; `checkConfiguration` / `OFE_CHECK_CONFIGURATION_FILE` (PROJ-7) | yes, in the deployment's configuration source: reports name it by id and digest, so the exact bytes must stay available for as long as reports refer to it; a changed file is a new configuration (new digest, ideally a new id) |
 | memory | – | job queue and finished jobs (24 h) | no: lost on restart, clients resubmit |
 | memory | – | cached gateway JWKS (PROJ-3, PROJ-13) and a short cache of health results (a few seconds) | no: rebuilt after a restart |
 
@@ -74,6 +76,7 @@ Components that are not configured are not listed in `/health`. `/readyz` fails 
 | download targets (snapshot URLs, PROJ-12) | supplied per job by the client and different for every order; there is no fixed target to probe. A failed or blocked download fails only that job, with a clear error in the job status |
 | plug-in directory (PROJ-6) | checked once at startup: a configured but missing directory stops the OFE, so a running OFE always has it |
 | key history file (PROJ-5) | checked once at startup like the plug-in directory; the loaded keys are covered by `signing-key` |
+| artifact directories and check configuration (PROJ-7) | read-only inputs checked once at startup: a missing directory, an invalid index or an invalid check configuration stops the OFE |
 | Maven Central, GitHub Releases, GHCR | release-time targets of PROJ-16, not used by a running OFE |
 | Infisical or another secret store | the OFE never talks to a secret store; it reads mounted files (PROJ-5) |
 
