@@ -28,7 +28,7 @@ Note: factory-pipelines is pinned to **v0.3.2** (in `delivery.yml` and in the `d
 - ✅ EC-1: compose starts only `ofe` and `runner`; `/readyz` checks that the data and job directories are writable.
 - ✅ EC-2: `e2e` is the Maven failsafe module `off-engine-e2e`; the image is built from the runnable JAR of `off-engine-cli`.
 - ✅ EC-3: both Java 21 and 25 are green; nothing dropped from the matrix.
-- ✅ EC-4: the pipeline sets up the JDK from `.java-version` (21); no JDK selection in `.factory/setup.json`. The enforcer rule `evaluateBeanshell` in the parent POM compares `.java-version` with `maven.compiler.release` and fails the build when they differ. Checked locally (rework after acceptance round 1): `echo 25 > .java-version && ./mvnw -B -DskipTests install` fails with "`.java-version` must contain the same Java version as maven.compiler.release (21)"; with `21` the build is green (change reverted, not committed).
+- ✅ EC-4: the pipeline sets up the JDK from `.java-version` (21); no JDK selection in `.factory/setup.json`. The enforcer rule `evaluateBeanshell` in the parent POM compares `.java-version` with `maven.compiler.release` and fails the build when they differ or the file is missing; the Dockerfile copies `.java-version` into the build stage so the rule also runs in the image build. Checked locally (rework after acceptance round 1): `echo 25 > .java-version && ./mvnw -B -DskipTests install` fails with "`.java-version` must contain the same Java version as maven.compiler.release (21)"; with `21` the build is green (change reverted, not committed).
 - ✅ EC-5: Dependabot PRs run `ci.yml` and `delivery.yml`; nothing auto-merges (no auto-merge configured).
 
 ## Bugs

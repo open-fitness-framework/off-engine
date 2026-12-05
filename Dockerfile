@@ -5,7 +5,7 @@
 FROM eclipse-temurin:21-jdk-noble@sha256:43151467884a80872f6b3683c08969a8d07188ce3d0c357da52bb7e931c350c1 AS build
 WORKDIR /src
 COPY .mvn/ .mvn/
-COPY mvnw pom.xml LICENSE ./
+COPY mvnw pom.xml LICENSE .java-version ./
 COPY off-engine-spi/ off-engine-spi/
 COPY off-engine-core/ off-engine-core/
 COPY off-engine-checks/ off-engine-checks/
