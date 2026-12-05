@@ -18,7 +18,7 @@ public final class OfeDefinitions {
       new ArtifactRef(
           "https://open-fitness-framework.org/defs/schema-conformity/1.0",
           new Digest(
-              Digest.SHA_256, "f83fa5afeea8a48295174b332bc58aee4a58b536eb40eca992a8182f31feff63"));
+              Digest.SHA_256, "f28ab4abc86d1fd29aabbd6273461206c2b1967f7220f371a75eecb5b64ff343"));
 
   /** The class path resource of {@link #SCHEMA_CONFORMITY}. */
   public static final String SCHEMA_CONFORMITY_RESOURCE = "/artifacts/schema-conformity-1.0.json";
@@ -31,7 +31,7 @@ public final class OfeDefinitions {
       new ArtifactRef(
           "https://open-fitness-framework.org/defs/attribute-completeness/1.0",
           new Digest(
-              Digest.SHA_256, "53b0215b6a0ac4cd8f87054a899aa5791dc551a20c801589fba6c5a9478a2aae"));
+              Digest.SHA_256, "9e7cf7fe3bb8bc75386792a6a24b3ec1fcd91796af3c1828219dda427edf59ce"));
 
   /** The class path resource of {@link #ATTRIBUTE_COMPLETENESS}. */
   public static final String ATTRIBUTE_COMPLETENESS_RESOURCE =

@@ -165,6 +165,13 @@ class SchemaConformityCheckTest {
   // ------------------------------------------------------------------------------ AC-20, EC-4
 
   @Test
+  void anEmptyLineInAOneColumnFileIsARecordWithoutTheProperty() throws Exception {
+    // RFC 4180: the empty second line is record 2 with an empty (missing) id
+    Path csv = harness.file("one.csv", "id\n1\n\n3\n");
+    assertThat(errors(log(run(csv, BUILDINGS)))).containsExactly("2 /id required");
+  }
+
+  @Test
   void geoPackageValuesKeepTheirStorageClass() throws Exception {
     Path gpkg =
         TestGeoPackages.buildings(
