@@ -37,7 +37,12 @@ public final class RecordConverter {
 
   private static final JsonNodeFactory NODES = JsonNodeFactory.instance;
 
-  /** An error found while converting, before validation. */
+  /**
+   * An error found while converting, before validation.
+   *
+   * @param pointer the JSON Pointer of the property
+   * @param keyword the schema keyword the error counts as ({@code type})
+   */
   public record ConversionError(String pointer, String keyword) {}
 
   private final List<String> columns;

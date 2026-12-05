@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.openfitnessframework.off.engine.OffEngineInfo;
+import org.openfitnessframework.off.engine.checks.OfeDefinitions;
 import org.openfitnessframework.off.engine.testchecks.TestDefinitions;
 import org.openfitnessframework.off.engine.testchecks.TestDefinitions.Definition;
 import org.openfitnessframework.off.engine.testchecks.TestJars;
@@ -51,18 +53,36 @@ class ChecksCommandTest {
   }
 
   @Test
-  void listsNoChecksAndTheRegistryDigestWithoutPlugins() {
+  void listsTheBuiltInChecksAndTheRegistryDigestWithoutPlugins() {
+    // PROJ-9 AC-1, AC-26: the two built-in checks with the engine's version and their definitions
     assertThat(run("checks", "list")).isZero();
+    String version = OffEngineInfo.version();
     assertThat(out.toString())
-        .contains("registry digest: sha-256 " + EMPTY_DIGEST)
-        .contains("0 check(s)");
+        .contains("registry digest: sha-256 ")
+        .doesNotContain(EMPTY_DIGEST)
+        .contains("2 check(s)")
+        .contains(
+            "https://open-fitness-framework.org/ofe/checks/schema-conformity "
+                + version
+                + "  [built-in]")
+        .contains(
+            "https://open-fitness-framework.org/ofe/checks/attribute-completeness "
+                + version
+                + "  [built-in]")
+        .contains(
+            "  https://open-fitness-framework.org/defs/schema-conformity/1.0  sha-256 "
+                + OfeDefinitions.SCHEMA_CONFORMITY.digest().value())
+        .contains(
+            "  https://open-fitness-framework.org/defs/attribute-completeness/1.0  sha-256 "
+                + OfeDefinitions.ATTRIBUTE_COMPLETENESS.digest().value())
+        .doesNotContain("defs.example.org");
   }
 
   @Test
   void listsPluginChecksWithVersionDefinitionsAndSource() throws IOException {
     assertThat(run("checks", "list", "--plugin-dir", pluginDirectory().toString())).isZero();
     assertThat(out.toString())
-        .contains("1 check(s)")
+        .contains("3 check(s)")
         .contains("https://example.org/checks/topology 2.0.0  [plug-in topology.jar]")
         .contains("  " + D.ref().id() + "  sha-256 " + D.ref().digest().value())
         .doesNotContain(EMPTY_DIGEST);

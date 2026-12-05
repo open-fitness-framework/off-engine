@@ -29,7 +29,14 @@ public final class ValidationLog {
   private long invalidRecords;
   private long errorCount;
 
-  /** Counts one valid or invalid record. */
+  /** An empty log. */
+  public ValidationLog() {}
+
+  /**
+   * Counts one record.
+   *
+   * @param valid whether the record had no error
+   */
   public void record(boolean valid) {
     records++;
     if (!valid) {
