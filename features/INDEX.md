@@ -26,13 +26,13 @@ Next free ID: PROJ-18
 
 **Build order:**
 ```
-P0: PROJ-1 → PROJ-2 → PROJ-4 ∥ PROJ-5 ∥ PROJ-6 → PROJ-7 → PROJ-8 ∥ PROJ-9 → PROJ-10
-P1: PROJ-11 ∥ PROJ-12 → PROJ-13 → PROJ-14 → PROJ-3 ∥ PROJ-15 → PROJ-16
+P0: PROJ-1 → PROJ-2 → PROJ-4 ∥ PROJ-5 ∥ PROJ-6 → PROJ-7 → PROJ-8 ∥ PROJ-12 → PROJ-9 → PROJ-10
+P1: PROJ-11 (after PROJ-10) ∥ PROJ-13 (after PROJ-8, PROJ-12) → PROJ-14 (after PROJ-11, PROJ-13) → PROJ-3 ∥ PROJ-15 → PROJ-16
 P2: PROJ-17 (waits for the off-catalogue publisher API)
 Product features start as soon as PROJ-2 is done.
 ```
 
-Dependencies in detail: PROJ-2 ← 1 · PROJ-3 ← 2, 13, 14 · PROJ-7 ← 4, 5, 6 · PROJ-8 ← 7 · PROJ-9 ← 6, 8 · PROJ-10 ← 7, 9 · PROJ-11 ← 6, 7 · PROJ-12 ← 4 · PROJ-13 ← 5, 7, 8, 12 · PROJ-14 ← 11, 13 · PROJ-15 ← 13 · PROJ-16 ← 10, 14 · PROJ-17 ← 8 and the OFC publisher API
+Dependencies in detail (summary of each spec's own Dependencies section, which decides; check it before every handover): PROJ-2 ← 1 · PROJ-3 ← 2, 5, 8, 13, 14 · PROJ-7 ← 4, 5, 6 · PROJ-8 ← 5, 6, 7 · PROJ-9 ← 6, 7, 8 · PROJ-10 ← 4, 5, 6, 7, 8, 9 · PROJ-11 ← 6, 7, 8, 9, 10 · PROJ-12 ← 4, 7 · PROJ-13 ← 2, 5, 7, 8, 12 · PROJ-14 ← 6, 8, 11, 13 · PROJ-15 ← 13, 14 · PROJ-16 ← 2, 10, 14 · PROJ-17 ← 8 and the OFC publisher API
 
 The JSON shapes of the manifest format (PROJ-4) and the external check protocol (PROJ-11) are decided in their `/write-spec` interviews.
 
