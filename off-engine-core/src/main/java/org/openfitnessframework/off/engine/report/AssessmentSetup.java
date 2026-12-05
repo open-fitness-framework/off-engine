@@ -183,8 +183,9 @@ public record AssessmentSetup(
   /**
    * Loads the setup from the configuration: issuer configuration, signing key and key history (with
    * test signature), execution settings, check configuration, artifact directories, the evidence
-   * settings (PROJ-8) and the download settings (PROJ-12). Every problem is reported at once; the issuer configuration and the keys
-   * come first, so that a missing signing key is reported before anything runs.
+   * settings (PROJ-8) and the download settings (PROJ-12). Every problem is reported at once; the
+   * issuer configuration and the keys come first, so that a missing signing key is reported before
+   * anything runs.
    *
    * @param config the merged configuration
    * @param registry the loaded check registry

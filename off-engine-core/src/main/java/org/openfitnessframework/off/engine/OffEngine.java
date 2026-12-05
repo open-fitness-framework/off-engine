@@ -168,17 +168,18 @@ public final class OffEngine {
    * is checked first ({@code DOWNLOAD_BLOCKED}: not {@code https}, user info, a port other than 443
    * or a blocked address that the allowlist does not cover, also after a redirect), then downloaded
    * with retries, size and time limits ({@code DOWNLOAD_FAILED}, {@code DOWNLOAD_TOO_LARGE}, {@code
-   * DOWNLOAD_TIMEOUT}) and verified against the binding ({@code BINDING_MISMATCH} per affected path,
-   * or for the whole snapshot). A location form that does not fit the binding is refused with {@code
-   * KIND_MISMATCH}. The job directory with all downloads is deleted at the end of every assessment.
+   * DOWNLOAD_TIMEOUT}) and verified against the binding ({@code BINDING_MISMATCH} per affected
+   * path, or for the whole snapshot). A location form that does not fit the binding is refused with
+   * {@code KIND_MISMATCH}. The job directory with all downloads is deleted at the end of every
+   * assessment.
    *
    * @param order the order
    * @param profileFile the bytes of a profile file, asked before the artifact directories, or
    *     {@code null}
    * @return the issued report (JWS bytes, credential, {@code ArtifactRef}) with the list of its
    *     stored evidence files, the binding it names and how that binding came about (given and
-   *     verified, computed from local data, or computed from the downloaded bytes; PROJ-12 AC-4), or
-   *     the violations of the order; then no check ran and nothing was signed
+   *     verified, computed from local data, or computed from the downloaded bytes; PROJ-12 AC-4),
+   *     or the violations of the order; then no check ran and nothing was signed
    * @throws IllegalStateException if this engine was created without a setup, or if the report
    *     cannot be built, validated, signed or verified (nothing is returned then)
    * @throws org.openfitnessframework.off.engine.AssessmentFailedException (an {@code
