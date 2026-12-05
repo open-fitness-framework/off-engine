@@ -13,4 +13,31 @@
   <name>OFF Engine SPI</name>
   <description>Check SPI of the OFF Engine: the interfaces and result types a check plug-in implements, and the version of the external check protocol.</description>
 
+  <properties>
+    <coverage.line.minimum>0.90</coverage.line.minimum>
+    <coverage.branch.minimum>0.85</coverage.branch.minimum>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.open-fitness-framework</groupId>
+      <artifactId>off-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.jspecify</groupId>
+      <artifactId>jspecify</artifactId>
+    </dependency>
+
+    <dependency>
+      <groupId>org.assertj</groupId>
+      <artifactId>assertj-core</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
 </project>

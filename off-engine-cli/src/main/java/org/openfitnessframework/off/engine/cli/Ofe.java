@@ -29,6 +29,7 @@ import picocli.CommandLine.Command;
       RunnerCommand.class,
       ConfigCommand.class,
       KeysCommand.class,
+      ChecksCommand.class,
       VersionCommand.class
     })
 public final class Ofe {

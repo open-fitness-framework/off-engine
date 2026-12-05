@@ -13,4 +13,11 @@
   <name>OFF Engine Checks</name>
   <description>First checks of the OFF Engine (schema conformity, attribute completeness) with their assertion definitions.</description>
 
+  <dependencies>
+    <dependency>
+      <groupId>org.open-fitness-framework</groupId>
+      <artifactId>off-engine-spi</artifactId>
+    </dependency>
+  </dependencies>
+
 </project>

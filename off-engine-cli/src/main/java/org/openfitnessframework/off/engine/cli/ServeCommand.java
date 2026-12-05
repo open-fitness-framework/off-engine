@@ -1,10 +1,15 @@
 package org.openfitnessframework.off.engine.cli;
 
+import java.util.EnumSet;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import org.openfitnessframework.off.engine.config.ConfigKey;
 import org.openfitnessframework.off.engine.config.EffectiveConfig;
 import org.openfitnessframework.off.engine.config.IssuerConfig;
+import org.openfitnessframework.off.engine.execution.ExecutionSettings;
 import org.openfitnessframework.off.engine.keys.LoadedKeys;
+import org.openfitnessframework.off.engine.registry.CheckRegistry;
 import org.openfitnessframework.off.engine.server.OfeServer;
 import org.openfitnessframework.off.engine.server.ServerConfig;
 import org.slf4j.Logger;
@@ -20,7 +25,8 @@ import picocli.CommandLine.Spec;
  * <p>Configuration through environment variables: {@code PORT} (default 8080), {@code
  * OFE_DATA_DIR}, {@code OFE_JOB_DIR}, and the issuer configuration (file, {@code OFE_…} variables,
  * options). When an issuer configuration is given, it is validated, and a configured signing key is
- * loaded and its test signature verified before the service starts.
+ * loaded and its test signature verified before the service starts. The check registry (built-in
+ * checks and the plug-in directory) is loaded before the service starts as well.
  */
 @Command(
     name = "serve",
@@ -32,6 +38,16 @@ final class ServeCommand implements Callable<Integer> {
 
   private static final Logger LOG = LoggerFactory.getLogger(ServeCommand.class);
 
+  /** The settings that make up an issuer configuration (the check settings do not). */
+  private static final Set<ConfigKey> ISSUER_KEYS =
+      EnumSet.of(
+          ConfigKey.ISSUER,
+          ConfigKey.REPORT_ID_BASE,
+          ConfigKey.OPERATOR,
+          ConfigKey.VALID_FOR,
+          ConfigKey.SIGNING_KEY,
+          ConfigKey.KEY_HISTORY);
+
   @Spec CommandSpec spec = CommandSpec.create();
 
   @Mixin ConfigOptions options = new ConfigOptions();
@@ -39,6 +55,7 @@ final class ServeCommand implements Callable<Integer> {
   @Override
   public Integer call() throws InterruptedException {
     checkIssuerConfiguration();
+    loadChecks();
     ServerConfig config = ServerConfig.fromEnvironment(CliSupport.root(spec).environment());
     OfeServer server = OfeServer.start(config);
     CountDownLatch stopped = new CountDownLatch(1);
@@ -60,7 +77,7 @@ final class ServeCommand implements Callable<Integer> {
    */
   void checkIssuerConfiguration() {
     EffectiveConfig effective = CliSupport.loadConfig(spec, options);
-    if (effective.settings().isEmpty()) {
+    if (ISSUER_KEYS.stream().noneMatch(key -> effective.get(key) != null)) {
       return;
     }
     IssuerConfig issuer = CliSupport.orFail(IssuerConfig.from(effective));
@@ -73,5 +90,23 @@ final class ServeCommand implements Callable<Integer> {
         keys.current().kid(),
         keys.current().thumbprint(),
         keys.history().entries().size());
+  }
+
+  /**
+   * Loads the check registry (built-in checks and the configured plug-in directory) and validates
+   * the execution settings; any problem ends {@code serve} with exit code 2 before the service
+   * starts, so the engine never runs with a partial plug-in set.
+   */
+  void loadChecks() {
+    EffectiveConfig effective = CliSupport.loadConfig(spec, options);
+    ExecutionSettings settings = CliSupport.orFail(ExecutionSettings.from(effective));
+    CheckRegistry registry = CliSupport.checkRegistry(effective);
+    LOG.info(
+        "checks.loaded: {} check(s), registry digest {} {}, parallelism {}, timeout {}",
+        registry.checks().size(),
+        registry.digest().algorithm(),
+        registry.digest().value(),
+        settings.parallelism(),
+        settings.timeout());
   }
 }

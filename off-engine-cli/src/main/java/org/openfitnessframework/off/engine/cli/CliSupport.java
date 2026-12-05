@@ -1,5 +1,6 @@
 package org.openfitnessframework.off.engine.cli;
 
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -10,10 +11,13 @@ import org.openfitnessframework.off.core.json.JsonString;
 import org.openfitnessframework.off.core.json.JsonValue;
 import org.openfitnessframework.off.engine.Checked;
 import org.openfitnessframework.off.engine.Problem;
+import org.openfitnessframework.off.engine.config.ConfigKey;
 import org.openfitnessframework.off.engine.config.ConfigLoader;
 import org.openfitnessframework.off.engine.config.EffectiveConfig;
 import org.openfitnessframework.off.engine.config.IssuerConfig;
+import org.openfitnessframework.off.engine.config.Setting;
 import org.openfitnessframework.off.engine.keys.KeyStore;
+import org.openfitnessframework.off.engine.registry.CheckRegistry;
 import picocli.CommandLine.Model.CommandSpec;
 
 /** Shared steps of the commands: configuration, key store, JSON output. */
@@ -34,6 +38,15 @@ final class CliSupport {
   /** The validated issuer configuration; every problem ends the command with exit code 2. */
   static IssuerConfig issuerConfig(CommandSpec spec, ConfigOptions options) {
     return orFail(IssuerConfig.from(loadConfig(spec, options)));
+  }
+
+  /**
+   * The check registry with the built-in checks and the configured plug-in directory; every
+   * registry problem ends the command with exit code 2.
+   */
+  static CheckRegistry checkRegistry(EffectiveConfig config) {
+    Setting directory = config.get(ConfigKey.PLUGIN_DIRECTORY);
+    return orFail(CheckRegistry.load(directory == null ? null : Path.of(directory.value())));
   }
 
   static KeyStore keyStore(CommandSpec spec) {

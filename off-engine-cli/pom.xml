@@ -25,6 +25,10 @@
     </dependency>
     <dependency>
       <groupId>org.open-fitness-framework</groupId>
+      <artifactId>off-engine-checks</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.open-fitness-framework</groupId>
       <artifactId>off-engine-core</artifactId>
     </dependency>
     <dependency>

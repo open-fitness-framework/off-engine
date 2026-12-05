@@ -1,9 +1,10 @@
 package org.openfitnessframework.off.engine;
 
 /**
- * Codes of the OFF Engine's own problems (configuration, keys, rotation). Codes of the OFF
- * specification and of off-core keep their own names; where the same name exists there (e.g. {@code
- * INVALID_URI}), it has the same meaning here.
+ * Codes of the OFF Engine's own problems (configuration, keys, rotation, check registry) and the
+ * limitation codes of records the engine writes in place of a check result (PROJ-6). Codes of the
+ * OFF specification and of off-core keep their own names; where the same name exists there (e.g.
+ * {@code INVALID_URI}), it has the same meaning here.
  */
 public enum OfeCode {
   /** The configuration has no {@code issuer}, but the command signs or exports keys. */
@@ -43,5 +44,55 @@ public enum OfeCode {
    */
   ROTATION_INVALID,
   /** An output file already exists; commands never overwrite files. */
-  OUTPUT_EXISTS
+  OUTPUT_EXISTS,
+  /**
+   * A definition document of a check does not match the digest of its {@code ArtifactRef}; the
+   * registry refuses to start.
+   */
+  DEFINITION_DIGEST_MISMATCH,
+  /**
+   * A check declares a definition whose document it cannot supply; the registry refuses to start.
+   */
+  DEFINITION_NOT_FOUND,
+  /**
+   * A definition document matches its digest but is not a valid {@code AssertionDefinition} (or its
+   * {@code id} or {@code parameterSchema} is invalid); the registry refuses to start.
+   */
+  DEFINITION_INVALID,
+  /**
+   * A check has no id, no version or no definitions, or one of its methods threw at startup; the
+   * registry refuses to start.
+   */
+  INVALID_CHECK,
+  /**
+   * Two checks declare the same definition {@code ArtifactRef} or the same id, or a check is listed
+   * twice; the registry refuses to start and never chooses one silently.
+   */
+  DUPLICATE_CHECK,
+  /**
+   * A plug-in JAR cannot be read, its {@code ServiceLoader} entry fails to load, or the configured
+   * plug-in directory is missing; the engine never starts with a partial plug-in set.
+   */
+  PLUGIN_LOAD_FAILED,
+  /**
+   * Limitation code: the check threw or returned no result; the record is {@code earl:cantTell} /
+   * {@code EXECUTION_ERROR} or {@code executionStatus: error}.
+   */
+  CHECK_FAILED,
+  /**
+   * Limitation code: the check exceeded its deadline; the record is written as for {@link
+   * #CHECK_FAILED} and a late result is ignored.
+   */
+  CHECK_TIMEOUT,
+  /**
+   * Limitation code: the result had the wrong kind, failed the generic record checks or referenced
+   * an invalid evidence file; the record is written as for {@link #CHECK_FAILED} and none of the
+   * check's output is kept.
+   */
+  CHECK_OUTPUT_INVALID,
+  /**
+   * Limitation code: no check is registered for the statement's definition; the record is {@code
+   * earl:untested} or {@code executionStatus: notExecuted}.
+   */
+  NO_CHECK
 }
