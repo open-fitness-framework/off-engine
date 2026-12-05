@@ -37,6 +37,7 @@ import org.openfitnessframework.off.engine.execution.internal.GenericChecks;
 import org.openfitnessframework.off.engine.execution.internal.Limitations;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
 import org.openfitnessframework.off.engine.registry.RegisteredCheck;
+import org.openfitnessframework.off.engine.spi.ArtifactAccess;
 import org.openfitnessframework.off.engine.spi.CheckContext;
 import org.openfitnessframework.off.engine.spi.CheckResult;
 import org.slf4j.Logger;
@@ -77,6 +78,18 @@ public final class CheckExecutor {
   private final CheckRegistry registry;
   private final ExecutionSettings settings;
   private final Clock clock;
+  private final ArtifactAccess artifacts;
+
+  /**
+   * Creates the executor without artifact access: every artifact a check asks for is not available.
+   *
+   * @param registry the registered checks
+   * @param settings parallelism and timeout
+   * @param clock the clock for deadlines
+   */
+  public CheckExecutor(CheckRegistry registry, ExecutionSettings settings, Clock clock) {
+    this(registry, settings, clock, ArtifactAccess.none());
+  }
 
   /**
    * Creates the executor.
@@ -84,11 +97,15 @@ public final class CheckExecutor {
    * @param registry the registered checks
    * @param settings parallelism and timeout
    * @param clock the clock for deadlines
+   * @param artifacts the read-only artifact access every check gets in its context (PROJ-6 AC-24),
+   *     usually {@code ArtifactDirectories.artifactAccess()}
    */
-  public CheckExecutor(CheckRegistry registry, ExecutionSettings settings, Clock clock) {
+  public CheckExecutor(
+      CheckRegistry registry, ExecutionSettings settings, Clock clock, ArtifactAccess artifacts) {
     this.registry = Objects.requireNonNull(registry, "registry");
     this.settings = Objects.requireNonNull(settings, "settings");
     this.clock = Objects.requireNonNull(clock, "clock");
+    this.artifacts = Objects.requireNonNull(artifacts, "artifacts");
   }
 
   /**
@@ -233,7 +250,8 @@ public final class CheckExecutor {
             definition,
             statement.configuration(),
             output,
-            deadline);
+            deadline,
+            artifacts);
     CompletableFuture<@Nullable CheckResult> outcome = new CompletableFuture<>();
     CheckResult result;
     try {

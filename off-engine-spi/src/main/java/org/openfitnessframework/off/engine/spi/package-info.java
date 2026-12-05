@@ -24,7 +24,10 @@
  *       receives a read-only {@link org.openfitnessframework.off.engine.spi.CheckContext}: the
  *       snapshot root, the files it may read (for directory snapshots), the statement's validated
  *       {@code parameters}, the definition, an optional check configuration, an empty output
- *       directory of its own and a deadline.
+ *       directory of its own, a deadline and read-only access to pinned artifacts named in its
+ *       parameters ({@link org.openfitnessframework.off.engine.spi.ArtifactAccess}: verified bytes
+ *       from the configured artifact directories, or "not available"; never a path, nothing
+ *       downloaded).
  *   <li>A check returns only a {@link org.openfitnessframework.off.engine.spi.CheckResult}: for a
  *       {@code test} definition an EARL outcome with an optional reason, for a {@code measurement}
  *       definition an execution status with a typed value only for {@code completed}; plus optional
