@@ -14,7 +14,7 @@ Next free ID: PROJ-18
 | PROJ-6 | Check SPI, definition registry, in-process plug-ins, result validation, crashes and unexecuted statements | Product | Planned | [PROJ-6-check-spi-registry](PROJ-6-check-spi-registry/) |
 | PROJ-7 | Assessment orders (incl. profiles), report building and signing (`assess`) | Product | Planned | [PROJ-7-orders-reports-assess](PROJ-7-orders-reports-assess/) |
 | PROJ-8 | Evidence: evidence items, evidence store, size limits | Product | Planned | [PROJ-8-evidence](PROJ-8-evidence/) |
-| PROJ-9 | Schema conformity and attribute completeness checks with definitions, hardened parsers, forbidden-apis | Product | Roadmap | |
+| PROJ-9 | Schema conformity and attribute completeness checks with definitions, hardened parsers, forbidden-apis | Product | Planned | [PROJ-9-first-checks](PROJ-9-first-checks/) |
 | PROJ-10 | Spec example end to end (Appendix A, evaluator FIT / NOT_FIT) and off-conformance issuer adapter | Product | Roadmap | |
 | PROJ-11 | External check protocol v1 and Python reference check | Product | Roadmap | |
 | PROJ-12 | Snapshot downloads: HTTPS file list, SSRF controls, private-host allowlist, binding check | Product | Roadmap | |
