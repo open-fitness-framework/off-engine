@@ -1,0 +1,2 @@
+org.openfitnessframework.off.engine.checks.schema.SchemaConformityCheck
+org.openfitnessframework.off.engine.checks.completeness.AttributeCompletenessCheck
