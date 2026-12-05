@@ -34,7 +34,7 @@ No environment runs on the factory server, so no capacity calculation is needed.
 
 | Type | Name (proposed) | Content | Backup |
 |---|---|---|---|
-| volume | `ofe-data` | data directory: issued reports, evidence (content-addressed) | yes: evidence must stay retrievable at its `href` as long as reports refer to it |
+| volume | `ofe-data` | data directory: issued reports, evidence (content-addressed, PROJ-8: `evidence/<sha256-hex>` with the exact bytes a report pins plus a `<sha256-hex>.json` sidecar with `mediaType` and `size`; written once, never overwritten or deleted by the OFE) | yes: evidence must stay retrievable at its `href` (`evidenceBaseUrl` + SHA-256 hex) as long as reports refer to it |
 | secret mount (file) | `ofe-signing-key` | the current private signing key, one private JWK; its path is `OFE_SIGNING_KEY_FILE` (PROJ-5) | yes, in the deployment's secret store, which is the source of the mounted file; never as a plain volume backup |
 | volume (file) | `ofe-keys` | key directory: the key history file with the previous **public** keys (`OFE_KEY_HISTORY_FILE`, PROJ-5); not secret | yes: losing the history drops earlier keys from the JWKS and breaks verification of earlier reports; a configured but missing history file stops the OFE from starting |
 | volume | `ofe-jobs` | job directory: downloads and per-job check inputs and outputs, shared with the runner; also holds the runner's Unix socket | no: temporary, deleted at the end of each job |
@@ -44,6 +44,7 @@ No environment runs on the factory server, so no capacity calculation is needed.
 | memory | – | job queue and finished jobs (24 h) | no: lost on restart, clients resubmit |
 | memory | – | cached gateway JWKS (PROJ-3, PROJ-13) and a short cache of health results (a few seconds) | no: rebuilt after a restart |
 
+- **Evidence publishing (PROJ-8):** evidence is off unless `evidenceBaseUrl` (`OFE_EVIDENCE_BASE_URL`) is set; it must be the HTTPS location where the files of `evidence/` (or the CLI's `--evidence-dir`) are published, ending with `/`. Size limits (`maxReportBytes` 1 MiB, `maxDetailsBytes` 64 KiB, `maxEvidenceFileBytes` 16 MiB, `maxEvidenceBytesPerReport` 256 MiB, environment `OFE_MAX_…`) bound how much one report can add to the data volume.
 - **Retention:**
   - downloaded snapshots and job directories are deleted when the job ends (also on failure and timeout);
   - finished jobs stay retrievable for 24 h by default (configurable);

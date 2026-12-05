@@ -3,6 +3,7 @@ package org.openfitnessframework.off.engine.cli;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -10,6 +11,7 @@ import java.util.TreeMap;
 import java.util.concurrent.Callable;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.Validation;
+import org.openfitnessframework.off.core.json.JsonArray;
 import org.openfitnessframework.off.core.json.JsonNumber;
 import org.openfitnessframework.off.core.json.JsonObject;
 import org.openfitnessframework.off.core.json.JsonString;
@@ -23,9 +25,11 @@ import org.openfitnessframework.off.engine.EngineViolation;
 import org.openfitnessframework.off.engine.OffEngine;
 import org.openfitnessframework.off.engine.config.EffectiveConfig;
 import org.openfitnessframework.off.engine.config.UuidV7Generator;
+import org.openfitnessframework.off.engine.evidence.StoredEvidence;
 import org.openfitnessframework.off.engine.order.Order;
 import org.openfitnessframework.off.engine.order.OrderFormat;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
+import org.openfitnessframework.off.engine.report.AssessmentResult;
 import org.openfitnessframework.off.engine.report.AssessmentSetup;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Mixin;
@@ -40,8 +44,11 @@ import picocli.CommandLine.Spec;
  *
  * <p>Output: the compact JWS to stdout or {@code --out}; {@code --decoded} writes the signed
  * credential (JCS) instead. A short summary goes to stderr, with {@code --json} as one JSON
- * document. Exit 0 whenever a report was issued, whatever its outcomes; 2 for an invalid order,
- * profile, binding mismatch or configuration (before any check runs); 3 for an internal error.
+ * document. With evidence on ({@code evidenceBaseUrl}), {@code --evidence-dir} is required and
+ * receives the report's evidence files before the report is written. Exit 0 whenever a report was
+ * issued, whatever its outcomes; 2 for an invalid order, profile, binding mismatch or configuration
+ * (also {@code EVIDENCE_DIR_REQUIRED}, before any check runs); 3 for an internal error, an
+ * oversized report ({@code REPORT_TOO_LARGE}) or an evidence store failure.
  */
 @Command(
     name = "assess",
@@ -133,6 +140,15 @@ final class AssessCommand implements Callable<Integer> {
       description = "Write the readable credential (the signed payload, JCS) instead of the JWS.")
   boolean decoded;
 
+  @Option(
+      names = "--evidence-dir",
+      paramLabel = "<dir>",
+      description =
+          "Directory the report's evidence files are stored in as <sha256-hex> plus a"
+              + " <sha256-hex>.json sidecar (write-once, created if missing); required when"
+              + " evidenceBaseUrl is configured.")
+  @Nullable Path evidenceDir;
+
   @Option(names = "--json", description = "Write the summary to stderr as one JSON document.")
   boolean json;
 
@@ -156,7 +172,14 @@ final class AssessCommand implements Callable<Integer> {
                 CliSupport.keyStore(spec),
                 root.clock(),
                 new UuidV7Generator(root.clock(), root.random()),
-                Path.of(System.getProperty("java.io.tmpdir"))));
+                Path.of(System.getProperty("java.io.tmpdir")),
+                evidenceDir));
+    if (evidenceDir != null && !setup.evidence().isOn()) {
+      err.println(
+          "ofe: warning: --evidence-dir is ignored because evidence is off (evidenceBaseUrl is"
+              + " not configured); nothing is written there");
+      err.flush();
+    }
     OffEngine engine = OffEngine.create(setup);
 
     byte[] profileBytes =
@@ -166,12 +189,13 @@ final class AssessCommand implements Callable<Integer> {
       CliOutput.printViolations(err, order.violations(), snapshotLabel());
       return Ofe.EXIT_USAGE;
     }
-    EngineValidation<IssuedReport> result = engine.assess(order.value(), profileBytes);
+    EngineValidation<AssessmentResult> result = engine.assess(order.value(), profileBytes);
     if (!result.isValid()) {
       CliOutput.printViolations(err, result.violations(), snapshotLabel());
       return Ofe.EXIT_USAGE;
     }
-    IssuedReport report = result.value();
+    IssuedReport report = result.value().report();
+    List<StoredEvidence> evidence = result.value().evidence();
     byte[] bytes = decoded ? CliOutput.jcs(report.credential().toJson()) : report.jws();
     if (out != null) {
       CliOutput.writeFile(out, bytes);
@@ -179,9 +203,9 @@ final class AssessCommand implements Callable<Integer> {
       CliOutput.write(root.stdout(), bytes);
     }
     if (json) {
-      err.println(new String(CliOutput.jcs(summaryJson(report)), StandardCharsets.UTF_8));
+      err.println(new String(CliOutput.jcs(summaryJson(report, evidence)), StandardCharsets.UTF_8));
     } else {
-      err.print(summaryText(report));
+      err.print(summaryText(report, evidence));
     }
     err.flush();
     return 0;
@@ -288,7 +312,7 @@ final class AssessCommand implements Callable<Integer> {
     return counts;
   }
 
-  private static String summaryText(IssuedReport report) {
+  private static String summaryText(IssuedReport report, List<StoredEvidence> evidence) {
     StringBuilder text = new StringBuilder();
     text.append("Issued report ").append(report.ref().id()).append('\n');
     text.append("  jws digest: sha-256 ").append(report.ref().digest().value()).append('\n');
@@ -297,10 +321,15 @@ final class AssessCommand implements Callable<Integer> {
         .append('\n');
     counts(report)
         .forEach((k, v) -> text.append("    ").append(k).append(": ").append(v).append('\n'));
+    text.append("  evidence:   ")
+        .append(report.credential().offReport().evidence().size())
+        .append(" item(s), ")
+        .append(evidence.size())
+        .append(" file(s) stored\n");
     return text.toString();
   }
 
-  private static JsonValue summaryJson(IssuedReport report) {
+  private static JsonValue summaryJson(IssuedReport report, List<StoredEvidence> evidence) {
     Map<String, JsonValue> counts = new LinkedHashMap<>();
     counts(report).forEach((k, v) -> counts.put(k, new JsonNumber(Integer.toString(v))));
     Map<String, JsonValue> members = new LinkedHashMap<>();
@@ -310,6 +339,16 @@ final class AssessCommand implements Callable<Integer> {
         "records",
         new JsonNumber(Integer.toString(report.credential().offReport().assertions().size())));
     members.put("recordsByResult", new JsonObject(counts));
+    List<JsonValue> files = new ArrayList<>();
+    for (StoredEvidence file : evidence) {
+      Map<String, JsonValue> entry = new LinkedHashMap<>();
+      entry.put("digest", file.digest().toJson());
+      entry.put("mediaType", new JsonString(file.mediaType()));
+      entry.put("size", new JsonNumber(Long.toString(file.size())));
+      entry.put("path", new JsonString(file.path().toString()));
+      files.add(new JsonObject(entry));
+    }
+    members.put("evidence", new JsonArray(files));
     return new JsonObject(members);
   }
 }

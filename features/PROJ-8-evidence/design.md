@@ -99,3 +99,10 @@ No server logic in this feature. The data directory store is the same `EvidenceS
 - **Separate `EVIDENCE_STORE_FAILED` code for I/O failures** | **Alternative:** a plain internal error | **Trade-off:** one more code, but EC-3 asks for the cause and operators can tell a full disk from a corrupt store (2026-12-05)
 - **Item ids renumbered after the plug-in pass** | **Alternative:** keep the first numbering with gaps | **Trade-off:** one more pass, but AC-3 demands `e1`, `e2`, … in order of first use (2026-12-05)
 - **Limits are plain byte counts** | **Alternative:** units such as `16MiB` | **Trade-off:** less readable, but unambiguous across file, environment and option (2026-12-05)
+
+## Implementation
+- **Built as planned:** `EvidenceFile.description` (SPI, three-part constructor kept), `evidence` package in `off-engine-core` (`EvidenceSettings`, `SizeLimits`, `EvidenceStore`, `StoredEvidence`, internal `EvidenceAssembly`), five new configuration settings, `AssessmentSetup` with evidence settings and store, `OffEngine.assess` returning `AssessmentResult`, `ofe assess --evidence-dir`, `ofe config show` with `evidence: off|on (<url>)` and the four limits (unset limits are shown with their default and source `default`).
+- **Deviation:** `AssessmentFailedException` lives in the root package `org.openfitnessframework.off.engine` (next to `OfeCode`) instead of `report`, because the evidence store throws it as well.
+- **Deviation:** no separate validation of the description. off-core accepts any string as an evidence description, so a check's description is taken as it is.
+- **Report size:** measured with a signer that only records the length of the signing input and stops; the JWS length is that length + 1 + 86 (ES256). After the real signature the length is checked again.
+- **Test plug-in:** the generated test plug-in JAR now writes one evidence file (`check.log`), so the CLI tests cover the whole path from check to stored file.

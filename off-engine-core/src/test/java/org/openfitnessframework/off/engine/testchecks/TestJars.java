@@ -25,7 +25,7 @@ public final class TestJars {
 
   private TestJars() {}
 
-  /** One check in a generated plug-in JAR. */
+  /** One check in a generated plug-in JAR; it passes and writes the evidence file check.log. */
   public record PluginCheck(String className, String checkId, TestDefinitions.Definition d) {}
 
   /**
@@ -114,7 +114,12 @@ public final class TestJars {
         + resource(check)
         + "\");\n"
         + "  }\n"
-        + "  public CheckResult execute(CheckContext c) { return CheckResult.test(Outcome.PASSED); }\n"
+        + "  public CheckResult execute(CheckContext c) throws java.io.IOException {\n"
+        + "    java.nio.file.Files.writeString(c.outputDirectory().resolve(\"check.log\"),"
+        + " \"checked\");\n"
+        + "    return CheckResult.test(Outcome.PASSED).withEvidence(java.util.List.of(\n"
+        + "        new EvidenceFile(\"check.log\", \"text/plain\", EvidenceRole.LOG, \"log\")));\n"
+        + "  }\n"
         + "}\n";
   }
 

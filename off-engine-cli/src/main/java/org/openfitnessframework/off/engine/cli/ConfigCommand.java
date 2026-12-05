@@ -12,9 +12,12 @@ import org.openfitnessframework.off.core.json.JsonValue;
 import org.openfitnessframework.off.engine.Checked;
 import org.openfitnessframework.off.engine.OfeCode;
 import org.openfitnessframework.off.engine.Problem;
+import org.openfitnessframework.off.engine.config.ConfigKey;
 import org.openfitnessframework.off.engine.config.EffectiveConfig;
 import org.openfitnessframework.off.engine.config.IssuerConfig;
 import org.openfitnessframework.off.engine.config.Setting;
+import org.openfitnessframework.off.engine.evidence.EvidenceSettings;
+import org.openfitnessframework.off.engine.evidence.SizeLimits;
 import org.openfitnessframework.off.engine.keys.HistoryEntry;
 import org.openfitnessframework.off.engine.keys.KeyHistory;
 import org.openfitnessframework.off.engine.keys.KeyStore;
@@ -33,9 +36,9 @@ import picocli.CommandLine.Spec;
 final class ConfigCommand {
 
   /**
-   * {@code ofe config show}: every effective value and its source; for keys only paths, {@code kid}
-   * and thumbprint, never key material. Exits 2 if a value is invalid (the values are still
-   * printed).
+   * {@code ofe config show}: every effective value and its source (the size limits with their
+   * defaults), whether evidence is on, and for keys only paths, {@code kid} and thumbprint, never
+   * key material. Exits 2 if a value is invalid (the values are still printed).
    */
   @Command(
       name = "show",
@@ -55,8 +58,16 @@ final class ConfigCommand {
     @Override
     public Integer call() {
       EffectiveConfig config = CliSupport.loadConfig(spec, options);
-      List<Setting> settings = IssuerConfig.effectiveSettings(config);
+      List<Setting> settings = new ArrayList<>(IssuerConfig.effectiveSettings(config));
+      for (Setting limit : SizeLimits.effectiveSettings(config)) {
+        if (config.get(limit.key()) == null) {
+          settings.add(limit);
+        }
+      }
       List<Problem> problems = new ArrayList<>();
+      Checked<EvidenceSettings> evidence = EvidenceSettings.from(config);
+      problems.addAll(evidence.problems());
+      String evidenceLine = evidenceLine(config);
       SigningKey key = null;
       KeyHistory history = null;
       Checked<IssuerConfig> issuerConfig = IssuerConfig.from(config);
@@ -79,9 +90,10 @@ final class ConfigCommand {
       }
       PrintWriter out = spec.commandLine().getOut();
       if (json) {
-        out.println(CliSupport.json(toJson(config, settings, key, history, problems)));
+        out.println(
+            CliSupport.json(toJson(config, settings, evidenceLine, key, history, problems)));
       } else {
-        print(out, config, settings, key, history);
+        print(out, config, settings, evidenceLine, key, history);
       }
       if (!problems.isEmpty()) {
         throw new ProblemsException(problems);
@@ -89,16 +101,23 @@ final class ConfigCommand {
       return 0;
     }
 
+    /** {@code off}, or {@code on (<base URL>)}. */
+    private static String evidenceLine(EffectiveConfig config) {
+      Setting base = config.get(ConfigKey.EVIDENCE_BASE_URL);
+      return base == null ? "off" : "on (" + base.value().strip() + ")";
+    }
+
     private static void print(
         PrintWriter out,
         EffectiveConfig config,
         List<Setting> settings,
+        String evidenceLine,
         @Nullable SigningKey key,
         @Nullable KeyHistory history) {
       out.println("config file: " + (config.configFile() == null ? "(none)" : config.configFile()));
       Map<String, Setting> byName = new LinkedHashMap<>();
       settings.forEach(s -> byName.put(s.key().fileName(), s));
-      for (var configKey : org.openfitnessframework.off.engine.config.ConfigKey.values()) {
+      for (ConfigKey configKey : ConfigKey.values()) {
         Setting setting = byName.get(configKey.fileName());
         out.println(
             configKey.fileName()
@@ -107,6 +126,7 @@ final class ConfigCommand {
                     ? "(not set)"
                     : setting.value() + "  [" + setting.source() + "]"));
       }
+      out.println("evidence: " + evidenceLine);
       if (key != null) {
         out.println("signing key: kid " + key.kid() + ", thumbprint " + key.thumbprint());
       }
@@ -121,6 +141,7 @@ final class ConfigCommand {
     private static JsonValue toJson(
         EffectiveConfig config,
         List<Setting> settings,
+        String evidenceLine,
         @Nullable SigningKey key,
         @Nullable KeyHistory history,
         List<Problem> problems) {
@@ -140,6 +161,7 @@ final class ConfigCommand {
         root.put("configFile", CliSupport.string(config.configFile().toString()));
       }
       root.put("settings", CliSupport.object(values));
+      root.put("evidence", CliSupport.string(evidenceLine.startsWith("on") ? "on" : "off"));
       if (key != null) {
         root.put(
             "signingKey",
