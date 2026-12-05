@@ -2,7 +2,7 @@
 # Image of the OFF Engine (OFE): one image for `ofe serve` (default), `ofe runner` and every CLI command.
 
 # --- Stage 1: build the runnable JAR (off-engine-cli/target/ofe.jar) from source ---
-FROM eclipse-temurin:21-jdk-noble@sha256:43151467884a80872f6b3683c08969a8d07188ce3d0c357da52bb7e931c350c1 AS build
+FROM eclipse-temurin:24-jdk-noble@sha256:dacac8e9a0df0d2bd24e702b4431132875c249930b70555ebd7ca285b5bee684 AS build
 WORKDIR /src
 COPY .mvn/ .mvn/
 COPY mvnw pom.xml LICENSE .java-version ./
@@ -17,7 +17,7 @@ RUN --mount=type=cache,target=/root/.m2 \
     ./mvnw -B -q -pl off-engine-cli -am -DskipTests package
 
 # --- Stage 2: runtime: Temurin 21 JRE + Python 3 (external checks), non-root ---
-FROM eclipse-temurin:21-jre-noble@sha256:d8c4be3c3bfbb003cf84ce7ad32dd73533cee8f21bd8a0a1f9a38eaddcdfd443
+FROM eclipse-temurin:24-jre-noble@sha256:b416d02335e702b0403ff280de9475a3348e29382285969c9d4e17862ce632e7
 
 ARG GIT_COMMIT=unknown
 ARG APP_VERSION=0.0.0
