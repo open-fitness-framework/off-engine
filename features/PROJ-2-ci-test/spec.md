@@ -42,11 +42,11 @@
 - EC-1: The project has no database → `deploy/compose.test.yml` starts only `ofe` and `runner`; `/readyz` checks that the data and job directories are writable.
 - EC-2: The stack is not Node → `e2e` runs the Maven module `off-engine-e2e` against `BASE_URL` (failsafe), the image is built from the runnable JAR of `off-engine-cli`.
 - EC-3: A check fails only on Java 25 (e.g. a deprecation turned into an error by `-Werror`) → fix it so that both versions are green; never drop Java 25 from the matrix to get green.
-- EC-4: The checks action of factory-pipelines v0.1.0 provides no JDK 21 (it only sets up Node and uv) → the commands in `.factory/setup.json` select JDK 21 through a small wrapper (`scripts/with-jdk21`, using `JAVA_HOME_21_X64` of GitHub's Ubuntu runners when `JAVA_HOME` is not 21); an issue asking for Java support is opened on `thorsten-reitz/factory-pipelines`.
+- EC-4: The pipeline's checks and E2E steps run on the runner itself → factory-pipelines v0.3.1 sets up Temurin from `.java-version` (`21`, in the repo since `/init`) because `pom.xml` exists; no JDK selection of our own in `.factory/setup.json`. If the version in `.java-version` and `maven.compiler.release` ever differ, the enforcer fails the build.
 - EC-5: A Dependabot PR breaks the build → CI is red on that PR, and it is not merged automatically.
 
 ## Technical Requirements (optional)
-- Caller workflow from `factory-pipelines/templates/delivery.yml` at version v0.1.0: enable the triggers `pull_request` and `push` (branch `main`), change nothing else.
+- Caller workflow `.github/workflows/delivery.yml`, already pinned to factory-pipelines v0.3.1 by `/init`: enable the triggers `pull_request` and `push` (branch `main`), change nothing else.
 - `deploy/compose.test.yml` from `factory-pipelines/templates/compose.test.yml`, `.dockerignore` from `templates/dockerignore`, adapted to the two services. In the test environment the OFE is reachable at `environments.test.url` (`http://localhost:8080`).
 - `ofe serve` skeleton: Javalin on `0.0.0.0:$PORT` (default 8080), `/livez`, `/readyz`, `/openapi.json` (a first `openapi.yaml` with these endpoints). `ofe runner` skeleton: listens on the Unix socket on the job volume and answers a ping; the real protocol comes with PROJ-14.
 - `ci.yml` (project-owned): matrix over `java: [21, 25]` with `actions/setup-java` (`distribution: temurin`, Maven cache), concurrency group per branch with `cancel-in-progress: true` for PRs, JaCoCo report as a workflow artifact.
@@ -57,5 +57,6 @@
 
 ## Product Decisions
 - A minimal `/livez` and `/readyz` are built here already, because the pipeline's test environment checks them. PROJ-3 builds the full standard (2026-12-05).
-- Two workflows: the factory-pipelines caller for image, test environment and E2E, and a project-owned `ci.yml` for the Java 21/25 matrix, which factory-pipelines v0.1 does not offer (2026-12-05).
+- Two workflows: the factory-pipelines caller for image, test environment and E2E, and a project-owned `ci.yml` for the Java 21/25 matrix, which factory-pipelines does not offer: it sets up only the minimum JDK from `.java-version` (2026-12-05).
+- Java support was added to factory-pipelines itself (v0.3.1) instead of a JDK workaround in each Java project (2026-12-05).
 - Dependabot instead of Renovate, as in off-core: no GitHub App needed (2026-12-05).

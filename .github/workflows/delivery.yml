@@ -21,7 +21,9 @@ on:
         default: latest
 
 permissions:
-  contents: read
+  # write: the deploy jobs of the pipeline request it (tier k3s writes the state per environment
+  # to the branch factory-deploy); a caller that grants less is rejected before any job runs
+  contents: write
   packages: write
   id-token: write
   issues: write
@@ -29,7 +31,7 @@ permissions:
 
 jobs:
   delivery:
-    uses: thorsten-reitz/factory-pipelines/.github/workflows/delivery.yml@v0.1.0
+    uses: thorsten-reitz/factory-pipelines/.github/workflows/delivery.yml@v0.3.1
     with:
       config: .factory/delivery.json
       action: ${{ inputs.action }}
