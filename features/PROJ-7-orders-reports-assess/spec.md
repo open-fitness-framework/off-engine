@@ -56,6 +56,8 @@
 - [ ] AC-19: Given a report was issued, then `assess` exits 0, also when records are `failed`, `cantTell`, `untested` or `error`; an invalid order, profile, binding mismatch or configuration exits 2 before any check runs; an internal error exits 3.
 - [ ] AC-20: Given the engine API, then `assess(order)` returns the issued report (JWS bytes, credential, `ArtifactRef`) or violations, and the CLI only calls it.
 - [ ] AC-21: Given the Appendix A profile and its two definitions registered with test checks that return `earl:passed` and `0.987`, when `assess` runs, then the report verifies with off-core's `ReportVerifier` against the issuer key and its records match the profile exactly (end to end with the real checks follows in PROJ-10).
+- [ ] AC-22: Given the report body is built and before AC-16's validation, then every record whose check supplies an off-core `DefinitionPlugin` is checked with off-core's `SupportedDefinitions.checkRecord` against the final report context (subject, assessment, evidence items); a record that the plug-in rejects is replaced exactly as in PROJ-6 AC-17 (`earl:cantTell` with `EXECUTION_ERROR`, or `executionStatus: error`, limitation `CHECK_OUTPUT_INVALID` with the violation code, none of the check's output kept), evidence items referenced only by that record are removed, the body is rebuilt, and the report is still issued.
+- [ ] AC-23: Given a test check with a `DefinitionPlugin` that rejects its own result (e.g. a completeness value that does not match its counts), when `assess` runs, then the report contains that record as `CHECK_OUTPUT_INVALID`, all other records unchanged, and the report passes AC-16.
 
 ## Edge Cases
 - EC-1: Every statement has no check → a report with only `untested` / `notExecuted` records is still issued; `tools` lists only the OFE.
@@ -86,3 +88,4 @@
 - `assess` exits 0 whenever a report was issued, whatever the outcomes; the OFE never prints a verdict (2026-12-05).
 - `corrects` is checked only syntactically and for the issuer's own `reportIdBase` (2026-12-05).
 - Evidence is added by PROJ-8 without changing the rest of the report (2026-12-05).
+- Revision after the factory's question in #28 (2026-12-05): the check's `DefinitionPlugin` runs here, once, on the final report context (AC-22, AC-23), because off-core needs subject, assessment and evidence items for it; PROJ-6 runs only the generic checks.
