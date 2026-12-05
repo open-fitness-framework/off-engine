@@ -1,0 +1,37 @@
+# Weekly dependency updates as pull requests. CI runs on every one; nothing is merged automatically.
+version: 2
+updates:
+  - package-ecosystem: maven
+    # The parent POM declares the versions of all modules' libraries and plugins.
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+      include: scope
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: uv
+    # Reference external check (PROJ-11); updates start once the uv project exists there.
+    directory: /checks/python-attribute-completeness
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+      include: scope

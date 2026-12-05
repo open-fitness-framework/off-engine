@@ -1,0 +1,78 @@
+# .github/workflows/ci.yml: quality gates on Java 21 and 25 (project-owned; factory-pipelines sets up
+# only the minimum JDK from .java-version). Image, test environment and E2E: delivery.yml.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: verify (Java ${{ matrix.java }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ["21", "25"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+
+      # Every gate runs even if an earlier one failed, so the summary shows all results.
+      - name: Formatting (Spotless, google-java-format)
+        id: format
+        run: ./mvnw -B spotless:check
+
+      - name: Compile (Error Prone, NullAway, -Xlint:all -Werror)
+        id: compile
+        if: ${{ !cancelled() }}
+        run: ./mvnw -B -DskipTests test-compile
+
+      - name: Full build (./mvnw -B verify)
+        id: verify
+        if: ${{ !cancelled() }}
+        run: ./mvnw -B verify
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        env:
+          JAVA: ${{ matrix.java }}
+          FORMAT: ${{ steps.format.outcome }}
+          COMPILE: ${{ steps.compile.outcome }}
+          VERIFY: ${{ steps.verify.outcome }}
+        run: |
+          icon() { case "$1" in success) echo "✅ passed" ;; failure) echo "❌ failed" ;; *) echo "⏭️ $1" ;; esac; }
+          {
+            echo "### Quality gates on Java $JAVA"
+            echo
+            echo "| Gate | Command | Result |"
+            echo "|---|---|---|"
+            echo "| Formatting (Spotless) | \`./mvnw -B spotless:check\` | $(icon "$FORMAT") |"
+            echo "| Compile (Error Prone + NullAway, -Werror) | \`./mvnw -B -DskipTests test-compile\` | $(icon "$COMPILE") |"
+            echo "| Full build (tests, coverage, javadoc, formatting) | \`./mvnw -B verify\` | $(icon "$VERIFY") |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload JaCoCo reports
+        if: ${{ !cancelled() && steps.verify.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jacoco-java-${{ matrix.java }}
+          path: "**/target/site/jacoco/"
+          if-no-files-found: ignore
+          retention-days: 14

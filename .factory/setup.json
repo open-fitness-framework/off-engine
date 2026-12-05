@@ -1,7 +1,7 @@
 {
   "language": "en",
   "install": "./mvnw -B -q -DskipTests install",
-  "dev": "",
+  "dev": "./mvnw -B -q -DskipTests install && OFE_DATA_DIR=target/dev/data OFE_JOB_DIR=target/dev/jobs java -jar off-engine-cli/target/ofe.jar serve",
   "preview": "",
   "checks": {
     "format": "./mvnw -B -q spotless:check",
@@ -9,6 +9,9 @@
     "test": "./mvnw -B test",
     "build": "./mvnw -B verify",
     "delivery-config": "check-jsonschema --schemafile https://raw.githubusercontent.com/thorsten-reitz/factory-pipelines/v0.3.1/schema/delivery.schema.json .factory/delivery.json",
-    "workflows": "actionlint"
-  }
+    "workflows": "actionlint",
+    "dockerfile": "hadolint --failure-threshold error Dockerfile",
+    "compose-test": "IMAGE=check docker compose -f deploy/compose.test.yml config -q"
+  },
+  "e2e": "./mvnw -B -pl off-engine-e2e verify"
 }

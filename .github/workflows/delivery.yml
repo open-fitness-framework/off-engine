@@ -2,7 +2,9 @@
 name: delivery
 
 on:
-  # pull_request and push are enabled by PROJ-2 (CI)
+  pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       action:
