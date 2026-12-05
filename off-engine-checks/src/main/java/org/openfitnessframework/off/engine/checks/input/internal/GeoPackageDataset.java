@@ -28,7 +28,8 @@ import org.sqlite.SQLiteOpenMode;
  * dataset is the single table with {@code data_type} {@code features} or {@code attributes} in
  * {@code gpkg_contents}; it must be a table (not a view). Records are read in {@code rowid} order;
  * the geometry column (from {@code gpkg_geometry_columns}) and columns declared {@code BLOB} are
- * only tested for {@code NULL}, never read.
+ * only tested for {@code NULL}, and a binary value in any other column is replaced by an empty blob
+ * inside SQLite: binary content is never read into memory.
  */
 final class GeoPackageDataset implements DatasetReader {
 
@@ -87,7 +88,12 @@ final class GeoPackageDataset implements DatasetReader {
       for (int i = 0; i < columns.size(); i++) {
         opaque[i] = opaqueColumns.get(i);
         String quoted = quote(columns.get(i));
-        sql.append(", ").append(opaque[i] ? "(" + quoted + " IS NULL)" : quoted);
+        // binary values are never read: a blob in any column arrives as an empty blob
+        sql.append(", ")
+            .append(
+                opaque[i]
+                    ? "(" + quoted + " IS NULL)"
+                    : "CASE typeof(" + quoted + ") WHEN 'blob' THEN x'' ELSE " + quoted + " END");
       }
       sql.append(" FROM ").append(quote(table)).append(" ORDER BY rowid");
       Statement statement = connection.createStatement();
