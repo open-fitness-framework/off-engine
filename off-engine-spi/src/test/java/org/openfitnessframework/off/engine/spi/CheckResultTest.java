@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -115,6 +116,22 @@ class CheckResultTest {
             Path.of("out"),
             Instant.EPOCH);
     assertThat(configured.checkConfiguration()).contains(DETAILS);
+    assertThat(configured.artifact(ref)).isEmpty();
+    assertThat(ArtifactAccess.none().read(ref)).isEmpty();
+    byte[] bytes = {1, 2, 3};
+    CheckContext withArtifacts =
+        new CheckContext(
+            Path.of("snapshot"),
+            List.of(),
+            new JsonObject(Map.of()),
+            ref,
+            definition,
+            null,
+            Path.of("out"),
+            Instant.EPOCH,
+            wanted -> wanted.equals(ref) ? Optional.of(bytes.clone()) : Optional.empty());
+    assertThat(withArtifacts.artifact(ref)).hasValueSatisfying(b -> assertThat(b).isEqualTo(bytes));
+    assertThat(withArtifacts.artifact(new ArtifactRef("urn:other", ref.digest()))).isEmpty();
   }
 
   @Test

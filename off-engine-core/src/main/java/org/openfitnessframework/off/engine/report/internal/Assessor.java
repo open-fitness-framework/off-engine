@@ -188,7 +188,12 @@ public final class Assessor {
 
   private EngineValidation<AssessmentResult> run(
       Order order, Plan plan, SnapshotStage.Bound bound, String reportId, Path work) {
-    CheckExecutor executor = new CheckExecutor(setup.registry(), setup.execution(), setup.clock());
+    CheckExecutor executor =
+        new CheckExecutor(
+            setup.registry(),
+            setup.execution(),
+            setup.clock(),
+            setup.artifactDirectories().artifactAccess());
     Instant startedAt = setup.clock().instant();
     Validation<List<StatementResult>> results =
         executor.execute(bound.snapshot(), plan.statements(), work);

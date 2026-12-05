@@ -1,16 +1,22 @@
 package org.openfitnessframework.off.engine.report;
 
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import org.openfitnessframework.off.core.OffException;
 import org.openfitnessframework.off.core.Validation;
+import org.openfitnessframework.off.core.model.ArtifactRef;
 import org.openfitnessframework.off.core.resolve.ArtifactResolver;
 import org.openfitnessframework.off.core.resolve.ContentAddressedResolver;
 import org.openfitnessframework.off.core.resolve.LocalDirectoryResolver;
+import org.openfitnessframework.off.core.resolve.Resolution;
+import org.openfitnessframework.off.core.resolve.VerifiedResolution;
 import org.openfitnessframework.off.engine.Checked;
 import org.openfitnessframework.off.engine.OfeCode;
 import org.openfitnessframework.off.engine.Problem;
@@ -18,9 +24,11 @@ import org.openfitnessframework.off.engine.config.ConfigKey;
 import org.openfitnessframework.off.engine.config.ConfigLoader;
 import org.openfitnessframework.off.engine.config.EffectiveConfig;
 import org.openfitnessframework.off.engine.config.Setting;
+import org.openfitnessframework.off.engine.spi.ArtifactAccess;
 
 /**
- * The local directories profiles are resolved from, opened at startup. Each directory is an index
+ * The local directories profiles and check artifacts (e.g. schemas named in a statement's
+ * parameters, PROJ-6 AC-24) are resolved from, opened at startup. Each directory is an index
  * directory ({@value LocalDirectoryResolver#INDEX_FILE}, off-core's {@link LocalDirectoryResolver})
  * or a content-addressed directory ({@code sha-256/<hex>}, off-core's {@link
  * ContentAddressedResolver}); one with both layouts is asked by index first. The directories are
@@ -137,6 +145,35 @@ public final class ArtifactDirectories {
    */
   public List<Path> directories() {
     return directories;
+  }
+
+  /**
+   * Read-only access for checks (PROJ-6 AC-24): the bytes of an artifact verified against the exact
+   * reference, from these directories only, with off-core's per-artifact size limit ({@value
+   * VerifiedResolution#DEFAULT_MAX_BYTES} bytes). A missing artifact, a digest mismatch, an
+   * artifact above the limit or one that cannot be read is not available. Each call returns a fresh
+   * copy.
+   *
+   * @return the access; {@link ArtifactAccess#none()} without directories
+   */
+  public ArtifactAccess artifactAccess() {
+    if (resolvers.isEmpty()) {
+      return ArtifactAccess.none();
+    }
+    VerifiedResolution resolution = VerifiedResolution.of(resolvers);
+    return ref -> read(resolution, ref);
+  }
+
+  private static Optional<byte[]> read(VerifiedResolution resolution, ArtifactRef ref) {
+    Resolution resolved;
+    try {
+      resolved = resolution.resolve(Objects.requireNonNull(ref, "ref"));
+    } catch (OffException | UncheckedIOException e) {
+      return Optional.empty();
+    }
+    return resolved instanceof Resolution.Verified verified
+        ? Optional.of(verified.bytes().clone())
+        : Optional.empty();
   }
 
   /**
