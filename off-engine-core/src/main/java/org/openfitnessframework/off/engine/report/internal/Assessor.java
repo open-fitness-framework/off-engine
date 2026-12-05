@@ -31,10 +31,7 @@ import org.openfitnessframework.off.core.definition.RecordCheck;
 import org.openfitnessframework.off.core.definition.ReportContext;
 import org.openfitnessframework.off.core.definition.SupportedDefinition;
 import org.openfitnessframework.off.core.definition.SupportedDefinitions;
-import org.openfitnessframework.off.core.jose.InMemoryKeyLookup;
-import org.openfitnessframework.off.core.jose.ReportVerifier;
 import org.openfitnessframework.off.core.jose.Signer;
-import org.openfitnessframework.off.core.jose.VerifiedReport;
 import org.openfitnessframework.off.core.json.JsonObject;
 import org.openfitnessframework.off.core.json.JsonPointer;
 import org.openfitnessframework.off.core.model.ArtifactRef;
@@ -55,7 +52,6 @@ import org.openfitnessframework.off.core.model.Scope;
 import org.openfitnessframework.off.core.model.TestResult;
 import org.openfitnessframework.off.core.model.Tool;
 import org.openfitnessframework.off.core.produce.IssuedReport;
-import org.openfitnessframework.off.core.produce.ReportIssuer;
 import org.openfitnessframework.off.core.resolve.ArtifactResolver;
 import org.openfitnessframework.off.core.resolve.Resolution;
 import org.openfitnessframework.off.core.resolve.VerifiedResolution;
@@ -84,6 +80,7 @@ import org.openfitnessframework.off.engine.report.AssessmentResult;
 import org.openfitnessframework.off.engine.report.AssessmentSetup;
 import org.openfitnessframework.off.engine.report.CheckConfiguration;
 import org.openfitnessframework.off.engine.report.MethodDocument;
+import org.openfitnessframework.off.engine.report.ReportSigning;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -674,40 +671,42 @@ public final class Assessor {
 
   private Validation<IssuedReport> issue(
       FitnessReport body, String reportId, Instant signedAt, Signer signer) {
-    Instant validUntil =
-        setup.issuer().validFor() == null ? null : setup.issuer().validFor().addTo(signedAt);
-    return ReportIssuer.issue(
+    return ReportSigning.issue(
         body,
         reportId,
         setup.issuer().issuer(),
         signedAt,
-        validUntil,
+        validUntil(signedAt),
         signer,
-        setup.signingKey().kid(),
-        reportId);
+        setup.signingKey().kid());
+  }
+
+  private @Nullable Instant validUntil(Instant signedAt) {
+    return setup.issuer().validFor() == null ? null : setup.issuer().validFor().addTo(signedAt);
   }
 
   private IssuedReport sign(FitnessReport body, String reportId, Instant signedAt) {
-    String issuer = setup.issuer().issuer();
-    IssuedReport report =
-        required(issue(body, reportId, signedAt, setup.signingKey().signer()), "credential");
+    IssuedReport report;
+    try {
+      report =
+          required(
+              ReportSigning.sign(
+                  body,
+                  reportId,
+                  setup.issuer().issuer(),
+                  signedAt,
+                  validUntil(signedAt),
+                  setup.signingKey()),
+              "credential");
+    } catch (IllegalStateException e) {
+      LOG.error("report.self_verification_failed: report {}", reportId);
+      throw e;
+    }
     long limit = setup.evidence().limits().reportBytes();
     if (report.jws().length > limit) {
       throw new AssessmentFailedException(
           OfeCode.REPORT_TOO_LARGE,
           "the signed report has " + report.jws().length + " bytes, more than " + limit);
-    }
-    Validation<VerifiedReport> verified =
-        ReportVerifier.verify(
-            report.jws(),
-            InMemoryKeyLookup.of(issuer, setup.signingKey().kid(), setup.signingKey().publicKey()));
-    if (!verified.isValid() || !verified.value().credential().equals(report.credential())) {
-      LOG.error(
-          "report.self_verification_failed: report {}, violations {}",
-          reportId,
-          verified.violations().stream().map(v -> v.code().name()).toList());
-      throw new IllegalStateException(
-          "the signed report does not verify with the public key of the signing key");
     }
     return report;
   }
