@@ -1,0 +1,53 @@
+# deploy/compose.test.yml: test environment in CI (environments.test in .factory/delivery.json).
+# Based on factory-pipelines templates/compose.test.yml (v0.3.1), adapted: no database (EC-1), two
+# services from the freshly built image (IMAGE). Every value here is a test value, not a secret.
+# The OFE is reachable at environments.test.url (http://localhost:8080).
+services:
+  runner:
+    image: ${IMAGE}
+    command: ["ofe", "runner"]
+    # Check code runs here: no network, no secrets, read-only root filesystem, no capabilities.
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:size=64m
+    environment:
+      OFE_JOB_DIR: /var/lib/ofe/jobs
+    volumes:
+      - jobs:/var/lib/ofe/jobs
+    healthcheck:
+      # Asks the runner over its Unix socket on the job volume (the runner has no network).
+      test: ["CMD", "ofe", "runner", "--ping"]
+      interval: 3s
+      timeout: 10s
+      retries: 30
+      start_period: 5s
+
+  ofe:
+    image: ${IMAGE}
+    command: ["ofe", "serve"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:size=64m
+    environment:
+      PORT: "8080"
+      OFE_DATA_DIR: /var/lib/ofe/data
+      OFE_JOB_DIR: /var/lib/ofe/jobs
+      # Recognizable test value; /health uses it from PROJ-3 on.
+      HEALTH_TOKEN: test-health-token
+    volumes:
+      - data:/var/lib/ofe/data
+      - jobs:/var/lib/ofe/jobs
+    ports:
+      - "8080:8080"
+    depends_on:
+      runner:
+        condition: service_healthy
+
+volumes:
+  data:
+  jobs:
