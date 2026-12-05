@@ -147,7 +147,7 @@
         <!-- Javalin's Jetty brings 2.1.1 and, through jakarta.interceptor-api, 2.1.0: converge on the newer -->
         <groupId>jakarta.annotation</groupId>
         <artifactId>jakarta.annotation-api</artifactId>
-        <version>2.1.1</version>
+        <version>3.0.0</version>
       </dependency>
       <dependency>
         <groupId>info.picocli</groupId>
