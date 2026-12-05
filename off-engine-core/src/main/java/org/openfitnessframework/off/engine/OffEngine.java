@@ -20,7 +20,6 @@ import org.openfitnessframework.off.core.model.AssetBinding;
 import org.openfitnessframework.off.core.model.Digest;
 import org.openfitnessframework.off.core.model.DigestKind;
 import org.openfitnessframework.off.core.model.FitnessProfile;
-import org.openfitnessframework.off.core.produce.IssuedReport;
 import org.openfitnessframework.off.core.value.Uris;
 import org.openfitnessframework.off.engine.binding.BindResult;
 import org.openfitnessframework.off.engine.binding.BindingCode;
@@ -39,6 +38,7 @@ import org.openfitnessframework.off.engine.binding.internal.SnapshotScanner.Prob
 import org.openfitnessframework.off.engine.binding.internal.Utf8Order;
 import org.openfitnessframework.off.engine.order.Order;
 import org.openfitnessframework.off.engine.order.OrderFormat;
+import org.openfitnessframework.off.engine.report.AssessmentResult;
 import org.openfitnessframework.off.engine.report.AssessmentSetup;
 import org.openfitnessframework.off.engine.report.MethodDocument;
 import org.openfitnessframework.off.engine.report.internal.Assessor;
@@ -122,11 +122,11 @@ public final class OffEngine {
    * Assesses an order: see {@link #assess(Order, byte[])} without a profile file.
    *
    * @param order the order
-   * @return the issued report, or the violations of the order
+   * @return the issued report with its stored evidence files, or the violations of the order
    * @throws IllegalStateException if this engine was created without a setup, or if the report
-   *     cannot be built, validated, signed or verified
+   *     cannot be built, validated, stored, signed or verified
    */
-  public EngineValidation<IssuedReport> assess(Order order) {
+  public EngineValidation<AssessmentResult> assess(Order order) {
     return assess(order, null);
   }
 
@@ -149,18 +149,34 @@ public final class OffEngine {
    * record is replaced with {@code CHECK_OUTPUT_INVALID}), the body is validated completely, signed
    * and the JWS verified with the public key of the signing key.
    *
+   * <p>Evidence and size limits (PROJ-8): a record whose {@code details} exceed {@code
+   * maxDetailsBytes} is replaced ({@code CHECK_OUTPUT_INVALID} with {@code DETAILS_TOO_LARGE}).
+   * With evidence off, evidence files are discarded and the report has {@code "evidence": []}. With
+   * evidence on, a record with a file above {@code maxEvidenceFileBytes}, or whose new distinct
+   * files would take the report above {@code maxEvidenceBytesPerReport}, is replaced ({@code
+   * EVIDENCE_TOO_LARGE}) and its files dropped; every other file becomes an evidence item ({@code
+   * e1}, {@code e2}, … in order of first use; {@code resource.id} = {@code href} = {@code
+   * evidenceBaseUrl} + SHA-256 hex), one per distinct combination of bytes, media type, role and
+   * description. Before signing, the exact size of the JWS is checked against {@code
+   * maxReportBytes}, and every evidence file is stored write-once in the evidence store and
+   * verified. The OFE never adds evidence of its own and never deletes evidence.
+   *
    * @param order the order
    * @param profileFile the bytes of a profile file, asked before the artifact directories, or
    *     {@code null}
-   * @return the issued report (JWS bytes, credential, {@code ArtifactRef}), or the violations of
-   *     the order; then no check ran and nothing was signed
+   * @return the issued report (JWS bytes, credential, {@code ArtifactRef}) with the list of its
+   *     stored evidence files, or the violations of the order; then no check ran and nothing was
+   *     signed
    * @throws IllegalStateException if this engine was created without a setup, or if the report
    *     cannot be built, validated, signed or verified (nothing is returned then)
+   * @throws org.openfitnessframework.off.engine.AssessmentFailedException (an {@code
+   *     IllegalStateException}) with {@code REPORT_TOO_LARGE}, {@code EVIDENCE_STORE_CORRUPT} or
+   *     {@code EVIDENCE_STORE_FAILED}: no report is issued
    * @throws java.io.UncheckedIOException if the work directory cannot be created
    * @see <a href="https://github.com/open-fitness-framework/off-specification">OFF 0.3 §5.2, §6,
    *     §8.1, §10.2</a>
    */
-  public EngineValidation<IssuedReport> assess(Order order, byte @Nullable [] profileFile) {
+  public EngineValidation<AssessmentResult> assess(Order order, byte @Nullable [] profileFile) {
     Objects.requireNonNull(order, "order");
     if (assessor == null) {
       throw new IllegalStateException(

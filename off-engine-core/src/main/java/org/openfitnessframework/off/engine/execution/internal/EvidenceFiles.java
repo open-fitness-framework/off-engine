@@ -25,7 +25,7 @@ import org.openfitnessframework.off.engine.spi.EvidenceFile;
  * <p>Violation codes (pointer {@code /evidence/<i>…}): {@code INVALID_PATH} (absolute, empty,
  * {@code .} or {@code ..} segments, backslash or colon, outside the output directory after symbolic
  * links, not a regular file), {@code NOT_FOUND}, {@code DUPLICATE_ENTRY} (the same file twice),
- * {@code INVALID_MEDIA_TYPE}, {@code INVALID_ENUM_VALUE} (no role).
+ * {@code INVALID_MEDIA_TYPE}, {@code INVALID_ENUM_VALUE} (no role). The description is free text.
  */
 public final class EvidenceFiles {
 
@@ -75,7 +75,8 @@ public final class EvidenceFiles {
                 file.path(),
                 real,
                 file.mediaType(),
-                file.role()));
+                file.role(),
+                file.description()));
       }
     }
     return problems.isEmpty() ? Validation.valid(accepted) : Validation.invalid(problems);
@@ -147,16 +148,13 @@ public final class EvidenceFiles {
       return false;
     }
     // off-core's evidence item check decides the media type syntax (§6.4)
+    org.openfitnessframework.off.core.model.EvidenceRole role =
+        file.role() == null
+            ? org.openfitnessframework.off.core.model.EvidenceRole.OTHER
+            : file.role();
     var probe =
         EvidenceItems.item(
-            "e",
-            "urn:x-ofe:evidence",
-            new byte[0],
-            "https://evidence.invalid/e",
-            mediaType,
-            file.role() == null
-                ? org.openfitnessframework.off.core.model.EvidenceRole.OTHER
-                : file.role());
+            "e", "urn:x-ofe:evidence", new byte[0], "https://evidence.invalid/e", mediaType, role);
     if (!probe.isValid()
         && probe.violations().stream()
             .anyMatch(v -> v.code() == ViolationCode.INVALID_MEDIA_TYPE)) {
