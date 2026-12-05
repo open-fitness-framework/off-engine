@@ -7,6 +7,7 @@
 - PROJ-6 (check SPI result model, registry, execution API, failure mapping)
 - PROJ-7 (orders and reports, so external checks run inside `assess`)
 - PROJ-8 (evidence files and limits), PROJ-9 (the completeness rules and fixtures the Python check must match)
+- PROJ-10 (the buildings fixtures the parity test uses, AC-20)
 - Used by PROJ-14 (the runner runs external checks with the same launcher)
 
 ## User Stories
@@ -72,6 +73,7 @@
 - [ ] _none_
 
 ## Product Decisions
+- PROJ-10 added to the dependencies (2026-12-05): the parity test (AC-20) uses its buildings fixtures. Handed over too early once (#39, closed); it is handed over again after PROJ-8, PROJ-9 and PROJ-10.
 - External check ids are absolute URIs like Java check ids (PROJ-6 AC-23, #35); the reference check is `https://open-fitness-framework.org/ofe/checks/python-attribute-completeness` (2026-12-05).
 - Protocol v1: one JSON request on stdin, one JSON response on stdout, data and evidence passed as paths; exit 0 means "response present"; the response is exactly the PROJ-6 result model (2026-12-05).
 - The protocol, request, response and declaration are one versioned JSON Schema artifact (`…/ofe/check-protocol/v1`) (2026-12-05).
