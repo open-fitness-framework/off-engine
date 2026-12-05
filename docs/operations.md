@@ -14,6 +14,8 @@
 
 The test environment runs two services from the same image: `ofe` (`ofe serve`, reachable at `http://localhost:8080`) and `runner` (`ofe runner`, `network_mode: none`), sharing a job volume.
 
+`ci.yml` and `delivery.yml` skip changes that touch only `docs/**`, `features/**` or `*.md` files in the repository root (`paths-ignore`; a change with any other file runs everything). The required checks `verify-commits` and the gitleaks secret scan always run. Decided 2026-12-05 to keep spec and documentation PRs fast; safe because neither skipped workflow is a required check.
+
 Server provisioning: none.
 
 `staging` and `production` are not added to `.factory/delivery.json` in this project (no PROJ-4 or PROJ-5 here, see "Deviations").
