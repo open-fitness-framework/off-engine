@@ -1,0 +1,60 @@
+# PROJ-15: Application Observability (Structured Logs, `/metrics`)
+
+**Status:** Planned
+**Created:** 2026-12-05
+
+## Dependencies
+- PROJ-13 (HTTP service), PROJ-14 (runner), and the events of PROJ-5 to PROJ-12 it logs
+- Used by the combined deployment (Grafana Alloy collects stdout logs and scrapes metrics)
+
+## User Stories
+- As an operator I want structured logs with stable event names so that dashboards and alerts keep working when wording changes.
+- As an operator I want to follow one request and its job through all log lines so that I can investigate a failure quickly.
+- As an operator I want metrics on jobs, checks, downloads and the runner so that I can see load, failures and slow checks.
+- As a data protection officer I want logs and metrics free of record contents, tokens, keys and client identities in metric labels so that observability does not create a second copy of sensitive data (OFF 0.3 §13).
+
+## Out of Scope
+- Shipping logs and metrics (Grafana Alloy, Loki, Prometheus), dashboards, alerts and the watchdog (combined deployment)
+- Tracing (OpenTelemetry spans)
+- Metrics from the runner process itself or from the CLI
+- Log retention
+
+## Acceptance Criteria
+
+**Logs**
+- [ ] AC-1: Given `ofe serve` or `ofe runner`, then every log line on stdout is one JSON object with at least `ts` (UTC, RFC 3339), `level` and `event`; given the CLI, then logs go to stderr as readable text by default and as JSON lines with `--log-format json`.
+- [ ] AC-2: Given the log level (default `INFO`, configurable: `ERROR`, `WARN`, `INFO`, `DEBUG`), then lines below it are not written.
+- [ ] AC-3: Given the event catalogue (`service.started`, `service.stopping`, `config.loaded`, `job.accepted`, `job.started`, `job.finished`, `download.finished`, `download.failed`, `check.finished`, `report.issued`, `runner.connected`, `runner.lost`, `runner.mismatch`, `auth.rejected`, and `http.request` at `DEBUG`), then each event is emitted at the matching point with exactly its documented fields, and the catalogue (names, levels, fields) is documented in `docs/operations.md`.
+- [ ] AC-4: Given `job.*`, `download.*`, `check.finished` and `report.issued`, then they carry `jobId`; job events carry `client` (the subject, PROJ-13); `job.finished` carries status, duration, number of statements and the report id or the problem code.
+- [ ] AC-5: Given a request with an `X-Request-Id` header (up to 128 characters of `[A-Za-z0-9._-]`), then that value is used; otherwise a new id is generated; every log line of that request and of the job it created carries it as `requestId`, and the response returns it in `X-Request-Id`.
+- [ ] AC-6: Given `http.request`, then it logs method, route template (`/v1/jobs/{id}`, never the concrete id), status and duration.
+- [ ] AC-7: Given `auth.rejected`, then it logs the internal reason code and the client address from `X-Forwarded-For`, never the token or any claim.
+- [ ] AC-8: Given a test that runs a full job with known record values, details, evidence contents, a check writing to stdout and stderr, a bearer token, a signing key and a download URL with a query string, then no log line of `serve`, `runner` or the CLI contains any of these values, except up to 64 KiB of the check's stderr (PROJ-11) and the URL's scheme, host and path.
+
+**Metrics**
+- [ ] AC-9: Given `metrics.enabled` is false (default), then no metrics port is opened; given it is true, then metrics are served in Prometheus text format at `/metrics` on a separate management port (default 9464, configurable), and the API port has no `/metrics`.
+- [ ] AC-10: Given metrics are on, then they include `ofe_jobs_total` (`status`, `code`), `ofe_jobs_queued`, `ofe_jobs_running`, `ofe_job_duration_seconds` (`status`), `ofe_checks_total` (`check`, `result`, `replaced`), `ofe_check_duration_seconds` (`check`), `ofe_downloads_total` and `ofe_download_bytes_total` (`result`), `ofe_reports_issued_total`, `ofe_runner_up`, `ofe_auth_rejected_total`, `ofe_build_info` (`version`, `commit`, `registry_digest`) and the standard JVM metrics.
+- [ ] AC-11: Given any metric, then no label contains a subject, job id, report id, URL, host name or record value; label values come only from fixed sets (statuses, codes) or the registry (check ids).
+- [ ] AC-12: Given a job run, then the counters and histograms change exactly as the job did (one job, its statements with their outcomes, its downloads), checked by a test that scrapes before and after.
+- [ ] AC-13: Given `checks.runner=remote`, then check counts and durations are measured by the OFE from the runner's results; the runner opens no port.
+
+## Edge Cases
+- EC-1: An `X-Request-Id` longer than 128 characters or with other characters → ignored, a new id is generated.
+- EC-2: Logging fails (stdout closed) → the service keeps working; no job fails because of logging.
+- EC-3: A check id with characters not allowed in Prometheus label values → escaped per the text format, never dropped.
+- EC-4: The management port is already in use → startup fails with a clear message (only when metrics are on).
+
+## Technical Requirements (optional)
+- SLF4J with Logback's JSON encoder (`docs/stack.md`); event names and fields defined in one place in code.
+- `docs/operations.md` gets the event catalogue, the metrics list and the management port for the combined deployment.
+
+## Open Questions
+- [ ] _none_
+
+## Product Decisions
+- JSON logs on stdout for `serve` and `runner`, readable text on stderr for the CLI (2026-12-05).
+- A fixed, documented event catalogue with stable names and fields (2026-12-05).
+- Request ids from the gateway are kept and propagated into the job, so one request can be followed through all lines (2026-12-05).
+- Metrics are off by default and served on a separate management port that the gateway does not route (2026-12-05).
+- Metric labels are low-cardinality and anonymous: no subjects, ids, URLs or hosts (2026-12-05).
+- The runner exposes nothing; the OFE measures checks from the runner's results (2026-12-05).

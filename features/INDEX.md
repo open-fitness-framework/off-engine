@@ -20,7 +20,7 @@ Next free ID: PROJ-18
 | PROJ-12 | Snapshot downloads: HTTPS file list, SSRF controls, private-host allowlist, binding check | Product | Planned | [PROJ-12-snapshot-downloads](PROJ-12-snapshot-downloads/) |
 | PROJ-13 | HTTP service: job API, OpenAPI 3.1, gateway JWT, JWKS and evidence endpoints | Product | Planned | [PROJ-13-http-service](PROJ-13-http-service/) |
 | PROJ-14 | Check runner (`ofe runner`, Unix socket, job volume) | Product | Planned | [PROJ-14-check-runner](PROJ-14-check-runner/) |
-| PROJ-15 | Application observability: JSON logs, `/metrics` | Product | Roadmap | |
+| PROJ-15 | Application observability: JSON logs, `/metrics` | Product | Planned | [PROJ-15-observability](PROJ-15-observability/) |
 | PROJ-16 | Release: Maven Central, runnable JAR, GHCR image | Product | Roadmap | |
 | PROJ-17 | Publishing to the OFC (`publish`) | Product | Roadmap | |
 
