@@ -33,6 +33,7 @@ import picocli.CommandLine.Command;
       ConfigCommand.class,
       KeysCommand.class,
       ChecksCommand.class,
+      ConformanceCommand.class,
       VersionCommand.class
     })
 public final class Ofe {

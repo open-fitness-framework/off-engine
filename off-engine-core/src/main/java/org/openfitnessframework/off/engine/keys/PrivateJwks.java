@@ -10,6 +10,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.canon.Jcs;
 import org.openfitnessframework.off.core.jose.P256PublicKey;
 import org.openfitnessframework.off.core.jose.SoftwareSigner;
@@ -37,6 +38,30 @@ final class PrivateJwks {
    * @param issuer the configured issuer
    */
   static Checked<SigningKey> read(byte[] bytes, Path file, String issuer) {
+    return read(bytes, file, issuer, null);
+  }
+
+  /**
+   * Reads and checks a test-only private JWK handed in by a conformance case (PROJ-10 AC-16): the
+   * case dictates the {@code kid}, so the key's own {@code kid} and the naming rule are not
+   * checked, and a missing {@code alg} is accepted (the suite's keys carry none). Every other check
+   * applies: {@code kty} EC, {@code crv} P-256, {@code alg} ES256 if present, {@code d} present and
+   * matching {@code x}/{@code y} (self-test signature).
+   *
+   * @param bytes the file content
+   * @param file the file, for messages
+   * @param kid the key id the case dictates
+   */
+  static Checked<SigningKey> readCaseKey(byte[] bytes, Path file, String kid) {
+    return read(bytes, file, null, kid);
+  }
+
+  /**
+   * Reads a private JWK; with {@code caseKid} set, the conformance case rules apply instead of the
+   * issuer's naming rule.
+   */
+  private static Checked<SigningKey> read(
+      byte[] bytes, Path file, @Nullable String issuer, @Nullable String caseKid) {
     String source = "file " + file;
     String text = new String(bytes, StandardCharsets.UTF_8);
     if (text.strip().startsWith("-----BEGIN")) {
@@ -62,9 +87,9 @@ final class PrivateJwks {
       problems.add(new Problem(OfeCode.INVALID_KEY, source, "crv must be \"P-256\""));
     }
     String alg = JsonMembers.text(members, "alg");
-    if (alg == null) {
+    if (alg == null && caseKid == null) {
       problems.add(new Problem(OfeCode.INVALID_KEY, source, "alg is missing; it must be ES256"));
-    } else if (!"ES256".equals(alg)) {
+    } else if (alg != null && !"ES256".equals(alg)) {
       problems.add(
           new Problem(
               OfeCode.UNSUPPORTED_ALGORITHM,
@@ -78,19 +103,22 @@ final class PrivateJwks {
               source,
               "the private member d is missing; the key file must hold a private key"));
     }
-    String kid = JsonMembers.text(members, "kid");
-    if (kid == null || kid.isEmpty()) {
-      problems.add(new Problem(OfeCode.INVALID_KEY, source, "kid is missing or not a string"));
-    } else if (!kid.startsWith(issuer + "#")) {
-      problems.add(
-          new Problem(
-              OfeCode.KID_ISSUER_MISMATCH,
-              source,
-              "kid \""
-                  + JsonMembers.printable(kid)
-                  + "\" does not start with \""
-                  + issuer
-                  + "#\"; a new issuer needs a new key"));
+    String kid = caseKid != null ? caseKid : JsonMembers.text(members, "kid");
+    // a case dictates the kid; then the key's own kid member and the naming rule do not apply
+    if (caseKid == null) {
+      if (kid == null || kid.isEmpty()) {
+        problems.add(new Problem(OfeCode.INVALID_KEY, source, "kid is missing or not a string"));
+      } else if (!kid.startsWith(issuer + "#")) {
+        problems.add(
+            new Problem(
+                OfeCode.KID_ISSUER_MISMATCH,
+                source,
+                "kid \""
+                    + JsonMembers.printable(kid)
+                    + "\" does not start with \""
+                    + issuer
+                    + "#\"; a new issuer needs a new key"));
+      }
     }
     if (!problems.isEmpty() || kid == null) {
       return Checked.failed(problems);

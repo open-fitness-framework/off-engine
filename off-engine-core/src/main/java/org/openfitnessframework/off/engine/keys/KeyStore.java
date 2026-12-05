@@ -153,6 +153,25 @@ public final class KeyStore {
   }
 
   /**
+   * Loads and checks a test-only private key handed in by an off-conformance case (PROJ-10 AC-16).
+   * The case dictates the {@code kid}; the key's own {@code kid}, the naming rule and the file
+   * permission check do not apply (the suite copies its cases). Every other check of {@link
+   * #loadSigningKey} does: P-256 JWK, {@code alg} ES256 if present, {@code d} matching {@code
+   * x}/{@code y} and a verified test signature.
+   *
+   * @param bytes the key bytes, already verified against the case's digest
+   * @param file the key file, for messages only
+   * @param kid the key id the case dictates
+   * @return the key, or every problem found
+   */
+  public Checked<SigningKey> loadCaseKey(byte[] bytes, Path file, String kid) {
+    if (bytes.length > MAX_KEY_FILE_SIZE) {
+      return Checked.failed(OfeCode.INVALID_KEY, "file " + file, "the key file is too large");
+    }
+    return PrivateJwks.readCaseKey(bytes, file, kid);
+  }
+
+  /**
    * Loads and checks the key history.
    *
    * @param file the history file, or {@code null} if none is configured (no previous keys)
