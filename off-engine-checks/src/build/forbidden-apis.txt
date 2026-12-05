@@ -1,0 +1,19 @@
+# PROJ-9 AC-24: checks must not use the network or start processes (docs/stack.md).
+# Checked by de.thetaphi:forbiddenapis on the main classes of off-engine-checks.
+
+@defaultMessage Checks must not use the network (PROJ-9 AC-24)
+java.net.**
+java.nio.channels.SocketChannel
+java.nio.channels.ServerSocketChannel
+java.nio.channels.DatagramChannel
+java.nio.channels.AsynchronousSocketChannel
+java.nio.channels.AsynchronousServerSocketChannel
+java.nio.channels.spi.SelectorProvider
+
+@defaultMessage Checks must not start processes (PROJ-9 AC-24)
+java.lang.ProcessBuilder
+java.lang.ProcessHandle
+java.lang.Runtime#exec(**)
+
+@defaultMessage GeoPackages are read without SQLite extensions (PROJ-9 AC-25)
+org.sqlite.SQLiteConfig#enableLoadExtension(boolean)

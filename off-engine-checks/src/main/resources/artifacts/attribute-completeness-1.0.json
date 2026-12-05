@@ -1,0 +1,41 @@
+{
+  "specVersion": "0.3-draft",
+  "type": "AssertionDefinition",
+  "id": "https://open-fitness-framework.org/defs/attribute-completeness/1.0",
+  "version": "1.0.0",
+  "kind": "measurement",
+  "name": "Attribute completeness of a CSV or GeoPackage snapshot",
+  "assessedProperty": "Share of the records of a single-file CSV or GeoPackage snapshot whose attribute named by the attribute parameter has a present value.",
+  "parameterSchema": {
+    "type": "object",
+    "required": [
+      "attribute"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "attribute": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "interpretation": "Input (both definitions): the snapshot must be a single file (content snapshot). Its format is detected from the content, never from the file name: a SQLite database file whose header carries a GeoPackage application_id (GPKG, GP10 or GP11) is a GeoPackage; any other file that is entirely valid UTF-8 is read as CSV; nothing else is read. CSV: RFC 4180 with a comma as separator, double quotes for quoting, an optional UTF-8 byte order mark and a mandatory header row that names the columns; completely empty lines are skipped. Each further row is one record; its position is its data row number, starting at 1 for the first row after the header. Header names must be unique, and every row must have exactly as many fields as the header. GeoPackage: the file is opened read-only; no SQLite extension is loaded and no other database is attached, whatever the file contains. The dataset is the single table listed in gpkg_contents with data_type features or attributes; it must be a table, not a view. Every row of that table is one record; its position is its rowid. Records are read in rowid order. Attribute: the attribute parameter names a CSV header or a column of the GeoPackage table, matched exactly and case-sensitively. The geometry column is counted like any other column, without reading the geometry. Missing and present: a value is missing if it is SQL NULL, an empty CSV field or an empty string. Every other value is present, including 0, false, text of only whitespace, the texts NULL and NA, and binary values; no placeholder conventions apply. Value: every record is eligible, duplicates are counted as they are. eligibleRecords is the number of records, presentRecords the number of records whose attribute is present. The result has executionStatus completed and the value presentRecords / eligibleRecords truncated downward to 12 decimal places, a decimal with unit http://qudt.org/vocab/unit/UNITLESS written without trailing zeros (for example 987 of 1000 records give 0.987, 2 of 3 give 0.666666666666, all give 1, none give 0). The details eligibleRecords and presentRecords are both given as integer strings, for example \"1000\" and \"987\". Consistency: a record of this definition is consistent only if eligibleRecords and presentRecords are non-negative integer strings, presentRecords does not exceed eligibleRecords and, for executionStatus completed, eligibleRecords is at least 1 and the value equals the truncated ratio of the counts. An inconsistent record is excluded with INVALID_VALUE. Evidence: no evidence file; the counts in details are the result.",
+  "indeterminateCases": [
+    "The snapshot is a directory (manifest snapshot): notExecuted, limitation UNSUPPORTED_SNAPSHOT.",
+    "The file is neither a GeoPackage nor UTF-8 text: notExecuted, limitation UNSUPPORTED_FORMAT.",
+    "The GeoPackage has no or more than one features or attributes table in gpkg_contents: notExecuted, limitation AMBIGUOUS_DATASET.",
+    "The file is detected as CSV or GeoPackage but cannot be read as one (malformed quoting, duplicate header names, a row with more or fewer fields than the header, an oversized field, a corrupt database, a dataset entry that is not a table): error, no value, limitation UNREADABLE_DATASET.",
+    "The attribute is not a column of the dataset: error, no value, limitation ATTRIBUTE_NOT_FOUND; never a value of 0.",
+    "The dataset has no records (zero denominator): inconclusive, no value; the details give both counts as \"0\"."
+  ],
+  "valueType": "decimal",
+  "unit": "http://qudt.org/vocab/unit/UNITLESS",
+  "range": {
+    "minimum": "0",
+    "maximum": "1"
+  },
+  "requiredDetails": {
+    "eligibleRecords": "Number of eligible records (all records of the dataset, the denominator), as an integer string.",
+    "presentRecords": "Number of eligible records whose attribute is present (not SQL NULL, not an empty CSV field, not an empty string; the numerator), as an integer string."
+  }
+}

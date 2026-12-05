@@ -5,3 +5,7 @@ mvnw text eol=lf
 off-engine-core/src/main/resources/artifacts/** -text
 off-engine-core/src/test/resources/binding/** -text
 off-engine-core/src/test/resources/assess/** -text
+# PROJ-9: the published definitions and the Appendix A fixture definitions keep their exact bytes
+off-engine-checks/src/main/resources/artifacts/** -text
+off-engine-checks/src/test/resources/appendix-a/** -text
+off-engine-checks/src/test/resources/data/** -text
