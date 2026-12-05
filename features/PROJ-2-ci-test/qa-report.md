@@ -1,7 +1,7 @@
 # QA Report: PROJ-2 CI and Test Environment (#11)
 
 **Spec:** [spec.md](spec.md) · **Design:** [design.md](design.md)
-**Tested on:** 2026-12-05 · **Commit:** `de109a9` (code state; this report is the only later change)
+**Tested on:** 2026-12-05 · **Commit:** `de109a9` (rework after acceptance round 1; the final commit is in the PR checks)
 
 ## Result
 **Production-ready:** Yes
@@ -28,11 +28,12 @@ Note: factory-pipelines is pinned to **v0.3.2** (in `delivery.yml` and in the `d
 - ✅ EC-1: compose starts only `ofe` and `runner`; `/readyz` checks that the data and job directories are writable.
 - ✅ EC-2: `e2e` is the Maven failsafe module `off-engine-e2e`; the image is built from the runnable JAR of `off-engine-cli`.
 - ✅ EC-3: both Java 21 and 25 are green; nothing dropped from the matrix.
-- ✅ EC-4: the pipeline sets up the JDK from `.java-version` (21); no JDK selection in `.factory/setup.json`.
+- ✅ EC-4: the pipeline sets up the JDK from `.java-version` (21); no JDK selection in `.factory/setup.json`. The enforcer rule `evaluateBeanshell` in the parent POM compares `.java-version` with `maven.compiler.release` and fails the build when they differ. Checked locally (rework after acceptance round 1): `echo 25 > .java-version && ./mvnw -B -DskipTests install` fails with "`.java-version` must contain the same Java version as maven.compiler.release (21)"; with `21` the build is green (change reverted, not committed).
 - ✅ EC-5: Dependabot PRs run `ci.yml` and `delivery.yml`; nothing auto-merges (no auto-merge configured).
 
 ## Bugs
-- none
+- Fixed in rework (acceptance round 1): EC-4 was only half implemented; a mismatch between `.java-version` and `maven.compiler.release` did not fail the build. Now enforced by the Maven enforcer.
+- Fixed in rework: `OfeServerTest` logged thousands of Jetty `DEBUG` lines; `off-engine-server/src/test/resources/logback-test.xml` now logs at INFO with Jetty at WARN.
 
 ## Security
 - No findings. Runner without network, read-only root, all capabilities dropped, `no-new-privileges`; image runs as non-root; workflows have minimal permissions and no `secrets:`; no keys or tokens committed.

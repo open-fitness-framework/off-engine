@@ -303,6 +303,11 @@
                   <version>[3.9,)</version>
                 </requireMavenVersion>
                 <dependencyConvergence/>
+                <evaluateBeanshell>
+                  <!-- EC-4 (PROJ-2): .java-version (CI matrix, setup-java) and maven.compiler.release must agree -->
+                  <condition>new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("${maven.multiModuleProjectDirectory}", new String[] {".java-version"})), "UTF-8").trim().equals("${maven.compiler.release}")</condition>
+                  <message>.java-version must contain the same Java version as maven.compiler.release (${maven.compiler.release}). Update both together.</message>
+                </evaluateBeanshell>
                 <requireReleaseDeps>
                   <!-- off-core is consumed as a released version only (docs/stack.md) -->
                   <onlyWhenRelease>false</onlyWhenRelease>
