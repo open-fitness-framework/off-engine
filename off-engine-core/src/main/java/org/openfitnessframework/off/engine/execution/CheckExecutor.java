@@ -177,7 +177,9 @@ public final class CheckExecutor {
               .id(statement.recordId())
               .kind(kind)
               .definition(statement.definition())
-              .parameters(statement.parameters());
+              .parameters(statement.parameters())
+              .evidence(List.of())
+              .limitations(List.of());
       Validation<AssertionRecord> built =
           (kind == RecordKind.TEST
                   ? probe.result(new TestResult(Outcome.UNTESTED, null))
@@ -388,6 +390,7 @@ public final class CheckExecutor {
             .kind(kind)
             .definition(statement.definition())
             .parameters(statement.parameters())
+            .evidence(List.of())
             .limitations(List.of(Limitations.line(code, violationCodes)));
     boolean notRun = code == OfeCode.NO_CHECK;
     if (kind == RecordKind.TEST) {
