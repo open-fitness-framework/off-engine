@@ -1,0 +1,1 @@
+U+FB00 sorts before U+1F600 in UTF-8 but after it in UTF-16
