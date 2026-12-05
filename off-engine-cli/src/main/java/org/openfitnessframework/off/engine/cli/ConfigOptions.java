@@ -7,8 +7,8 @@ import org.openfitnessframework.off.engine.config.ConfigKey;
 import picocli.CommandLine.Option;
 
 /**
- * The configuration options shared by every command that reads the issuer configuration. Each
- * option has a file and an environment form (file → environment → option).
+ * The configuration options shared by every command that reads the configuration (issuer, keys,
+ * checks). Each option has a file and an environment form (file → environment → option).
  */
 final class ConfigOptions {
 
@@ -62,6 +62,30 @@ final class ConfigOptions {
               + " OFE_KEY_HISTORY_FILE).")
   @Nullable String keyHistory;
 
+  @Option(
+      names = "--plugin-dir",
+      paramLabel = "<dir>",
+      description =
+          "Directory with third-party check JARs (file: pluginDirectory, environment:"
+              + " OFE_PLUGIN_DIR).")
+  @Nullable String pluginDirectory;
+
+  @Option(
+      names = "--check-parallelism",
+      paramLabel = "<n>",
+      description =
+          "Largest number of checks running at the same time, default the number of CPU cores"
+              + " (file: checkParallelism, environment: OFE_CHECK_PARALLELISM).")
+  @Nullable String checkParallelism;
+
+  @Option(
+      names = "--check-timeout",
+      paramLabel = "<duration>",
+      description =
+          "Deadline of one check as ISO 8601 duration, default PT10M (file: checkTimeout,"
+              + " environment: OFE_CHECK_TIMEOUT).")
+  @Nullable String checkTimeout;
+
   Map<ConfigKey, String> values() {
     Map<ConfigKey, String> values = new EnumMap<>(ConfigKey.class);
     put(values, ConfigKey.ISSUER, issuer);
@@ -70,6 +94,9 @@ final class ConfigOptions {
     put(values, ConfigKey.VALID_FOR, validFor);
     put(values, ConfigKey.SIGNING_KEY, signingKey);
     put(values, ConfigKey.KEY_HISTORY, keyHistory);
+    put(values, ConfigKey.PLUGIN_DIRECTORY, pluginDirectory);
+    put(values, ConfigKey.CHECK_PARALLELISM, checkParallelism);
+    put(values, ConfigKey.CHECK_TIMEOUT, checkTimeout);
     return values;
   }
 

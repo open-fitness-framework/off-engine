@@ -1,0 +1,95 @@
+package org.openfitnessframework.off.engine.cli;
+
+import java.io.PrintWriter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import org.openfitnessframework.off.core.json.JsonArray;
+import org.openfitnessframework.off.core.json.JsonValue;
+import org.openfitnessframework.off.core.model.ArtifactRef;
+import org.openfitnessframework.off.engine.registry.CheckRegistry;
+import org.openfitnessframework.off.engine.registry.RegisteredCheck;
+import picocli.CommandLine.Command;
+import picocli.CommandLine.Mixin;
+import picocli.CommandLine.Model.CommandSpec;
+import picocli.CommandLine.Option;
+import picocli.CommandLine.Spec;
+
+/** {@code ofe checks}: the registered checks. */
+@Command(
+    name = "checks",
+    description = "Show the registered checks.",
+    subcommands = {ChecksCommand.ListChecks.class})
+final class ChecksCommand {
+
+  /**
+   * {@code ofe checks list}: every registered check with id, version, implemented definitions and
+   * source, plus the registry digest. A registry problem (missing plug-in directory, unreadable
+   * JAR, definition digest mismatch, duplicate check, …) exits 2 with every problem on stderr.
+   */
+  @Command(
+      name = "list",
+      description = {
+        "List every registered check with id, version, definitions (id and digest) and source",
+        "(built-in or plug-in JAR file name), plus the registry digest."
+      })
+  static final class ListChecks implements Callable<Integer> {
+
+    @Spec CommandSpec spec = CommandSpec.create();
+
+    @Mixin ConfigOptions options = new ConfigOptions();
+
+    @Option(names = "--json", description = "Print one JSON document.")
+    boolean json;
+
+    @Override
+    public Integer call() {
+      CheckRegistry registry = CliSupport.checkRegistry(CliSupport.loadConfig(spec, options));
+      PrintWriter out = spec.commandLine().getOut();
+      if (json) {
+        out.println(CliSupport.json(toJson(registry)));
+      } else {
+        print(out, registry);
+      }
+      return 0;
+    }
+
+    private static void print(PrintWriter out, CheckRegistry registry) {
+      out.println(
+          "registry digest: " + registry.digest().algorithm() + " " + registry.digest().value());
+      out.println(registry.checks().size() + " check(s)");
+      for (RegisteredCheck check : registry.checks()) {
+        out.println(check.id() + " " + check.version() + "  [" + check.source() + "]");
+        for (ArtifactRef ref : check.definitions()) {
+          out.println(
+              "  " + ref.id() + "  " + ref.digest().algorithm() + " " + ref.digest().value());
+        }
+      }
+    }
+
+    private static JsonValue toJson(CheckRegistry registry) {
+      List<JsonValue> checks = new ArrayList<>();
+      for (RegisteredCheck check : registry.checks()) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("id", CliSupport.string(check.id()));
+        members.put("version", CliSupport.string(check.version()));
+        members.put(
+            "source", CliSupport.string(check.source().isBuiltIn() ? "built-in" : "plug-in"));
+        String jar = check.source().jarFileName();
+        if (jar != null) {
+          members.put("jar", CliSupport.string(jar));
+        }
+        members.put(
+            "definitions",
+            new JsonArray(check.definitions().stream().map(r -> (JsonValue) r.toJson()).toList()));
+        checks.add(CliSupport.object(members));
+      }
+      Map<String, JsonValue> root = new LinkedHashMap<>();
+      root.put("registryDigest", registry.digest().toJson());
+      root.put("checks", new JsonArray(checks));
+      return CliSupport.object(root);
+    }
+  }
+}
