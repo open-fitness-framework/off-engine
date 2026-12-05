@@ -10,7 +10,7 @@ import picocli.CommandLine.Option;
 
 /**
  * The configuration options shared by every command that reads the configuration (issuer, keys,
- * checks). Each option has a file and an environment form (file → environment → option).
+ * checks, evidence). Each option has a file and an environment form (file → environment → option).
  */
 final class ConfigOptions {
 
@@ -105,6 +105,47 @@ final class ConfigOptions {
               + " checkConfiguration, environment: OFE_CHECK_CONFIGURATION_FILE).")
   @Nullable String checkConfiguration;
 
+  @Option(
+      names = "--evidence-base-url",
+      paramLabel = "<url>",
+      description =
+          "Base URL of published evidence files: HTTPS, no user info, query or fragment, ending"
+              + " with /; not set means evidence is off (file: evidenceBaseUrl, environment:"
+              + " OFE_EVIDENCE_BASE_URL).")
+  @Nullable String evidenceBaseUrl;
+
+  @Option(
+      names = "--max-report-bytes",
+      paramLabel = "<bytes>",
+      description =
+          "Largest signed report, default 1048576 (file: maxReportBytes, environment:"
+              + " OFE_MAX_REPORT_BYTES).")
+  @Nullable String maxReportBytes;
+
+  @Option(
+      names = "--max-details-bytes",
+      paramLabel = "<bytes>",
+      description =
+          "Largest details of one record (JCS), default 65536 (file: maxDetailsBytes, environment:"
+              + " OFE_MAX_DETAILS_BYTES).")
+  @Nullable String maxDetailsBytes;
+
+  @Option(
+      names = "--max-evidence-file-bytes",
+      paramLabel = "<bytes>",
+      description =
+          "Largest evidence file, default 16777216 (file: maxEvidenceFileBytes, environment:"
+              + " OFE_MAX_EVIDENCE_FILE_BYTES).")
+  @Nullable String maxEvidenceFileBytes;
+
+  @Option(
+      names = "--max-evidence-bytes-per-report",
+      paramLabel = "<bytes>",
+      description =
+          "Largest total of distinct evidence files per report, default 268435456 (file:"
+              + " maxEvidenceBytesPerReport, environment: OFE_MAX_EVIDENCE_BYTES_PER_REPORT).")
+  @Nullable String maxEvidenceBytesPerReport;
+
   Map<ConfigKey, String> values() {
     Map<ConfigKey, String> values = new EnumMap<>(ConfigKey.class);
     put(values, ConfigKey.ISSUER, issuer);
@@ -123,6 +164,11 @@ final class ConfigOptions {
           String.join(ConfigKey.PATH_LIST_SEPARATOR, artifactDirectories));
     }
     put(values, ConfigKey.CHECK_CONFIGURATION, checkConfiguration);
+    put(values, ConfigKey.EVIDENCE_BASE_URL, evidenceBaseUrl);
+    put(values, ConfigKey.MAX_REPORT_BYTES, maxReportBytes);
+    put(values, ConfigKey.MAX_DETAILS_BYTES, maxDetailsBytes);
+    put(values, ConfigKey.MAX_EVIDENCE_FILE_BYTES, maxEvidenceFileBytes);
+    put(values, ConfigKey.MAX_EVIDENCE_BYTES_PER_REPORT, maxEvidenceBytesPerReport);
     return values;
   }
 

@@ -445,4 +445,158 @@ class AssessCommandTest {
         .contains("artifactDirectories = " + cas + java.io.File.pathSeparator + temp)
         .contains("checkConfiguration = checks.json  [option --check-configuration]");
   }
+
+  // ------------------------------------------------------------------------------ PROJ-8
+
+  private static final String BASE = "https://evidence.example.org/ofe/";
+
+  private static String hex(String content) {
+    return Digests.sha256(content.getBytes(StandardCharsets.UTF_8)).value();
+  }
+
+  @Test
+  void evidenceDirReceivesTheFilesTheReportPins() throws IOException {
+    env.put("OFE_EVIDENCE_BASE_URL", BASE);
+    Path dir = temp.resolve("evidence");
+    assertThat(
+            run(
+                "assess",
+                "--order",
+                statementsOrder().toString(),
+                "--evidence-dir",
+                dir.toString(),
+                "--json"))
+        .isZero();
+    FitnessReport report = verify(stdout.toByteArray()).offReport();
+    assertThat(report.evidence()).hasSize(1);
+    assertThat(report.evidence().get(0).href()).isEqualTo(BASE + hex("checked"));
+    assertThat(report.evidence().get(0).description()).isEqualTo("log");
+    assertThat(report.assertions().get(0).evidence()).containsExactly("e1");
+    assertThat(Files.readString(dir.resolve(hex("checked")))).isEqualTo("checked");
+    assertThat(Files.readString(dir.resolve(hex("checked") + ".json")))
+        .isEqualTo("{\"mediaType\":\"text/plain\",\"size\":7}");
+    String summary =
+        err.toString().lines().filter(l -> l.startsWith("{\"")).reduce("", (a, b) -> b);
+    assertThat(summary)
+        .contains(
+            "\"evidence\":[{\"digest\":{\"algorithm\":\"sha-256\",\"value\":\"" + hex("checked"))
+        .contains("\"mediaType\":\"text/plain\"")
+        .contains("\"size\":7");
+    assertThat(
+            run(
+                "assess",
+                "--order",
+                statementsOrder().toString(),
+                "--evidence-dir",
+                dir.toString()))
+        .isZero();
+    assertThat(err.toString()).contains("evidence:   1 item(s), 1 file(s) stored");
+  }
+
+  @Test
+  void evidenceOnWithoutEvidenceDirExitsWith2() throws IOException {
+    env.put("OFE_EVIDENCE_BASE_URL", BASE);
+    assertThat(run("assess", "--order", statementsOrder().toString())).isEqualTo(2);
+    assertThat(err.toString()).contains("EVIDENCE_DIR_REQUIRED");
+    assertThat(stdout.size()).isZero();
+  }
+
+  @Test
+  void invalidEvidenceBaseUrlExitsWith2() throws IOException {
+    assertThat(
+            run(
+                "assess",
+                "--order",
+                statementsOrder().toString(),
+                "--evidence-base-url",
+                "https://evidence.example.org/no-slash",
+                "--evidence-dir",
+                temp.resolve("e").toString()))
+        .isEqualTo(2);
+    assertThat(err.toString()).contains("INVALID_EVIDENCE_BASE_URL");
+  }
+
+  @Test
+  void evidenceDirWhileEvidenceIsOffWarnsAndWritesNothing() throws IOException {
+    Path dir = temp.resolve("evidence");
+    assertThat(
+            run(
+                "assess",
+                "--order",
+                statementsOrder().toString(),
+                "--evidence-dir",
+                dir.toString()))
+        .isZero();
+    assertThat(err.toString())
+        .contains("warning: --evidence-dir is ignored because evidence is off");
+    assertThat(dir).doesNotExist();
+    FitnessReport report = verify(stdout.toByteArray()).offReport();
+    assertThat(report.evidence()).isEmpty();
+    assertThat(report.assertions().get(0).evidence()).isEmpty();
+  }
+
+  @Test
+  void oversizedReportExitsWith3AndNothingIsWritten() throws IOException {
+    Path dir = temp.resolve("evidence");
+    Path file = temp.resolve("report.jws");
+    assertThat(
+            run(
+                "assess",
+                "--order",
+                statementsOrder().toString(),
+                "--evidence-base-url",
+                BASE,
+                "--evidence-dir",
+                dir.toString(),
+                "--max-report-bytes",
+                "200",
+                "--out",
+                file.toString()))
+        .isEqualTo(3);
+    assertThat(err.toString()).contains("REPORT_TOO_LARGE");
+    assertThat(file).doesNotExist();
+    assertThat(dir).doesNotExist();
+  }
+
+  @Test
+  void corruptEvidenceStoreExitsWith3() throws IOException {
+    Path dir = Files.createDirectories(temp.resolve("evidence"));
+    Files.writeString(dir.resolve(hex("checked")), "other");
+    env.put("OFE_EVIDENCE_BASE_URL", BASE);
+    assertThat(
+            run(
+                "assess",
+                "--order",
+                statementsOrder().toString(),
+                "--evidence-dir",
+                dir.toString()))
+        .isEqualTo(3);
+    assertThat(err.toString()).contains("EVIDENCE_STORE_CORRUPT");
+    assertThat(stdout.size()).isZero();
+    assertThat(Files.readString(dir.resolve(hex("checked")))).isEqualTo("other");
+  }
+
+  @Test
+  void configShowShowsEvidenceAndTheLimits() {
+    assertThat(run("config", "show")).isZero();
+    assertThat(out.toString())
+        .contains("evidence: off")
+        .contains("evidenceBaseUrl = (not set)")
+        .contains("maxReportBytes = 1048576  [default]")
+        .contains("maxDetailsBytes = 65536  [default]")
+        .contains("maxEvidenceFileBytes = 16777216  [default]")
+        .contains("maxEvidenceBytesPerReport = 268435456  [default]");
+    assertThat(run("config", "show", "--evidence-base-url", BASE, "--max-details-bytes", "100"))
+        .isZero();
+    assertThat(out.toString())
+        .contains("evidence: on (" + BASE + ")")
+        .contains("maxDetailsBytes = 100  [option --max-details-bytes]");
+    assertThat(run("config", "show", "--json", "--evidence-base-url", BASE)).isZero();
+    assertThat(out.toString())
+        .contains("\"evidence\":\"on\"")
+        .contains("\"maxReportBytes\":{\"source\":\"default\",\"value\":\"1048576\"}");
+    assertThat(run("config", "show", "--evidence-base-url", "http://x/", "--max-report-bytes", "0"))
+        .isEqualTo(2);
+    assertThat(err.toString()).contains("INVALID_EVIDENCE_BASE_URL").contains("INVALID_CONFIG");
+  }
 }
