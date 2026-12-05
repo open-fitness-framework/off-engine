@@ -1,0 +1,184 @@
+package org.openfitnessframework.off.engine.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.openfitnessframework.off.engine.Checked;
+import org.openfitnessframework.off.engine.OfeCode;
+import org.openfitnessframework.off.engine.Problem;
+
+class ConfigLoaderTest {
+
+  @TempDir Path dir;
+
+  private Path yaml(String content) throws IOException {
+    Path file = dir.resolve("ofe.yaml");
+    Files.writeString(file, content);
+    return file;
+  }
+
+  private static Setting setting(EffectiveConfig config, ConfigKey key) {
+    return java.util.Objects.requireNonNull(config.get(key));
+  }
+
+  @Test
+  void laterSourcesWinFileThenEnvironmentThenOptions() throws IOException {
+    Path file =
+        yaml(
+            """
+            issuer: https://file.example
+            operator: https://operator-file.example
+            validFor: P1D
+            """);
+    Checked<EffectiveConfig> loaded =
+        ConfigLoader.load(
+            Map.of(
+                "OFE_CONFIG", file.toString(),
+                "OFE_ISSUER", "https://env.example",
+                "OFE_VALID_FOR", "P2D"),
+            null,
+            Map.of(ConfigKey.VALID_FOR, "P3D"));
+
+    EffectiveConfig config = loaded.value();
+    assertThat(config.configFile()).isEqualTo(file);
+    assertThat(config.get(ConfigKey.ISSUER))
+        .isEqualTo(new Setting(ConfigKey.ISSUER, "https://env.example", "environment OFE_ISSUER"));
+    assertThat(setting(config, ConfigKey.OPERATOR).source())
+        .isEqualTo("file " + file + ": operator");
+    assertThat(config.get(ConfigKey.VALID_FOR))
+        .isEqualTo(new Setting(ConfigKey.VALID_FOR, "P3D", "option --valid-for"));
+    assertThat(config.get(ConfigKey.SIGNING_KEY)).isNull();
+  }
+
+  @Test
+  void configOptionWinsOverEnvironment() throws IOException {
+    Path file = yaml("issuer: https://option-file.example\n");
+    EffectiveConfig config =
+        ConfigLoader.load(
+                Map.of("OFE_CONFIG", dir.resolve("other.yaml").toString()),
+                file.toString(),
+                Map.of())
+            .value();
+    assertThat(setting(config, ConfigKey.ISSUER).value()).isEqualTo("https://option-file.example");
+  }
+
+  @Test
+  void relativeKeyPathsInTheFileAreResolvedAgainstItsFolder() throws IOException {
+    Path file = yaml("signingKey: keys/current.jwk\nkeyHistory: /abs/history.json\n");
+    EffectiveConfig config = ConfigLoader.load(Map.of(), file.toString(), Map.of()).value();
+    assertThat(setting(config, ConfigKey.SIGNING_KEY).value())
+        .isEqualTo(dir.toAbsolutePath().resolve("keys/current.jwk").toString());
+    assertThat(setting(config, ConfigKey.KEY_HISTORY).value()).isEqualTo("/abs/history.json");
+  }
+
+  @Test
+  void blankValuesCountAsNotSet() throws IOException {
+    Path file = yaml("issuer: '  '\n");
+    EffectiveConfig config =
+        ConfigLoader.load(
+                Map.of("OFE_OPERATOR", " ", "OFE_CONFIG", ""),
+                file.toString(),
+                Map.of(ConfigKey.VALID_FOR, ""))
+            .value();
+    assertThat(config.settings()).isEmpty();
+  }
+
+  @Test
+  void emptyFileHasNoSettings() throws IOException {
+    Path file = yaml("");
+    assertThat(ConfigLoader.load(Map.of(), file.toString(), Map.of()).value().settings()).isEmpty();
+  }
+
+  @Test
+  void noFileAtAll() {
+    EffectiveConfig config = ConfigLoader.load(Map.of(), null, Map.of()).value();
+    assertThat(config.configFile()).isNull();
+    assertThat(config.settings()).isEmpty();
+  }
+
+  @Test
+  void unknownNamesAndNonTextValuesAreAllReported() throws IOException {
+    Path file = yaml("issuer: [a]\nsigningkey: x\nvalidFor: 3\n");
+    Checked<EffectiveConfig> loaded = ConfigLoader.load(Map.of(), file.toString(), Map.of());
+    assertThat(loaded.isOk()).isFalse();
+    assertThat(loaded.problems())
+        .extracting(Problem::code)
+        .containsOnly(OfeCode.INVALID_CONFIG)
+        .hasSize(3);
+    assertThat(loaded.problems())
+        .extracting(Problem::message)
+        .anySatisfy(m -> assertThat(m).contains("unknown setting \"signingkey\""));
+  }
+
+  @Test
+  void malformedYamlDoesNotQuoteTheFile() throws IOException {
+    Path file = yaml("issuer: \"secret-looking-value\n  : : [\n");
+    Checked<EffectiveConfig> loaded = ConfigLoader.load(Map.of(), file.toString(), Map.of());
+    assertThat(loaded.problems())
+        .singleElement()
+        .satisfies(p -> {
+          assertThat(p.code()).isEqualTo(OfeCode.INVALID_CONFIG);
+          assertThat(p.message()).doesNotContain("secret-looking-value");
+        });
+  }
+
+  @Test
+  void duplicateNamesAreRefused() throws IOException {
+    Path file = yaml("issuer: https://a.example\nissuer: https://b.example\n");
+    assertThat(ConfigLoader.load(Map.of(), file.toString(), Map.of()).problems())
+        .extracting(Problem::code)
+        .containsExactly(OfeCode.INVALID_CONFIG);
+  }
+
+  @Test
+  void fileMustBeAMapping() throws IOException {
+    Path file = yaml("- a\n- b\n");
+    assertThat(ConfigLoader.load(Map.of(), file.toString(), Map.of()).problems())
+        .extracting(Problem::message)
+        .containsExactly("the configuration file must be a YAML mapping");
+  }
+
+  @Test
+  void missingFileIsReportedWithItsSource() {
+    Checked<EffectiveConfig> loaded =
+        ConfigLoader.load(
+            Map.of("OFE_CONFIG", dir.resolve("missing.yaml").toString()), null, Map.of());
+    assertThat(loaded.problems())
+        .singleElement()
+        .satisfies(p -> {
+          assertThat(p.code()).isEqualTo(OfeCode.INVALID_CONFIG);
+          assertThat(p.source()).isEqualTo("environment OFE_CONFIG");
+        });
+  }
+
+  @Test
+  void unreadableFileIsReported() {
+    assertThat(ConfigLoader.load(Map.of(), dir.toString(), Map.of()).problems())
+        .extracting(Problem::code)
+        .containsExactly(OfeCode.INVALID_CONFIG);
+  }
+
+  @Test
+  void tooLargeFileIsRefused() throws IOException {
+    Path file = dir.resolve("big.yaml");
+    Files.write(file, new byte[(int) ConfigLoader.MAX_FILE_SIZE + 1]);
+    assertThat(ConfigLoader.load(Map.of(), file.toString(), Map.of()).problems())
+        .extracting(Problem::message)
+        .singleElement()
+        .asString()
+        .contains("larger than");
+  }
+
+  @Test
+  void configKeyNames() {
+    assertThat(ConfigKey.SIGNING_KEY.environmentName()).isEqualTo("OFE_SIGNING_KEY_FILE");
+    assertThat(ConfigKey.KEY_HISTORY.environmentName()).isEqualTo("OFE_KEY_HISTORY_FILE");
+    assertThat(ConfigKey.REPORT_ID_BASE.optionName()).isEqualTo("--report-id-base");
+    assertThat(ConfigKey.ISSUER.isPath()).isFalse();
+  }
+}
