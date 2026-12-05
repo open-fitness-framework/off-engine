@@ -112,7 +112,10 @@ class AssessorTest {
             base.artifactDirectories(),
             base.clock(),
             base.ids(),
-            file.resolve("work"));
+            file.resolve("work"),
+            base.evidence(),
+            base.evidenceStore(),
+            base.downloads());
     String json =
         "{\"format\":\""
             + OrderFormat.ID

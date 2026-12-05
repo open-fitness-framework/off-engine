@@ -500,7 +500,8 @@ class AssessTest {
         .containsExactly("buildings.csv", "new.txt", "sub/readme.txt");
     assertThat(result.violations()).extracting(EngineViolation::input).containsOnly("snapshot");
     assertThat(ran).isEmpty();
-    assertThat(fixture.dir().resolve("work")).doesNotExist(); // rejected before any work
+    // rejected before any check; the job directory is deleted (PROJ-12 AC-5)
+    assertThat(fixture.dir().resolve("work")).isEmptyDirectory();
   }
 
   @Test
