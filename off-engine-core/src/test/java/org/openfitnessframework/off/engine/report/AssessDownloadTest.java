@@ -252,7 +252,8 @@ class AssessDownloadTest {
     assertThat(rebuilt.isValid()).as(rebuilt.violations().toString()).isTrue();
     assertThat(rebuilt.value().bindingOrigin()).isEqualTo(BindingOrigin.VERIFIED);
 
-    EngineValidation<AssessmentResult> unbound = assess("{" + IDS + ",\"location\":" + files() + "}");
+    EngineValidation<AssessmentResult> unbound =
+        assess("{" + IDS + ",\"location\":" + files() + "}");
     assertThat(unbound.value().bindingOrigin()).isEqualTo(BindingOrigin.COMPUTED_FROM_DOWNLOAD);
     assertThat(unbound.value().binding().digest()).isEqualTo(Digests.sha256(manifest));
   }
