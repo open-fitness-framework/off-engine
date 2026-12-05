@@ -1,5 +1,28 @@
-node_modules/
+# Build output
+target/
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# Local settings and secrets
 .env
 .env.*
 !.env.example
+*.local
+
+# Python (reference external check)
+__pycache__/
+.venv/
+.pytest_cache/
+
+# Node (factory tooling)
+node_modules/
+
+# OS
 .DS_Store
+Thumbs.db

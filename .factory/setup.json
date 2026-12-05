@@ -1,7 +1,14 @@
 {
-  "_hinweis": "Wird mit /init passend zum Stack ausgefüllt. Die Factory nutzt diese Befehle in jedem Job.",
-  "install": "",
+  "language": "en",
+  "install": "./mvnw -B -q -DskipTests install",
   "dev": "",
   "preview": "",
-  "checks": {}
+  "checks": {
+    "format": "./mvnw -B -q spotless:check",
+    "lint": "./mvnw -B -q -DskipTests compile test-compile",
+    "test": "./mvnw -B test",
+    "build": "./mvnw -B verify",
+    "delivery-config": "check-jsonschema --schemafile https://raw.githubusercontent.com/thorsten-reitz/factory-pipelines/v0.1.0/schema/delivery.schema.json .factory/delivery.json",
+    "workflows": "actionlint"
+  }
 }
