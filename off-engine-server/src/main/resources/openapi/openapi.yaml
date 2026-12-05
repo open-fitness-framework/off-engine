@@ -1,0 +1,74 @@
+openapi: 3.1.0
+info:
+  title: OFF Engine (OFE) HTTP API
+  version: 0.1.0
+  summary: Job API of the OFF Engine. Produces evidence only; never decides fitness.
+  description: |
+    Hand-written contract of the OFE's HTTP API. An endpoint that is not in this document does not
+    exist. This first version contains the operational endpoints only; the job API follows with
+    PROJ-13 and `/health` with PROJ-3.
+  license:
+    name: Apache License 2.0
+    identifier: Apache-2.0
+tags:
+  - name: operations
+    description: Liveness, readiness and the API description.
+paths:
+  /livez:
+    get:
+      operationId: getLivez
+      tags: [operations]
+      summary: Liveness
+      description: Answers 200 as long as the process serves requests. Checks no dependency.
+      responses:
+        "200":
+          description: The process is alive.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+  /readyz:
+    get:
+      operationId: getReadyz
+      tags: [operations]
+      summary: Readiness
+      description: >-
+        Answers 200 if the OFE can accept work: the data directory and the job directory are
+        writable. Answers 503 otherwise. The response never contains details.
+      responses:
+        "200":
+          description: Ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "503":
+          description: Not ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+  /openapi.json:
+    get:
+      operationId: getOpenApi
+      tags: [operations]
+      summary: This document
+      description: The OpenAPI 3.1 document of this API as JSON.
+      responses:
+        "200":
+          description: The OpenAPI document.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [openapi, info, paths]
+components:
+  schemas:
+    Status:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, unavailable]
