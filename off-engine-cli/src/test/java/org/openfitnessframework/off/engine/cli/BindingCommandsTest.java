@@ -494,7 +494,10 @@ class BindingCommandsTest {
   }
 
   @Test
-  void helpListsTheBindingCommands() {
-    assertThat(run("--help")).isZero();
+  void everyBindingCommandHasHelp() {
+    for (String command : List.of("bind", "verify-binding", "manifest-format")) {
+      assertThat(run(command, "--help")).as(command).isZero();
+      assertThat(stdout()).isEmpty(); // picocli prints help through its own writer
+    }
   }
 }

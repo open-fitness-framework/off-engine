@@ -15,9 +15,12 @@ import picocli.CommandLine.ParentCommand;
  */
 @Command(
     name = "manifest-format",
+    mixinStandardHelpOptions = true,
+    versionProvider = Ofe.Version.class,
     description = {
-      "Print the manifest format v1 schema (JSON Schema 2020-12) exactly as pinned,",
-      "or with --ref / --json its ArtifactRef (id and SHA-256 digest of these bytes)."
+      "Print the manifest format v1 schema (JSON Schema 2020-12).",
+      "The bytes are exactly the pinned ones; with --ref / --json print its ArtifactRef",
+      "(id and SHA-256 digest of these bytes) instead."
     })
 final class ManifestFormatCommand implements Callable<Integer> {
 
