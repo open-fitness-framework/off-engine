@@ -54,6 +54,7 @@
 - [ ] AC-21: Given one failing statement in an order, then all other statements still run and produce their records.
 - [ ] AC-22: Given the test checks shipped in test scope (crashing, hanging, invalid-output, evidence-outside-directory, wrong-kind), then every row of AC-15 to AC-19 is covered by a test, and none of these checks is part of the shipped registry.
 - [ ] AC-23: Given a check whose id is not an absolute URI (built-in, plug-in JAR or external check), when the engine starts, then startup fails with code `INVALID_CHECK` naming the check and its source; the SPI Javadoc's examples use absolute URIs (e.g. `https://example.org/checks/topology`).
+- [ ] AC-24: Given a check that names an artifact in its parameters (e.g. a pinned schema), when it asks its context for that artifact by exact `ArtifactRef`, then it gets the verified bytes read-only (bytes or a read-only stream, never a path into the artifact directories), resolved only from the configured `artifactDirectories` with off-core's local resolvers and off-core's per-artifact size limit; a missing artifact, a digest mismatch or an oversized artifact gives "not available", never other bytes, and nothing is downloaded.
 
 ## Edge Cases
 - EC-1: A Java check ignores the deadline → its thread is abandoned, the record is written as `CHECK_TIMEOUT`, the job finishes; the abandoned thread is not waited for. Process isolation is the runner's job (PROJ-14).
@@ -74,6 +75,7 @@
 - [ ] _none_
 
 ## Product Decisions
+- Revision after the factory's question in #44 (2026-12-05): checks get read-only, digest-verified access to artifacts named in their parameters (AC-24), served from the configured artifact directories. Alternatives rejected: per-check directory settings in the check configuration (every check reinvents resolution, operators keep a second list) and the engine resolving every parameter that looks like an `ArtifactRef` (it would act on references it doesn't understand).
 - Revision after the factory's question in #35 (2026-12-05): check ids must be absolute URIs (AC-1, AC-23), because reports list checks as tools and OFF 0.3 §6.2 requires tool ids to be absolute URIs. Wrapping other ids (`urn:x-ofe-check:…`) or mapping them into the OFF namespace was rejected: identifiers should be chosen by the check's author and must not suggest that OFF endorses third-party checks.
 - The OFE has its own check SPI that produces results; off-core's `DefinitionPlugin` stays the validation SPI and can be supplied by a check in addition (2026-12-05).
 - Revision after the factory's question in #28 (2026-12-05): off-core 0.1.0 runs a `DefinitionPlugin` only through `SupportedDefinitions.checkRecord(record, ReportContext)`, which needs the report's subject, assessment and evidence items; the execution API has none of them. PROJ-6 therefore runs only the generic record checks and the evidence file rules; the plug-in check runs once in PROJ-7 on the final report, with the same `CHECK_OUTPUT_INVALID` replacement (option B). Provisional report data (option A) was rejected: a plug-in should judge real data, and PROJ-7 would have to repeat the check anyway.
