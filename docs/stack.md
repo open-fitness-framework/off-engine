@@ -77,4 +77,4 @@ Dockerfile                               image (PROJ-2)
 
 ## Commands
 
-Defined in `.factory/setup.json` (install, checks). `dev` and `preview` stay empty until PROJ-2 provides `ofe serve`.
+Defined in `.factory/setup.json`: `install`, `checks` (including the platform checks `delivery-config`, `workflows`, `dockerfile`, `compose-test`), `dev` (`ofe serve` from the runnable JAR, data and job directories under `target/dev/`) and `e2e` (`./mvnw -B -pl off-engine-e2e verify`; the E2E tests run only when `BASE_URL` is set). `preview` stays empty (no preview environment).
