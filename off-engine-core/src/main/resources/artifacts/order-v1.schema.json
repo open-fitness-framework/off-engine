@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://open-fitness-framework.org/ofe/order/v1",
   "title": "OFE assessment order v1",
-  "description": "An order for the OFF Engine (OFE): which snapshot to assess and against what, a fitness profile or an explicit list of statements. Orders are the OFE's own format; assessment requests are outside the OFF specification (OFF 0.3 §5.2). Rules this schema cannot express: (1) Relative paths in an order file are resolved against the folder of the order file. (2) With a profile, the OFE resolves it only from its local artifact directories or a file given on the command line and checks its digest (DIGEST_MISMATCH, ARTIFACT_NOT_FOUND); the profile must parse strictly (OFF 0.3 §5.1) and must not declare requiredExtensions; its id must equal the id of the reference. (3) Statement ids are unique; parameters must satisfy the parameterSchema of the definition when a check is registered for it, and contain integers only as JSON numbers. (4) corrects must start with the reportIdBase of the issuing OFE and differ from the new report id (INVALID_CORRECTS). (5) A given binding is verified against the data before any check runs. Version 1 of this document never changes; an incompatible change is a new format id.",
+  "description": "An order for the OFF Engine (OFE): which snapshot to assess and against what, a fitness profile or an explicit list of statements. Orders are the OFE's own format; assessment requests are outside the OFF specification (OFF 0.3 §5.2). Rules this schema cannot express: (1) Relative paths in an order file are resolved against the folder of the order file. (2) With a profile, the OFE resolves it only from its local artifact directories or a file given on the command line and checks its digest (DIGEST_MISMATCH, ARTIFACT_NOT_FOUND); the profile must parse strictly (OFF 0.3 §5.1) and must not declare requiredExtensions; its id must equal the id of the reference. (3) Statement ids are unique; parameters must satisfy the parameterSchema of the definition when a check is registered for it, and contain integers only as JSON numbers. (4) corrects must start with the reportIdBase of the issuing OFE and differ from the new report id (INVALID_CORRECTS). (5) A given binding is verified against the data before any check runs. (6) Data at URLs (location {url} for a content snapshot, {files: [{path, url}]} for a manifest snapshot, manifest {url}) is downloaded under the OFE's network controls before any check runs: https only, no user info, port 443 and no private, loopback, link-local or other blocked address unless the OFE's allowlist covers it (DOWNLOAD_BLOCKED); size and time limits (DOWNLOAD_TOO_LARGE, DOWNLOAD_TIMEOUT); other failures DOWNLOAD_FAILED; the downloaded bytes are verified against the binding (BINDING_MISMATCH) or, without one, bound as downloaded. (7) File paths follow the path rules of manifest format v1, are unique and do not differ only in case; no path lies inside another file's path. (8) A location form must fit the binding: url with a content binding, files with a manifest binding (KIND_MISMATCH). Version 1 of this document never changes; an incompatible change is a new format id.",
   "type": "object",
   "required": ["format", "snapshot"],
   "additionalProperties": false,
@@ -98,15 +98,44 @@
       }
     },
     "location": {
-      "type": "object",
-      "required": ["path"],
-      "additionalProperties": false,
-      "properties": {
-        "path": {
-          "type": "string",
-          "minLength": 1
+      "description": "Where the data is: a local file or directory (path), one URL whose bytes are a content snapshot (url), or the files of a manifest snapshot, each downloaded to its relative path (files).",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["path"],
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["url"],
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "$ref": "#/$defs/url"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["files"],
+          "additionalProperties": false,
+          "properties": {
+            "files": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/remoteFile"
+              }
+            }
+          }
         }
-      }
+      ]
     },
     "snapshot": {
       "description": "The data: either a binding that is verified against it, or the three ids from which the OFE binds it.",
@@ -130,7 +159,7 @@
           "$ref": "#/$defs/location"
         },
         "manifest": {
-          "$ref": "#/$defs/location"
+          "$ref": "#/$defs/manifestLocation"
         }
       },
       "oneOf": [
@@ -179,6 +208,51 @@
         },
         "parameters": {
           "type": "object"
+        }
+      }
+    },
+    "manifestLocation": {
+      "description": "Where the bound manifest is: a local file (path) or a URL (url).",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["path"],
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["url"],
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "$ref": "#/$defs/url"
+            }
+          }
+        }
+      ]
+    },
+    "url": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9+.-]*://"
+    },
+    "remoteFile": {
+      "type": "object",
+      "required": ["path", "url"],
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!.*//)(?!.*/$)(?!(.*/)?\\.\\.?(/|$)).+$"
+        },
+        "url": {
+          "$ref": "#/$defs/url"
         }
       }
     }

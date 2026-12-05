@@ -135,6 +135,28 @@ public enum OfeCode {
    */
   EVIDENCE_TOO_LARGE,
   /**
+   * Order (PROJ-12): a snapshot or manifest URL may not be fetched: not {@code https}, with user
+   * info, a port other than 443 or an address in a blocked range that the allowlist does not cover,
+   * also after a redirect. No connection was made to the blocked destination.
+   */
+  DOWNLOAD_BLOCKED,
+  /**
+   * Order (PROJ-12): a download failed: connection error after the retries, an HTTP error status, a
+   * certificate that does not verify, an unsupported content encoding, too many redirects or a
+   * malformed response.
+   */
+  DOWNLOAD_FAILED,
+  /**
+   * Order (PROJ-12): a download exceeds the size limit per file or per order (on decoded bytes), or
+   * the announced sizes exceed the free space of the job volume.
+   */
+  DOWNLOAD_TOO_LARGE,
+  /**
+   * Order (PROJ-12): a download exceeded the connect or idle timeout after the retries, or the
+   * total time limit of the order.
+   */
+  DOWNLOAD_TIMEOUT,
+  /**
    * Limitation code: the check threw or returned no result; the record is {@code earl:cantTell} /
    * {@code EXECUTION_ERROR} or {@code executionStatus: error}.
    */

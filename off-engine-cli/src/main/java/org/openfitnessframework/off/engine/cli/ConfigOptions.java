@@ -146,6 +146,71 @@ final class ConfigOptions {
               + " maxEvidenceBytesPerReport, environment: OFE_MAX_EVIDENCE_BYTES_PER_REPORT).")
   @Nullable String maxEvidenceBytesPerReport;
 
+  @Option(
+      names = "--download-allow",
+      paramLabel = "<entry>",
+      description =
+          "Destination downloads may reach despite the blocked ranges: host, host:port, IP address"
+              + " or CIDR range; repeatable (file: downloadAllowlist, environment:"
+              + " OFE_DOWNLOAD_ALLOWLIST, separated by commas).")
+  List<String> downloadAllowlist = new ArrayList<>();
+
+  @Option(
+      names = "--download-ca",
+      paramLabel = "<file>",
+      description =
+          "PEM file with extra CA certificates trusted for downloads, added to the system trust"
+              + " store (file: downloadCaFile, environment: OFE_DOWNLOAD_CA_FILE).")
+  @Nullable String downloadCaFile;
+
+  @Option(
+      names = "--download-max-file-bytes",
+      paramLabel = "<bytes>",
+      description =
+          "Largest decoded size of one downloaded file, default 10737418240 (10 GiB) (file:"
+              + " downloadMaxFileBytes, environment: OFE_DOWNLOAD_MAX_FILE_BYTES).")
+  @Nullable String downloadMaxFileBytes;
+
+  @Option(
+      names = "--download-max-order-bytes",
+      paramLabel = "<bytes>",
+      description =
+          "Largest decoded size of all downloads of one order, default 53687091200 (50 GiB)"
+              + " (file: downloadMaxOrderBytes, environment: OFE_DOWNLOAD_MAX_ORDER_BYTES).")
+  @Nullable String downloadMaxOrderBytes;
+
+  @Option(
+      names = "--download-connect-timeout",
+      paramLabel = "<duration>",
+      description =
+          "Connect timeout of downloads as ISO 8601 duration, default PT10S (file:"
+              + " downloadConnectTimeout, environment: OFE_DOWNLOAD_CONNECT_TIMEOUT).")
+  @Nullable String downloadConnectTimeout;
+
+  @Option(
+      names = "--download-idle-timeout",
+      paramLabel = "<duration>",
+      description =
+          "Longest time without data during a download, default PT60S (file:"
+              + " downloadIdleTimeout, environment: OFE_DOWNLOAD_IDLE_TIMEOUT).")
+  @Nullable String downloadIdleTimeout;
+
+  @Option(
+      names = "--download-total-timeout",
+      paramLabel = "<duration>",
+      description =
+          "Time limit of all downloads of one order, default PT1H (file: downloadTotalTimeout,"
+              + " environment: OFE_DOWNLOAD_TOTAL_TIMEOUT).")
+  @Nullable String downloadTotalTimeout;
+
+  @Option(
+      names = "--download-parallelism",
+      paramLabel = "<n>",
+      description =
+          "Largest number of files of one order downloading at the same time, default 4 (file:"
+              + " downloadParallelism, environment: OFE_DOWNLOAD_PARALLELISM).")
+  @Nullable String downloadParallelism;
+
   Map<ConfigKey, String> values() {
     Map<ConfigKey, String> values = new EnumMap<>(ConfigKey.class);
     put(values, ConfigKey.ISSUER, issuer);
@@ -169,6 +234,19 @@ final class ConfigOptions {
     put(values, ConfigKey.MAX_DETAILS_BYTES, maxDetailsBytes);
     put(values, ConfigKey.MAX_EVIDENCE_FILE_BYTES, maxEvidenceFileBytes);
     put(values, ConfigKey.MAX_EVIDENCE_BYTES_PER_REPORT, maxEvidenceBytesPerReport);
+    if (!downloadAllowlist.isEmpty()) {
+      put(
+          values,
+          ConfigKey.DOWNLOAD_ALLOWLIST,
+          String.join(ConfigKey.DOWNLOAD_ALLOWLIST.listSeparator(), downloadAllowlist));
+    }
+    put(values, ConfigKey.DOWNLOAD_CA_FILE, downloadCaFile);
+    put(values, ConfigKey.DOWNLOAD_MAX_FILE_BYTES, downloadMaxFileBytes);
+    put(values, ConfigKey.DOWNLOAD_MAX_ORDER_BYTES, downloadMaxOrderBytes);
+    put(values, ConfigKey.DOWNLOAD_CONNECT_TIMEOUT, downloadConnectTimeout);
+    put(values, ConfigKey.DOWNLOAD_IDLE_TIMEOUT, downloadIdleTimeout);
+    put(values, ConfigKey.DOWNLOAD_TOTAL_TIMEOUT, downloadTotalTimeout);
+    put(values, ConfigKey.DOWNLOAD_PARALLELISM, downloadParallelism);
     return values;
   }
 

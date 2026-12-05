@@ -5,7 +5,6 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -44,7 +43,6 @@ import org.openfitnessframework.off.core.model.Assessment;
 import org.openfitnessframework.off.core.model.AssessmentMode;
 import org.openfitnessframework.off.core.model.AssetBinding;
 import org.openfitnessframework.off.core.model.Coverage;
-import org.openfitnessframework.off.core.model.DigestKind;
 import org.openfitnessframework.off.core.model.EvidenceItem;
 import org.openfitnessframework.off.core.model.ExecutionStatus;
 import org.openfitnessframework.off.core.model.FitnessProfile;
@@ -68,24 +66,17 @@ import org.openfitnessframework.off.engine.EngineViolation;
 import org.openfitnessframework.off.engine.OfeCode;
 import org.openfitnessframework.off.engine.OffEngine;
 import org.openfitnessframework.off.engine.OffEngineInfo;
-import org.openfitnessframework.off.engine.binding.BindResult;
-import org.openfitnessframework.off.engine.binding.BindingCode;
-import org.openfitnessframework.off.engine.binding.ManifestDifferences;
-import org.openfitnessframework.off.engine.binding.VerificationResult;
-import org.openfitnessframework.off.engine.binding.internal.SnapshotException;
-import org.openfitnessframework.off.engine.binding.internal.SnapshotScanner;
+import org.openfitnessframework.off.engine.download.internal.SnapshotDownloader;
 import org.openfitnessframework.off.engine.evidence.EvidenceStore;
 import org.openfitnessframework.off.engine.evidence.StoredEvidence;
 import org.openfitnessframework.off.engine.evidence.internal.EvidenceAssembly;
 import org.openfitnessframework.off.engine.evidence.internal.UsedFile;
 import org.openfitnessframework.off.engine.execution.CheckExecutor;
-import org.openfitnessframework.off.engine.execution.CheckSnapshot;
 import org.openfitnessframework.off.engine.execution.CheckStatement;
 import org.openfitnessframework.off.engine.execution.StatementResult;
 import org.openfitnessframework.off.engine.execution.internal.GenericChecks;
 import org.openfitnessframework.off.engine.execution.internal.Limitations;
 import org.openfitnessframework.off.engine.order.Order;
-import org.openfitnessframework.off.engine.order.OrderSnapshot;
 import org.openfitnessframework.off.engine.order.OrderStatement;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
 import org.openfitnessframework.off.engine.registry.RegisteredCheck;
@@ -98,17 +89,18 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Turns an order into a signed report (PROJ-7). Every step that can reject the order runs before
- * any check: {@code corrects}, profile resolution, binding verification (or binding) and statement
- * validation. After the checks only an internal error ({@link IllegalStateException}, also {@link
- * AssessmentFailedException} for an oversized report or an evidence store failure) can stop the
- * report. Size limits and evidence items follow PROJ-8.
+ * any check: {@code corrects}, profile resolution, the snapshot (downloads under network controls,
+ * PROJ-12, and binding verification or binding) and statement validation. After the checks only an
+ * internal error ({@link IllegalStateException}, also {@link AssessmentFailedException} for an
+ * oversized report or an evidence store failure) can stop the report. Size limits and evidence
+ * items follow PROJ-8.
  */
 public final class Assessor {
 
   private static final Logger LOG = LoggerFactory.getLogger(Assessor.class);
 
-  private final OffEngine engine;
   private final AssessmentSetup setup;
+  private final SnapshotStage snapshots;
 
   /**
    * Creates the assessor.
@@ -117,8 +109,10 @@ public final class Assessor {
    * @param setup the setup
    */
   public Assessor(OffEngine engine, AssessmentSetup setup) {
-    this.engine = Objects.requireNonNull(engine, "engine");
     this.setup = Objects.requireNonNull(setup, "setup");
+    this.snapshots =
+        new SnapshotStage(
+            Objects.requireNonNull(engine, "engine"), new SnapshotDownloader(setup.downloads()));
   }
 
   /** The statements of an order and where they came from. */
@@ -131,10 +125,11 @@ public final class Assessor {
    * @param order the order
    * @param profileFile the bytes of a profile file given on the command line, asked before the
    *     artifact directories, or {@code null}
-   * @return the issued report, or the violations of the order (then no check ran)
+   * @return the issued report with its stored evidence files, the binding and its origin, or the
+   *     violations of the order (then no check ran)
    * @throws IllegalStateException if the report cannot be built, validated, signed or verified
    *     (nothing is returned then)
-   * @throws UncheckedIOException if the work directory cannot be created
+   * @throws UncheckedIOException if the job directory cannot be created
    */
   public EngineValidation<AssessmentResult> assess(Order order, byte @Nullable [] profileFile) {
     LOG.info(
@@ -151,26 +146,48 @@ public final class Assessor {
     if (!plan.isValid()) {
       return rejected(plan.violations());
     }
-    EngineValidation<Bound> bound = snapshot(order.snapshot());
-    if (!bound.isValid()) {
-      return rejected(bound.violations());
-    }
     Path work;
     try {
       Files.createDirectories(setup.workDirectory());
       work = Files.createTempDirectory(setup.workDirectory(), "ofe-assess-");
     } catch (IOException e) {
-      throw new UncheckedIOException("cannot create the work directory of the assessment", e);
+      throw new UncheckedIOException("cannot create the job directory of the assessment", e);
     }
+    Thread cleanup = new Thread(() -> delete(work), "ofe-job-cleanup");
+    boolean hooked = addShutdownHook(cleanup);
     try {
+      EngineValidation<SnapshotStage.Bound> bound = snapshots.prepare(order.snapshot(), work);
+      if (!bound.isValid()) {
+        return rejected(bound.violations());
+      }
       return run(order, plan.value(), bound.value(), reportId, work);
     } finally {
       delete(work);
+      if (hooked) {
+        removeShutdownHook(cleanup);
+      }
+    }
+  }
+
+  private static boolean addShutdownHook(Thread hook) {
+    try {
+      Runtime.getRuntime().addShutdownHook(hook);
+      return true;
+    } catch (IllegalStateException e) {
+      return false; // the JVM is already shutting down
+    }
+  }
+
+  private static void removeShutdownHook(Thread hook) {
+    try {
+      Runtime.getRuntime().removeShutdownHook(hook);
+    } catch (IllegalStateException e) {
+      // the JVM is shutting down; the hook deletes the directory again, which is harmless
     }
   }
 
   private EngineValidation<AssessmentResult> run(
-      Order order, Plan plan, Bound bound, String reportId, Path work) {
+      Order order, Plan plan, SnapshotStage.Bound bound, String reportId, Path work) {
     CheckExecutor executor = new CheckExecutor(setup.registry(), setup.execution(), setup.clock());
     Instant startedAt = setup.clock().instant();
     Validation<List<StatementResult>> results =
@@ -242,7 +259,8 @@ public final class Assessor {
         reportId,
         records.size(),
         stored.size());
-    return EngineValidation.valid(new AssessmentResult(issued, stored));
+    return EngineValidation.valid(
+        new AssessmentResult(issued, stored, bound.binding(), bound.origin()));
   }
 
   /** Numbers the items and writes each record's references into it. */
@@ -513,97 +531,6 @@ public final class Assessor {
     return out;
   }
 
-  // ------------------------------------------------------------------------------------ snapshot
-
-  /** The binding (verified or created) and what the checks read. */
-  private record Bound(AssetBinding binding, CheckSnapshot snapshot) {}
-
-  private EngineValidation<Bound> snapshot(OrderSnapshot snapshot) {
-    AssetBinding binding = snapshot.binding();
-    Path location = snapshot.location();
-    if (binding == null) {
-      EngineValidation<BindResult> bound =
-          engine.bind(
-              location, snapshot.assetId(), snapshot.representationId(), snapshot.snapshotId());
-      if (!bound.isValid()) {
-        return EngineValidation.invalid(bound.violations());
-      }
-      binding = bound.value().binding();
-    } else {
-      byte[] manifest = null;
-      Path manifestFile = snapshot.manifest();
-      if (manifestFile != null) {
-        try {
-          manifest = Files.readAllBytes(manifestFile);
-        } catch (NoSuchFileException e) {
-          return EngineValidation.invalid(
-              EngineViolation.of(
-                  BindingCode.NOT_FOUND,
-                  EngineViolation.MANIFEST,
-                  "",
-                  "the manifest file does not exist"));
-        } catch (IOException e) {
-          return EngineValidation.invalid(
-              EngineViolation.of(
-                  BindingCode.UNREADABLE,
-                  EngineViolation.MANIFEST,
-                  "",
-                  "the manifest file cannot be read (" + e.getClass().getSimpleName() + ")"));
-        }
-      }
-      EngineValidation<VerificationResult> verified =
-          engine.verifyBinding(location, binding, manifest);
-      if (!verified.isValid()) {
-        return EngineValidation.invalid(verified.violations());
-      }
-      if (!verified.value().match()) {
-        return EngineValidation.invalid(mismatch(verified.value()));
-      }
-    }
-    if (binding.digestKind() == DigestKind.CONTENT) {
-      return EngineValidation.valid(new Bound(binding, CheckSnapshot.file(location)));
-    }
-    List<String> files = new ArrayList<>();
-    try {
-      SnapshotScanner.scan(location).files().forEach(f -> files.add(f.path()));
-    } catch (SnapshotException e) {
-      return EngineValidation.invalid(
-          EngineViolation.of(
-              e.code(),
-              EngineViolation.SNAPSHOT,
-              e.path(),
-              Objects.requireNonNullElse(e.getMessage(), "")));
-    }
-    return EngineValidation.valid(new Bound(binding, new CheckSnapshot(location, files)));
-  }
-
-  private static List<EngineViolation> mismatch(VerificationResult result) {
-    ManifestDifferences differences = result.differences();
-    if (differences == null) {
-      return List.of(
-          EngineViolation.of(
-              OfeCode.BINDING_MISMATCH,
-              EngineViolation.SNAPSHOT,
-              "",
-              "the data does not match the binding digest"));
-    }
-    List<EngineViolation> out = new ArrayList<>();
-    differences
-        .changed()
-        .forEach(p -> out.add(difference(p, "the file differs from the bound manifest")));
-    differences
-        .added()
-        .forEach(p -> out.add(difference(p, "the file is not in the bound manifest")));
-    differences
-        .removed()
-        .forEach(p -> out.add(difference(p, "the file of the bound manifest is missing")));
-    return out;
-  }
-
-  private static EngineViolation difference(String path, String message) {
-    return EngineViolation.of(OfeCode.BINDING_MISMATCH, EngineViolation.SNAPSHOT, path, message);
-  }
-
   // ------------------------------------------------------------------------------------ report
 
   /** The record with exactly these evidence references. */
@@ -795,7 +722,7 @@ public final class Assessor {
 
   // ------------------------------------------------------------------------------------ shared
 
-  private EngineValidation<AssessmentResult> rejected(List<EngineViolation> violations) {
+  private <T> EngineValidation<T> rejected(List<EngineViolation> violations) {
     LOG.info(
         "assess.rejected: {}",
         violations.stream().map(EngineViolation::code).distinct().sorted().toList());

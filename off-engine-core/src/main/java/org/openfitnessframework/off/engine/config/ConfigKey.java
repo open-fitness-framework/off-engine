@@ -49,10 +49,42 @@ public enum ConfigKey {
       "maxEvidenceBytesPerReport",
       "OFE_MAX_EVIDENCE_BYTES_PER_REPORT",
       "--max-evidence-bytes-per-report",
-      false);
+      false),
+  /**
+   * The destinations downloads may reach despite the blocked ranges (PROJ-12): host names, {@code
+   * host:port} and CIDR ranges; empty by default. Several entries are separated by {@code ,}; in
+   * the YAML file a list or one string.
+   */
+  DOWNLOAD_ALLOWLIST("downloadAllowlist", "OFE_DOWNLOAD_ALLOWLIST", "--download-allow", false),
+  /** A PEM file with extra CA certificates trusted for downloads (PROJ-12); none by default. */
+  DOWNLOAD_CA_FILE("downloadCaFile", "OFE_DOWNLOAD_CA_FILE", "--download-ca", true),
+  /** The largest decoded size of one downloaded file in bytes; default 10 GiB. */
+  DOWNLOAD_MAX_FILE_BYTES(
+      "downloadMaxFileBytes", "OFE_DOWNLOAD_MAX_FILE_BYTES", "--download-max-file-bytes", false),
+  /** The largest decoded size of all downloads of one order in bytes; default 50 GiB. */
+  DOWNLOAD_MAX_ORDER_BYTES(
+      "downloadMaxOrderBytes", "OFE_DOWNLOAD_MAX_ORDER_BYTES", "--download-max-order-bytes", false),
+  /** The connect timeout of downloads, an ISO 8601 duration; default 10 seconds. */
+  DOWNLOAD_CONNECT_TIMEOUT(
+      "downloadConnectTimeout",
+      "OFE_DOWNLOAD_CONNECT_TIMEOUT",
+      "--download-connect-timeout",
+      false),
+  /** The longest time without data during a download, an ISO 8601 duration; default 60 s. */
+  DOWNLOAD_IDLE_TIMEOUT(
+      "downloadIdleTimeout", "OFE_DOWNLOAD_IDLE_TIMEOUT", "--download-idle-timeout", false),
+  /** The time limit of all downloads of one order, an ISO 8601 duration; default 1 hour. */
+  DOWNLOAD_TOTAL_TIMEOUT(
+      "downloadTotalTimeout", "OFE_DOWNLOAD_TOTAL_TIMEOUT", "--download-total-timeout", false),
+  /** The largest number of files of one order downloading at the same time; default 4. */
+  DOWNLOAD_PARALLELISM(
+      "downloadParallelism", "OFE_DOWNLOAD_PARALLELISM", "--download-parallelism", false);
 
   /** The separator of several paths in one value: the platform path separator. */
   public static final String PATH_LIST_SEPARATOR = java.io.File.pathSeparator;
+
+  /** The separator of several entries of a list setting that is not a path list. */
+  public static final String ENTRY_LIST_SEPARATOR = ",";
 
   /** Environment variable with the path of the YAML configuration file. */
   public static final String ENV_CONFIG = "OFE_CONFIG";
@@ -104,19 +136,28 @@ public enum ConfigKey {
    * folder).
    *
    * @return {@code true} for {@link #SIGNING_KEY}, {@link #KEY_HISTORY}, {@link #PLUGIN_DIRECTORY},
-   *     {@link #ARTIFACT_DIRECTORIES} and {@link #CHECK_CONFIGURATION}
+   *     {@link #ARTIFACT_DIRECTORIES}, {@link #CHECK_CONFIGURATION} and {@link #DOWNLOAD_CA_FILE}
    */
   public boolean isPath() {
     return path;
   }
 
   /**
-   * Whether the value is a list of paths, separated by {@link #PATH_LIST_SEPARATOR} (in the YAML
-   * file also a list).
+   * Whether the value is a list, separated by {@link #listSeparator()} (in the YAML file also a
+   * list).
    *
-   * @return {@code true} for {@link #ARTIFACT_DIRECTORIES}
+   * @return {@code true} for {@link #ARTIFACT_DIRECTORIES} and {@link #DOWNLOAD_ALLOWLIST}
    */
   public boolean isList() {
-    return this == ARTIFACT_DIRECTORIES;
+    return this == ARTIFACT_DIRECTORIES || this == DOWNLOAD_ALLOWLIST;
+  }
+
+  /**
+   * The separator of several values of a list setting in one text.
+   *
+   * @return {@link #PATH_LIST_SEPARATOR} for paths, {@value #ENTRY_LIST_SEPARATOR} otherwise
+   */
+  public String listSeparator() {
+    return path ? PATH_LIST_SEPARATOR : ENTRY_LIST_SEPARATOR;
   }
 }

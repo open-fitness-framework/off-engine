@@ -14,6 +14,7 @@ import org.openfitnessframework.off.engine.config.ConfigKey;
 import org.openfitnessframework.off.engine.config.EffectiveConfig;
 import org.openfitnessframework.off.engine.config.IssuerConfig;
 import org.openfitnessframework.off.engine.config.ReportIdGenerator;
+import org.openfitnessframework.off.engine.download.DownloadSettings;
 import org.openfitnessframework.off.engine.evidence.EvidenceSettings;
 import org.openfitnessframework.off.engine.evidence.EvidenceStore;
 import org.openfitnessframework.off.engine.execution.ExecutionSettings;
@@ -33,11 +34,12 @@ import org.openfitnessframework.off.engine.registry.CheckRegistry;
  * @param artifactDirectories the local profile sources
  * @param clock the clock for times in reports
  * @param ids the generator of report and run ids (UUIDv7)
- * @param workDirectory the existing directory below which each assessment gets a fresh work
- *     directory, deleted at its end
+ * @param workDirectory the existing directory below which each assessment gets a fresh job
+ *     directory (downloads, check inputs and outputs), deleted at its end
  * @param evidence whether and where evidence is published, and the size limits (PROJ-8)
  * @param evidenceStore where the evidence files of issued reports are stored; required when
  *     evidence is on, {@code null} (and ignored) when it is off
+ * @param downloads the controls of snapshot downloads (PROJ-12)
  */
 public record AssessmentSetup(
     CheckRegistry registry,
@@ -50,7 +52,8 @@ public record AssessmentSetup(
     ReportIdGenerator ids,
     Path workDirectory,
     EvidenceSettings evidence,
-    @Nullable EvidenceStore evidenceStore) {
+    @Nullable EvidenceStore evidenceStore,
+    DownloadSettings downloads) {
 
   /**
    * Checks that no required component is {@code null}.
@@ -73,10 +76,53 @@ public record AssessmentSetup(
     if (!evidence.isOn()) {
       evidenceStore = null;
     }
+    Objects.requireNonNull(downloads, "downloads");
   }
 
   /**
-   * A setup with evidence off and the default size limits.
+   * A setup with the given evidence settings and the default download controls.
+   *
+   * @param registry the registered checks
+   * @param execution parallelism and timeout of checks
+   * @param issuer the issuer configuration
+   * @param signingKey the current signing key
+   * @param checkConfiguration the pinned check configuration, or {@code null}
+   * @param artifactDirectories the local profile sources
+   * @param clock the clock
+   * @param ids the id generator
+   * @param workDirectory the work directory
+   * @param evidence whether and where evidence is published, and the size limits
+   * @param evidenceStore the evidence store; required when evidence is on
+   */
+  public AssessmentSetup(
+      CheckRegistry registry,
+      ExecutionSettings execution,
+      IssuerConfig issuer,
+      SigningKey signingKey,
+      @Nullable CheckConfiguration checkConfiguration,
+      ArtifactDirectories artifactDirectories,
+      Clock clock,
+      ReportIdGenerator ids,
+      Path workDirectory,
+      EvidenceSettings evidence,
+      @Nullable EvidenceStore evidenceStore) {
+    this(
+        registry,
+        execution,
+        issuer,
+        signingKey,
+        checkConfiguration,
+        artifactDirectories,
+        clock,
+        ids,
+        workDirectory,
+        evidence,
+        evidenceStore,
+        DownloadSettings.defaults());
+  }
+
+  /**
+   * A setup with evidence off, the default size limits and the default download controls.
    *
    * @param registry the registered checks
    * @param execution parallelism and timeout of checks
@@ -136,8 +182,8 @@ public record AssessmentSetup(
 
   /**
    * Loads the setup from the configuration: issuer configuration, signing key and key history (with
-   * test signature), execution settings, check configuration, artifact directories and the evidence
-   * settings (PROJ-8). Every problem is reported at once; the issuer configuration and the keys
+   * test signature), execution settings, check configuration, artifact directories, the evidence
+   * settings (PROJ-8) and the download settings (PROJ-12). Every problem is reported at once; the issuer configuration and the keys
    * come first, so that a missing signing key is reported before anything runs.
    *
    * @param config the merged configuration
@@ -187,6 +233,8 @@ public record AssessmentSetup(
                   + " is configured) but no evidence directory is given (--evidence-dir for"
                   + " ofe assess); without it reports would link to files that exist nowhere"));
     }
+    Checked<DownloadSettings> downloads = DownloadSettings.from(config);
+    problems.addAll(downloads.problems());
     if (!problems.isEmpty() || keys == null) {
       return Checked.failed(problems);
     }
@@ -202,6 +250,7 @@ public record AssessmentSetup(
             ids,
             workDirectory,
             evidence.value(),
-            evidenceDirectory == null ? null : new EvidenceStore(evidenceDirectory)));
+            evidenceDirectory == null ? null : new EvidenceStore(evidenceDirectory),
+            downloads.value()));
   }
 }
