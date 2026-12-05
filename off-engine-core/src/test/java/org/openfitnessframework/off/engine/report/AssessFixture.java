@@ -148,6 +148,20 @@ public final class AssessFixture {
         config(extra), registry, KeyStore.create(), CLOCK, ids(), dir.resolve("work"));
   }
 
+  /** A setup with the given checks, extra settings and evidence directory. */
+  public Checked<AssessmentSetup> trySetup(
+      List<Check> checks, Map<ConfigKey, String> extra, @Nullable Path evidenceDirectory) {
+    CheckRegistry registry = CheckRegistry.load(checks, null).value();
+    return AssessmentSetup.load(
+        config(extra),
+        registry,
+        KeyStore.create(),
+        CLOCK,
+        ids(),
+        dir.resolve("work"),
+        evidenceDirectory);
+  }
+
   /** An engine with the given checks. */
   public OffEngine engine(List<Check> checks, Map<ConfigKey, String> extra) {
     return OffEngine.create(setup(checks, extra));

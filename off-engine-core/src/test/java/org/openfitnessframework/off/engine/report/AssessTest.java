@@ -161,10 +161,10 @@ class AssessTest {
         fixture.setup(List.of(schemaCheck(), completenessCheck()), dirs(artifactDirectory()));
     OffEngine engine = OffEngine.create(setup);
 
-    EngineValidation<IssuedReport> result = engine.assess(order(profileOrder("")));
+    EngineValidation<AssessmentResult> result = engine.assess(order(profileOrder("")));
 
     assertThat(result.violations()).isEmpty();
-    IssuedReport report = result.value();
+    IssuedReport report = result.value().report();
     FitnessReportCredential verified = AssessFixture.verify(report, setup).credential();
     assertThat(verified).isEqualTo(report.credential());
     FitnessProfile profile = FitnessProfile.read(profileBytes()).value();
@@ -191,7 +191,7 @@ class AssessTest {
     // a requirement whose condition expects a measurement value, with an unregistered definition:
     // the record is still a test record (the condition is not read to pick the kind)
     OffEngine engine = fixture.engine(List.of(), dirs(artifactDirectory()));
-    IssuedReport report = engine.assess(order(profileOrder(""))).value();
+    IssuedReport report = engine.assess(order(profileOrder(""))).value().report();
     assertThat(body(report).assertions())
         .allSatisfy(r -> {
           assertThat(r.kind()).isEqualTo(RecordKind.TEST);
@@ -212,7 +212,7 @@ class AssessTest {
             + ","
             + statement("a", SCHEMA, "{\"schema\":" + ref(SCHEMA.ref()) + "}")
             + "]";
-    IssuedReport report = engine.assess(order(statementsOrder(statements))).value();
+    IssuedReport report = engine.assess(order(statementsOrder(statements))).value().report();
     assertThat(body(report).assertions()).extracting(AssertionRecord::id).containsExactly("b", "a");
     assertThat(body(report).assertions().get(0).parameters())
         .isEqualTo(TestDefinitions.json("{\"attribute\":\"height\"}"));
@@ -222,7 +222,7 @@ class AssessTest {
   void onlyUntestedRecordsStillGiveAReportWithOnlyTheOfeAsTool() {
     OffEngine engine = fixture.engine();
     String statements = "[" + statement("a", COMPLETENESS, "{\"attribute\":\"x\"}") + "]";
-    IssuedReport report = engine.assess(order(statementsOrder(statements))).value();
+    IssuedReport report = engine.assess(order(statementsOrder(statements))).value().report();
     AssertionRecord record = body(report).assertions().get(0);
     assertThat(record.kind()).isEqualTo(RecordKind.TEST);
     assertThat(record.result().outcome()).isEqualTo(Outcome.UNTESTED);
@@ -253,7 +253,7 @@ class AssessTest {
             + ","
             + statement("a", SCHEMA, "{\"schema\":" + ref(SCHEMA.ref()) + "}")
             + "]";
-    IssuedReport report = engine.assess(order(statementsOrder(statements))).value();
+    IssuedReport report = engine.assess(order(statementsOrder(statements))).value().report();
     Assessment assessment = body(report).assessment();
     assertThat(assessment.method()).isEqualTo(MethodDocument.v1().ref());
     assertThat(assessment.mode()).isEqualTo(AssessmentMode.AUTOMATIC);
@@ -296,7 +296,7 @@ class AssessTest {
             Map.of(ConfigKey.CHECK_CONFIGURATION, config.toString()));
     String statements =
         "[" + statement("a", SCHEMA, "{\"schema\":" + ref(SCHEMA.ref()) + "}") + "]";
-    IssuedReport report = engine.assess(order(statementsOrder(statements))).value();
+    IssuedReport report = engine.assess(order(statementsOrder(statements))).value().report();
     assertThat(body(report).assessment().configuration())
         .isEqualTo(
             new ArtifactRef("https://ofe.example.org/configurations/1", Digests.sha256(file)));
@@ -316,7 +316,7 @@ class AssessTest {
     String statements =
         "[" + statement("a", SCHEMA, "{\"schema\":" + ref(SCHEMA.ref()) + "}") + "]";
     IssuedReport report =
-        OffEngine.create(setup).assess(order(statementsOrder(statements))).value();
+        OffEngine.create(setup).assess(order(statementsOrder(statements))).value().report();
     FitnessReportCredential credential = report.credential();
     Instant second = Instant.parse("2026-12-05T10:00:00Z");
     assertThat(credential.issuer()).isEqualTo(ISSUER);
@@ -344,8 +344,8 @@ class AssessTest {
             + statement("b", SCHEMA, "{\"schema\":" + ref(SCHEMA.ref()) + "}")
             + "]";
     Order order = order(statementsOrder(statements));
-    IssuedReport first = engine.assess(order).value();
-    IssuedReport second = engine.assess(order).value();
+    IssuedReport first = engine.assess(order).value().report();
+    IssuedReport second = engine.assess(order).value().report();
     assertThat(first.credential().id()).isNotEqualTo(second.credential().id());
     assertThat(body(first).assessment().id()).isNotEqualTo(body(second).assessment().id());
     assertThat(body(first).assertions()).isEqualTo(body(second).assertions());
@@ -366,7 +366,8 @@ class AssessTest {
         engine
             .assess(
                 order(base.substring(0, base.length() - 1) + ",\"corrects\":\"" + valid + "\"}"))
-            .value();
+            .value()
+            .report();
     assertThat(body(report).corrects()).isEqualTo(valid);
 
     for (String bad :
@@ -376,7 +377,7 @@ class AssessTest {
             ISSUER + "/reports/",
             ISSUER + "/reports/1#x",
             "not a uri")) {
-      EngineValidation<IssuedReport> result =
+      EngineValidation<AssessmentResult> result =
           engine.assess(
               order(base.substring(0, base.length() - 1) + ",\"corrects\":\"" + bad + "\"}"));
       assertThat(codes(result)).as(bad).containsExactly("INVALID_CORRECTS");
@@ -393,7 +394,7 @@ class AssessTest {
     String statements =
         "[" + statement("a", SCHEMA, "{\"schema\":" + ref(SCHEMA.ref()) + "}") + "]";
     String base = statementsOrder(statements);
-    EngineValidation<IssuedReport> result =
+    EngineValidation<AssessmentResult> result =
         engine.assess(
             order(base.substring(0, base.length() - 1) + ",\"corrects\":\"" + sameId + "\"}"));
     assertThat(codes(result)).containsExactly("INVALID_CORRECTS");
@@ -407,7 +408,7 @@ class AssessTest {
     OffEngine engine = fixture.engine(schemaCheck());
     String statements =
         "[" + statement("a", SCHEMA, "{\"schema\":" + ref(SCHEMA.ref()) + "}") + "]";
-    IssuedReport report = engine.assess(order(statementsOrder(statements))).value();
+    IssuedReport report = engine.assess(order(statementsOrder(statements))).value().report();
     BindResult bound =
         OffEngine.create()
             .bind(
@@ -445,7 +446,7 @@ class AssessTest {
             + "]}";
     Files.move(data, temp.resolve("data"));
     data = temp.resolve("data");
-    IssuedReport report = fixture.engine(schema).assess(order(order)).value();
+    IssuedReport report = fixture.engine(schema).assess(order(order)).value().report();
     assertThat(body(report).subject()).isEqualTo(bound.binding());
     assertThat(files.get()).containsExactly("buildings.csv", "sub/readme.txt");
   }
@@ -491,7 +492,7 @@ class AssessTest {
     Files.writeString(data.resolve("buildings.csv"), "changed");
     Files.writeString(data.resolve("new.txt"), "added");
     Files.delete(data.resolve("sub/readme.txt"));
-    EngineValidation<IssuedReport> result =
+    EngineValidation<AssessmentResult> result =
         fixture.engine(schema).assess(order(bindingOrder(bound, manifest.toString())));
     assertThat(codes(result)).containsOnly("BINDING_MISMATCH").hasSize(3);
     assertThat(result.violations())
@@ -506,7 +507,7 @@ class AssessTest {
   void bindingMismatchWithoutManifestIsOneViolation() throws IOException {
     BindResult bound = bindData();
     Files.writeString(data.resolve("buildings.csv"), "changed");
-    EngineValidation<IssuedReport> result =
+    EngineValidation<AssessmentResult> result =
         fixture.engine(schemaCheck()).assess(order(bindingOrder(bound, null)));
     assertThat(codes(result)).containsExactly("BINDING_MISMATCH");
     assertThat(result.violations().get(0).location()).isEmpty();
@@ -519,7 +520,7 @@ class AssessTest {
     BindResult bound = bindData();
     assertThat(bound.binding().digestKind()).isEqualTo(DigestKind.CONTENT);
     IssuedReport report =
-        fixture.engine(schemaCheck()).assess(order(bindingOrder(bound, null))).value();
+        fixture.engine(schemaCheck()).assess(order(bindingOrder(bound, null))).value().report();
     assertThat(body(report).subject()).isEqualTo(bound.binding());
     Files.writeString(file, "changed");
     assertThat(codes(fixture.engine(schemaCheck()).assess(order(bindingOrder(bound, null)))))
@@ -564,7 +565,7 @@ class AssessTest {
     assertThat(engine.assess(order(profileOrder(""))).isValid()).isTrue();
 
     OffEngine none = fixture.engine(List.of(schemaCheck()), Map.of());
-    EngineValidation<IssuedReport> missing = none.assess(order(profileOrder("")));
+    EngineValidation<AssessmentResult> missing = none.assess(order(profileOrder("")));
     assertThat(codes(missing)).containsExactly("ARTIFACT_NOT_FOUND");
     assertThat(missing.violations().get(0).location()).isEqualTo("/profile");
 
@@ -580,7 +581,7 @@ class AssessTest {
     assertThat(engine.assess(order(profileOrder("")), profileBytes()).isValid()).isTrue();
 
     byte[] other = utf8(new String(profileBytes(), java.nio.charset.StandardCharsets.UTF_8) + " ");
-    EngineValidation<IssuedReport> mismatch = engine.assess(order(profileOrder("")), other);
+    EngineValidation<AssessmentResult> mismatch = engine.assess(order(profileOrder("")), other);
     assertThat(codes(mismatch)).containsExactly("DIGEST_MISMATCH");
     assertThat(mismatch.violations().get(0).location()).isEqualTo("/profile/digest");
   }
@@ -601,7 +602,7 @@ class AssessTest {
             .replace(
                 "\"id\":\"" + AssessFixture.PROFILE_ID + "\"",
                 "\"id\":\"https://profiles.example.org/other\"");
-    EngineValidation<IssuedReport> result = engine.assess(order(order), profileBytes());
+    EngineValidation<AssessmentResult> result = engine.assess(order(order), profileBytes());
     assertThat(codes(result)).containsExactly("PROFILE_ID_MISMATCH");
   }
 
@@ -619,7 +620,7 @@ class AssessTest {
       byte[] bytes = utf8(variant);
       ArtifactRef ref = new ArtifactRef(AssessFixture.PROFILE_ID, Digests.sha256(bytes));
       String order = profileOrder("").replace(ref(profileRef()), ref(ref));
-      EngineValidation<IssuedReport> result = engine.assess(order(order), bytes);
+      EngineValidation<AssessmentResult> result = engine.assess(order(order), bytes);
       assertThat(result.isValid()).isFalse();
       assertThat(result.violations()).extracting(EngineViolation::input).containsOnly("profile");
     }
@@ -659,7 +660,7 @@ class AssessTest {
             + ","
             + statement("a", SCHEMA, "{\"schema\":" + ref(SCHEMA.ref()) + "}")
             + "]";
-    EngineValidation<IssuedReport> result = engine.assess(order(statementsOrder(statements)));
+    EngineValidation<AssessmentResult> result = engine.assess(order(statementsOrder(statements)));
     assertThat(result.violations())
         .extracting(v -> v.code() + " " + v.input() + " " + v.location())
         .contains("DUPLICATE_LOCAL_ID order /statements/2/id")
@@ -678,7 +679,7 @@ class AssessTest {
             .replace(
                 ref(profileRef()),
                 ref(new ArtifactRef(AssessFixture.PROFILE_ID, Digests.sha256(bytes))));
-    EngineValidation<IssuedReport> result = engine.assess(order(order), bytes);
+    EngineValidation<AssessmentResult> result = engine.assess(order(order), bytes);
     assertThat(result.violations())
         .extracting(v -> v.code() + " " + v.input() + " " + v.location())
         .anyMatch(
@@ -691,7 +692,7 @@ class AssessTest {
   void pluginRejectingItsOwnResultReplacesOnlyThatRecord() throws IOException {
     TestCheck lying = completenessCheck("990", completenessPlugin());
     AssessmentSetup setup = fixture.setup(List.of(schemaCheck(), lying), dirs(artifactDirectory()));
-    IssuedReport report = OffEngine.create(setup).assess(order(profileOrder(""))).value();
+    IssuedReport report = OffEngine.create(setup).assess(order(profileOrder(""))).value().report();
     AssessFixture.verify(report, setup);
     List<AssertionRecord> records = body(report).assertions();
     assertThat(records.get(0).result().outcome()).isEqualTo(Outcome.PASSED);
@@ -713,7 +714,8 @@ class AssessTest {
         fixture
             .engine(List.of(schemaCheck(), honest), dirs(artifactDirectory()))
             .assess(order(profileOrder("")))
-            .value();
+            .value()
+            .report();
     assertThat(body(report).assertions().get(1).value().value()).isEqualTo("0.987");
   }
 
@@ -739,7 +741,8 @@ class AssessTest {
             SCHEMA_CHECK, "1.0.0", c -> CheckResult.test(Outcome.PASSED), throwing, SCHEMA);
     String statements =
         "[" + statement("a", SCHEMA, "{\"schema\":" + ref(SCHEMA.ref()) + "}") + "]";
-    IssuedReport report = fixture.engine(schema).assess(order(statementsOrder(statements))).value();
+    IssuedReport report =
+        fixture.engine(schema).assess(order(statementsOrder(statements))).value().report();
     AssertionRecord record = body(report).assertions().get(0);
     assertThat(record.result().outcome()).isEqualTo(Outcome.CANT_TELL);
     assertThat(record.result().reason()).isEqualTo(ResultReason.EXECUTION_ERROR);
@@ -754,14 +757,14 @@ class AssessTest {
     TestDefinitions.Definition t = TestDefinitions.test("https://defs.example.org/crash");
     OffEngine engine = fixture.engine(MisbehavingChecks.crashing(t));
     String statements = "[" + statement("a", t, "{\"layer\":\"x\"}") + "]";
-    IssuedReport report = engine.assess(order(statementsOrder(statements))).value();
+    IssuedReport report = engine.assess(order(statementsOrder(statements))).value().report();
     AssertionRecord record = body(report).assertions().get(0);
     assertThat(record.result().outcome()).isEqualTo(Outcome.CANT_TELL);
     assertThat(record.limitations().get(0)).startsWith("CHECK_FAILED");
   }
 
   @Test
-  void evidenceReferencesAreDroppedUntilEvidenceItemsExist() {
+  void evidenceOffDropsEvidenceReferencesAndFiles() {
     TestCheck withEvidence =
         new TestCheck(
             SCHEMA_CHECK,
@@ -780,7 +783,7 @@ class AssessTest {
     String statements =
         "[" + statement("a", SCHEMA, "{\"schema\":" + ref(SCHEMA.ref()) + "}") + "]";
     IssuedReport report =
-        fixture.engine(withEvidence).assess(order(statementsOrder(statements))).value();
+        fixture.engine(withEvidence).assess(order(statementsOrder(statements))).value().report();
     assertThat(body(report).assertions().get(0).evidence()).isEmpty();
     assertThat(body(report).evidence()).isEmpty();
     try (Stream<Path> left = Files.list(fixture.dir().resolve("work"))) {
