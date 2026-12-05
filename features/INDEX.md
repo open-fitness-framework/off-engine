@@ -21,7 +21,7 @@ Next free ID: PROJ-18
 | PROJ-13 | HTTP service: job API, OpenAPI 3.1, gateway JWT, JWKS and evidence endpoints | Product | Planned | [PROJ-13-http-service](PROJ-13-http-service/) |
 | PROJ-14 | Check runner (`ofe runner`, Unix socket, job volume) | Product | Planned | [PROJ-14-check-runner](PROJ-14-check-runner/) |
 | PROJ-15 | Application observability: JSON logs, `/metrics` | Product | Planned | [PROJ-15-observability](PROJ-15-observability/) |
-| PROJ-16 | Release: Maven Central, runnable JAR, GHCR image | Product | Roadmap | |
+| PROJ-16 | Release: Maven Central, runnable JAR, GHCR image | Product | Planned | [PROJ-16-release](PROJ-16-release/) |
 | PROJ-17 | Publishing to the OFC (`publish`) | Product | Roadmap | |
 
 **Build order:**
