@@ -7,6 +7,7 @@ import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
@@ -108,10 +109,13 @@ public final class HttpsFetcher {
     void accept(InputStream body, long announcedLength) throws IOException, DownloadException;
   }
 
-  /** The default connector: a plain socket with a connect timeout. */
+  /**
+   * The default connector: a plain socket with a connect timeout, never through a proxy, so that
+   * the connection goes to exactly the checked address.
+   */
   public static final Connector PLAIN =
       (address, timeoutMillis) -> {
-        Socket socket = new Socket();
+        Socket socket = new Socket(Proxy.NO_PROXY);
         try {
           socket.connect(address, timeoutMillis);
           return socket;
@@ -197,7 +201,8 @@ public final class HttpsFetcher {
                 ? allowlist.coversAddress(literal, port)
                 : allowlist.coversAnyAddressOn(port));
     if (!possible) {
-      throw blocked(url, "port " + port + " is not allowed for this host");
+      throw blocked(
+          url, "the port is not allowed for this host (only 443 without an allowlist entry)");
     }
   }
 
@@ -376,7 +381,8 @@ public final class HttpsFetcher {
               || (port == TargetUrl.HTTPS_PORT && !AddressPolicy.isBlocked(address));
       if (!ok) {
         if (port != TargetUrl.HTTPS_PORT) {
-          throw blocked(url, "port " + port + " is not allowed for this host");
+          throw blocked(
+              url, "the port is not allowed for this host (only 443 without an allowlist entry)");
         }
         throw blocked(
             url,

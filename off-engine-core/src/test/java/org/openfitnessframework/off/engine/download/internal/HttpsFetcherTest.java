@@ -271,6 +271,10 @@ class HttpsFetcherTest {
     assertThat(code(fetcher, "not a url")).isEqualTo(OfeCode.DOWNLOAD_BLOCKED);
     assertThat(failure(fetcher, "https://user:pw@files.example.org/a?q=1").getMessage())
         .isEqualTo("https://files.example.org/a: URLs with user info are not downloaded");
+    assertThat(failure(fetcher, server.url("/a")).getMessage())
+        .isEqualTo(
+            "https://localhost/a: the port is not allowed for this host (only 443 without an"
+                + " allowlist entry)");
     assertThat(connected).isEmpty();
     assertThat(server.connections()).isZero();
   }
