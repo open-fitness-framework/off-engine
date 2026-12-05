@@ -122,7 +122,7 @@ public final class OffEngine {
    * Assesses an order: see {@link #assess(Order, byte[])} without a profile file.
    *
    * @param order the order
-   * @return the issued report with its stored evidence files, or the violations of the order
+   * @return the issued report with its stored evidence files and binding, or the violations
    * @throws IllegalStateException if this engine was created without a setup, or if the report
    *     cannot be built, validated, stored, signed or verified
    */
@@ -161,20 +161,32 @@ public final class OffEngine {
    * maxReportBytes}, and every evidence file is stored write-once in the evidence store and
    * verified. The OFE never adds evidence of its own and never deletes evidence.
    *
+   * <p>Downloads (PROJ-12): data at URLs ({@code snapshot.location} {@code {"url"}} or {@code
+   * {"files"}}, {@code snapshot.manifest} {@code {"url"}}) is downloaded into the job directory
+   * under the network controls of the setup's {@link
+   * org.openfitnessframework.off.engine.download.DownloadSettings} before any check runs: every URL
+   * is checked first ({@code DOWNLOAD_BLOCKED}: not {@code https}, user info, a port other than 443
+   * or a blocked address that the allowlist does not cover, also after a redirect), then downloaded
+   * with retries, size and time limits ({@code DOWNLOAD_FAILED}, {@code DOWNLOAD_TOO_LARGE}, {@code
+   * DOWNLOAD_TIMEOUT}) and verified against the binding ({@code BINDING_MISMATCH} per affected path,
+   * or for the whole snapshot). A location form that does not fit the binding is refused with {@code
+   * KIND_MISMATCH}. The job directory with all downloads is deleted at the end of every assessment.
+   *
    * @param order the order
    * @param profileFile the bytes of a profile file, asked before the artifact directories, or
    *     {@code null}
    * @return the issued report (JWS bytes, credential, {@code ArtifactRef}) with the list of its
-   *     stored evidence files, or the violations of the order; then no check ran and nothing was
-   *     signed
+   *     stored evidence files, the binding it names and how that binding came about (given and
+   *     verified, computed from local data, or computed from the downloaded bytes; PROJ-12 AC-4), or
+   *     the violations of the order; then no check ran and nothing was signed
    * @throws IllegalStateException if this engine was created without a setup, or if the report
    *     cannot be built, validated, signed or verified (nothing is returned then)
    * @throws org.openfitnessframework.off.engine.AssessmentFailedException (an {@code
    *     IllegalStateException}) with {@code REPORT_TOO_LARGE}, {@code EVIDENCE_STORE_CORRUPT} or
    *     {@code EVIDENCE_STORE_FAILED}: no report is issued
    * @throws java.io.UncheckedIOException if the work directory cannot be created
-   * @see <a href="https://github.com/open-fitness-framework/off-specification">OFF 0.3 §5.2, §6,
-   *     §8.1, §10.2</a>
+   * @see <a href="https://github.com/open-fitness-framework/off-specification">OFF 0.3 §4.3, §4.4,
+   *     §5.2, §6, §8.1, §10.2, §13</a>
    */
   public EngineValidation<AssessmentResult> assess(Order order, byte @Nullable [] profileFile) {
     Objects.requireNonNull(order, "order");

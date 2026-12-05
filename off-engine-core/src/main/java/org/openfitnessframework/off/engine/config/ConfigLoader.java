@@ -26,8 +26,8 @@ import tools.jackson.dataformat.yaml.YAMLMapper;
  * duplicate names and values that are not plain text are refused ({@link OfeCode#INVALID_CONFIG}).
  * Relative paths in the file are resolved against the file's folder. Empty environment variables
  * and options count as not set. A list setting ({@link ConfigKey#isList()}) is a YAML list or one
- * string in the file and a value separated by {@link ConfigKey#PATH_LIST_SEPARATOR} elsewhere; its
- * setting holds the paths joined with that separator.
+ * string in the file and a value separated by {@link ConfigKey#listSeparator()} elsewhere; its
+ * setting holds the values joined with that separator.
  */
 public final class ConfigLoader {
 
@@ -170,7 +170,7 @@ public final class ConfigLoader {
       } else if (node.isString()) {
         String item = text(node.asString());
         if (item != null) {
-          values.addAll(key.isList() ? split(item) : List.of(item));
+          values.addAll(key.isList() ? split(item, key.listSeparator()) : List.of(item));
         }
       } else {
         problems.add(
@@ -189,8 +189,7 @@ public final class ConfigLoader {
         Path base = folder;
         values.replaceAll(v -> base.resolve(v).normalize().toString());
       }
-      settings.put(
-          key, new Setting(key, String.join(ConfigKey.PATH_LIST_SEPARATOR, values), memberSource));
+      settings.put(key, new Setting(key, String.join(key.listSeparator(), values), memberSource));
     }
   }
 
@@ -201,10 +200,20 @@ public final class ConfigLoader {
    * @return the parts, stripped
    */
   public static List<String> split(String value) {
+    return split(value, ConfigKey.PATH_LIST_SEPARATOR);
+  }
+
+  /**
+   * Splits a list value at a separator; empty parts are dropped.
+   *
+   * @param value the value
+   * @param separator the separator, e.g. {@link ConfigKey#listSeparator()}
+   * @return the parts, stripped
+   */
+  public static List<String> split(String value, String separator) {
     List<String> parts = new ArrayList<>();
     for (String part :
-        java.util.regex.Pattern.compile(
-                java.util.regex.Pattern.quote(ConfigKey.PATH_LIST_SEPARATOR))
+        java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(separator))
             .split(value, -1)) {
       String stripped = part.strip();
       if (!stripped.isEmpty()) {

@@ -31,6 +31,7 @@ import org.openfitnessframework.off.engine.order.OrderFormat;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
 import org.openfitnessframework.off.engine.report.AssessmentResult;
 import org.openfitnessframework.off.engine.report.AssessmentSetup;
+import org.openfitnessframework.off.engine.report.BindingOrigin;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Model.CommandSpec;
@@ -58,7 +59,8 @@ import picocli.CommandLine.Spec;
       "Assess a snapshot against a fitness profile or explicit statements and issue a signed"
           + " report.",
       "Give an order file (--order) or the shortcuts (--profile / --profile-file, --data,"
-          + " --binding, --manifest and the ids).",
+          + " --binding, --manifest and the ids). Orders may name data at https URLs; it is"
+          + " downloaded under the --download-… controls and verified before any check runs.",
       "Exit 0 when a report was issued (whatever its outcomes), 2 on invalid input, 3 on an"
           + " internal error."
     })
@@ -194,8 +196,8 @@ final class AssessCommand implements Callable<Integer> {
       CliOutput.printViolations(err, result.violations(), snapshotLabel());
       return Ofe.EXIT_USAGE;
     }
-    IssuedReport report = result.value().report();
-    List<StoredEvidence> evidence = result.value().evidence();
+    AssessmentResult outcome = result.value();
+    IssuedReport report = outcome.report();
     byte[] bytes = decoded ? CliOutput.jcs(report.credential().toJson()) : report.jws();
     if (out != null) {
       CliOutput.writeFile(out, bytes);
@@ -203,9 +205,9 @@ final class AssessCommand implements Callable<Integer> {
       CliOutput.write(root.stdout(), bytes);
     }
     if (json) {
-      err.println(new String(CliOutput.jcs(summaryJson(report, evidence)), StandardCharsets.UTF_8));
+      err.println(new String(CliOutput.jcs(summaryJson(outcome)), StandardCharsets.UTF_8));
     } else {
-      err.print(summaryText(report, evidence));
+      err.print(summaryText(outcome));
     }
     err.flush();
     return 0;
@@ -312,10 +314,12 @@ final class AssessCommand implements Callable<Integer> {
     return counts;
   }
 
-  private static String summaryText(IssuedReport report, List<StoredEvidence> evidence) {
+  private static String summaryText(AssessmentResult outcome) {
+    IssuedReport report = outcome.report();
     StringBuilder text = new StringBuilder();
     text.append("Issued report ").append(report.ref().id()).append('\n');
     text.append("  jws digest: sha-256 ").append(report.ref().digest().value()).append('\n');
+    text.append("  binding:    ").append(originText(outcome.bindingOrigin())).append('\n');
     text.append("  records:    ")
         .append(report.credential().offReport().assertions().size())
         .append('\n');
@@ -324,12 +328,21 @@ final class AssessCommand implements Callable<Integer> {
     text.append("  evidence:   ")
         .append(report.credential().offReport().evidence().size())
         .append(" item(s), ")
-        .append(evidence.size())
+        .append(outcome.evidence().size())
         .append(" file(s) stored\n");
     return text.toString();
   }
 
-  private static JsonValue summaryJson(IssuedReport report, List<StoredEvidence> evidence) {
+  private static String originText(BindingOrigin origin) {
+    return switch (origin) {
+      case VERIFIED -> "given in the order, verified against the data";
+      case COMPUTED -> "computed from the data (the order has no binding)";
+      case COMPUTED_FROM_DOWNLOAD -> "computed from the downloaded data (the order has no binding)";
+    };
+  }
+
+  private static JsonValue summaryJson(AssessmentResult outcome) {
+    IssuedReport report = outcome.report();
     Map<String, JsonValue> counts = new LinkedHashMap<>();
     counts(report).forEach((k, v) -> counts.put(k, new JsonNumber(Integer.toString(v))));
     Map<String, JsonValue> members = new LinkedHashMap<>();
@@ -339,8 +352,10 @@ final class AssessCommand implements Callable<Integer> {
         "records",
         new JsonNumber(Integer.toString(report.credential().offReport().assertions().size())));
     members.put("recordsByResult", new JsonObject(counts));
+    members.put("binding", outcome.binding().toJson());
+    members.put("bindingOrigin", new JsonString(outcome.bindingOrigin().label()));
     List<JsonValue> files = new ArrayList<>();
-    for (StoredEvidence file : evidence) {
+    for (StoredEvidence file : outcome.evidence()) {
       Map<String, JsonValue> entry = new LinkedHashMap<>();
       entry.put("digest", file.digest().toJson());
       entry.put("mediaType", new JsonString(file.mediaType()));

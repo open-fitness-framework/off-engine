@@ -1,10 +1,14 @@
 package org.openfitnessframework.off.engine.order.internal;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
@@ -25,10 +29,14 @@ import org.openfitnessframework.off.core.value.Uris;
 import org.openfitnessframework.off.engine.EngineValidation;
 import org.openfitnessframework.off.engine.EngineViolation;
 import org.openfitnessframework.off.engine.OfeCode;
+import org.openfitnessframework.off.engine.binding.BindingCode;
+import org.openfitnessframework.off.engine.binding.internal.PathRules;
+import org.openfitnessframework.off.engine.order.ManifestLocation;
 import org.openfitnessframework.off.engine.order.Order;
 import org.openfitnessframework.off.engine.order.OrderFormat;
 import org.openfitnessframework.off.engine.order.OrderSnapshot;
 import org.openfitnessframework.off.engine.order.OrderStatement;
+import org.openfitnessframework.off.engine.order.SnapshotLocation;
 
 /** Reads order documents (format v1) and reports every violation with a JSON Pointer. */
 public final class OrderReader {
@@ -39,6 +47,8 @@ public final class OrderReader {
       Set.of("binding", "assetId", "representationId", "snapshotId", "location", "manifest");
   private static final Set<String> STATEMENT_MEMBERS = Set.of("id", "definition", "parameters");
   private static final List<String> IDS = List.of("assetId", "representationId", "snapshotId");
+  private static final List<String> LOCATION_FORMS = List.of("path", "url", "files");
+  private static final List<String> MANIFEST_FORMS = List.of("path", "url");
 
   private final Path baseFolder;
   private final List<EngineViolation> violations = new ArrayList<>();
@@ -173,8 +183,8 @@ public final class OrderReader {
         ids[i] = uri.isValid() ? uri.value() : null;
       }
     }
-    Path location = path(o.members().get("location"), base + "/location");
-    Path manifest = null;
+    SnapshotLocation location = location(o.members().get("location"), base + "/location");
+    ManifestLocation manifest = null;
     JsonValue manifestJson = o.members().get("manifest");
     if (manifestJson != null) {
       if (bindingJson == null) {
@@ -183,7 +193,7 @@ public final class OrderReader {
             base + "/manifest",
             "a manifest can only be given together with a manifest binding");
       } else {
-        manifest = path(manifestJson, base + "/manifest");
+        manifest = manifestLocation(manifestJson, base + "/manifest");
       }
     }
     if (violations.size() > before || location == null) {
@@ -192,7 +202,7 @@ public final class OrderReader {
     return new OrderSnapshot(binding, ids[0], ids[1], ids[2], location, manifest);
   }
 
-  private @Nullable Path path(@Nullable JsonValue json, String pointer) {
+  private @Nullable SnapshotLocation location(@Nullable JsonValue json, String pointer) {
     if (json == null) {
       return null; // reported as a missing member
     }
@@ -200,23 +210,189 @@ public final class OrderReader {
     if (o == null) {
       return null;
     }
-    members(o, pointer, List.of("path"), Set.of("path"));
-    JsonValue value = o.members().get("path");
+    String form = form(o, pointer, LOCATION_FORMS);
+    if (form == null) {
+      return null;
+    }
+    JsonValue value = o.members().get(form);
+    String inner = JsonPointer.append(pointer, form);
+    return switch (form) {
+      case "path" -> {
+        Path path = path(value, inner);
+        yield path == null ? null : new SnapshotLocation.Local(path);
+      }
+      case "url" -> {
+        String url = url(value, inner);
+        yield url == null ? null : new SnapshotLocation.Url(url);
+      }
+      default -> files(value, inner);
+    };
+  }
+
+  private @Nullable ManifestLocation manifestLocation(JsonValue json, String pointer) {
+    JsonObject o = object(json, pointer);
+    if (o == null) {
+      return null;
+    }
+    String form = form(o, pointer, MANIFEST_FORMS);
+    if (form == null) {
+      return null;
+    }
+    JsonValue value = o.members().get(form);
+    String inner = JsonPointer.append(pointer, form);
+    if (form.equals("path")) {
+      Path path = path(value, inner);
+      return path == null ? null : new ManifestLocation.Local(path);
+    }
+    String url = url(value, inner);
+    return url == null ? null : new ManifestLocation.Url(url);
+  }
+
+  /** Exactly one of the forms; unknown members and several forms are violations. */
+  private @Nullable String form(JsonObject o, String pointer, List<String> forms) {
+    members(o, pointer, List.of(), Set.copyOf(forms));
+    List<String> present = forms.stream().filter(o.members()::containsKey).toList();
+    if (present.isEmpty()) {
+      add(
+          ViolationCode.MISSING_MEMBER.name(),
+          pointer,
+          "missing member "
+              + String.join(", ", forms.subList(0, forms.size() - 1))
+              + " or "
+              + forms.get(forms.size() - 1)
+              + " (exactly one is required)");
+      return null;
+    }
+    if (present.size() > 1) {
+      add(
+          OfeCode.CONFLICTING_MEMBERS.name(),
+          pointer,
+          "a location has exactly one of " + String.join(", ", forms));
+      return null;
+    }
+    return present.get(0);
+  }
+
+  private @Nullable String url(@Nullable JsonValue value, String pointer) {
     if (value == null) {
       return null;
     }
-    String text = string(value, pointer + "/path");
+    String text = string(value, pointer);
+    if (text == null) {
+      return null;
+    }
+    boolean ok;
+    try {
+      URI uri = new URI(text);
+      ok = uri.isAbsolute() && !uri.isOpaque() && uri.getRawAuthority() != null;
+    } catch (URISyntaxException e) {
+      ok = false;
+    }
+    if (!ok) {
+      add(
+          ViolationCode.INVALID_URI.name(),
+          pointer,
+          "url must be an absolute URL with a host, e.g. https://data.example.org/file.csv");
+      return null;
+    }
+    return text;
+  }
+
+  private @Nullable SnapshotLocation files(@Nullable JsonValue value, String pointer) {
+    if (value == null) {
+      return null;
+    }
+    if (!(value instanceof JsonArray array)) {
+      add(
+          ViolationCode.WRONG_JSON_TYPE.name(),
+          pointer,
+          "expected an array, found " + value.jsonType());
+      return null;
+    }
+    if (array.elements().isEmpty()) {
+      add(ViolationCode.EMPTY_ARRAY.name(), pointer, "files must list at least one file");
+      return null;
+    }
+    int before = violations.size();
+    List<SnapshotLocation.RemoteFile> files = new ArrayList<>();
+    Map<String, String> pointers = new HashMap<>();
+    Map<String, List<String>> folded = new LinkedHashMap<>();
+    for (int i = 0; i < array.elements().size(); i++) {
+      String entry = JsonPointer.append(pointer, i);
+      JsonObject o = object(array.elements().get(i), entry);
+      if (o == null) {
+        continue;
+      }
+      members(o, entry, List.of("path", "url"), Set.of("path", "url"));
+      String path = null;
+      JsonValue pathJson = o.members().get("path");
+      if (pathJson != null) {
+        path = string(pathJson, entry + "/path");
+      }
+      if (path != null) {
+        String problem = PathRules.problem(path);
+        if (problem != null) {
+          add(ViolationCode.INVALID_PATH.name(), entry + "/path", problem);
+          path = null;
+        } else if (pointers.containsKey(path)) {
+          add(
+              ViolationCode.DUPLICATE_ENTRY.name(),
+              entry + "/path",
+              "the path occurs more than once");
+          path = null;
+        } else {
+          pointers.put(path, entry + "/path");
+          folded
+              .computeIfAbsent(
+                  path.toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT), k -> new ArrayList<>())
+              .add(path);
+        }
+      }
+      String url = url(o.members().get("url"), entry + "/url");
+      if (path != null && url != null) {
+        files.add(new SnapshotLocation.RemoteFile(path, url));
+      }
+    }
+    for (List<String> group : folded.values()) {
+      if (group.size() > 1) {
+        for (String path : group.subList(1, group.size())) {
+          add(
+              BindingCode.CASE_COLLISION.name(),
+              pointers.getOrDefault(path, pointer),
+              "the path differs only in case from " + group.get(0));
+        }
+      }
+    }
+    for (String path : pointers.keySet()) {
+      for (int slash = path.indexOf('/'); slash > 0; slash = path.indexOf('/', slash + 1)) {
+        if (pointers.containsKey(path.substring(0, slash))) {
+          add(
+              ViolationCode.INVALID_PATH.name(),
+              pointers.getOrDefault(path, pointer),
+              "the path lies inside " + path.substring(0, slash) + ", which is a file");
+          break;
+        }
+      }
+    }
+    return violations.size() > before ? null : new SnapshotLocation.FileList(files);
+  }
+
+  private @Nullable Path path(@Nullable JsonValue value, String pointer) {
+    if (value == null) {
+      return null;
+    }
+    String text = string(value, pointer);
     if (text == null) {
       return null;
     }
     if (text.isEmpty() || text.indexOf('\0') >= 0) {
-      add(ViolationCode.INVALID_VALUE.name(), pointer + "/path", "path must be a non-empty path");
+      add(ViolationCode.INVALID_VALUE.name(), pointer, "path must be a non-empty path");
       return null;
     }
     try {
       return baseFolder.resolve(text).normalize();
     } catch (InvalidPathException e) {
-      add(ViolationCode.INVALID_VALUE.name(), pointer + "/path", "path is not a valid path");
+      add(ViolationCode.INVALID_VALUE.name(), pointer, "path is not a valid path");
       return null;
     }
   }
