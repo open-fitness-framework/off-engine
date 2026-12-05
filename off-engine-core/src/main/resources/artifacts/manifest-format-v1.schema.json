@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-fitness-framework.org/ofe/manifest-format/v1",
+  "title": "OFE manifest format v1",
+  "description": "A manifest of a directory snapshot, the content object of an OFF asset binding with digestKind \"manifest\" (OFF 0.3 §4.3, §4.4). Rules this schema cannot express: (1) The manifest is stored and exchanged only in the JSON Canonicalization Scheme byte form of RFC 8785 (JCS): UTF-8 without byte order mark, object members sorted by their UTF-16 code units, no insignificant whitespace, no trailing newline. (2) The digest of the asset binding is the SHA-256 of exactly these bytes; any other byte form of the same JSON is a different manifest. (3) The entries of files are sorted in ascending order of the UTF-8 bytes of path, compared as unsigned bytes. (4) No two entries have the same path. (5) Path rules: path is relative to the bound directory, uses \"/\" as separator on every operating system, has no leading \"/\", no trailing \"/\", and no empty, \".\" or \"..\" segments; it is stored exactly as the filesystem reports the name, without Unicode normalisation. (6) Every regular file of the directory is listed, hidden files included; directories, symbolic links, special files, modification times and file modes are not part of the manifest. Version 1 of this document never changes; an incompatible change is a new format id.",
+  "type": "object",
+  "required": ["format", "files"],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "description": "The format id, exactly https://open-fitness-framework.org/ofe/manifest-format/v1.",
+      "const": "https://open-fitness-framework.org/ofe/manifest-format/v1"
+    },
+    "files": {
+      "description": "One entry per regular file of the snapshot, at least one. Sorted in ascending order of the UTF-8 bytes of path (unsigned byte comparison); every path occurs once.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/file" }
+    }
+  },
+  "$defs": {
+    "file": {
+      "description": "One regular file.",
+      "type": "object",
+      "required": ["path", "size", "digest"],
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "Path of the file relative to the bound directory: \"/\" as separator on every operating system, no leading or trailing \"/\", no empty, \".\" or \"..\" segments, exactly as the filesystem reports the name (no Unicode normalisation).",
+          "type": "string",
+          "pattern": "^(?!(?:[^/]*/)*\\.{1,2}(?:/|$))(?:[^/]+/)*[^/]+$"
+        },
+        "size": {
+          "description": "Size of the file in bytes.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "digest": {
+          "description": "SHA-256 of exactly the bytes of the file (OFF 0.3 §4.3).",
+          "type": "object",
+          "required": ["algorithm", "value"],
+          "additionalProperties": false,
+          "properties": {
+            "algorithm": { "const": "sha-256" },
+            "value": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+          }
+        }
+      }
+    }
+  }
+}
