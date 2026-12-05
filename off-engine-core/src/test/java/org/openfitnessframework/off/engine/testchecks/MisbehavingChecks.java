@@ -23,7 +23,7 @@ public final class MisbehavingChecks {
   /** Throws an exception. */
   public static TestCheck crashing(TestDefinitions.Definition... d) {
     return new TestCheck(
-        "test.crashing",
+        "urn:test:test.crashing",
         "1",
         c -> {
           throw new IllegalStateException("secret record content must not leak");
@@ -33,13 +33,13 @@ public final class MisbehavingChecks {
 
   /** Returns {@code null}. */
   public static TestCheck silent(TestDefinitions.Definition d) {
-    return new TestCheck("test.silent", "1", c -> null, d);
+    return new TestCheck("urn:test:test.silent", "1", c -> null, d);
   }
 
   /** Throws an error that is not an exception. */
   public static TestCheck stackOverflow(TestDefinitions.Definition d) {
     return new TestCheck(
-        "test.overflow",
+        "urn:test:test.overflow",
         "1",
         c -> {
           recurse(0);
@@ -55,7 +55,7 @@ public final class MisbehavingChecks {
   /** Never returns and ignores interrupts. */
   public static TestCheck hanging(TestDefinitions.Definition d, CountDownLatch release) {
     return new TestCheck(
-        "test.hanging",
+        "urn:test:test.hanging",
         "1",
         c -> {
           while (true) {
@@ -73,7 +73,7 @@ public final class MisbehavingChecks {
   /** Returns a measurement value outside the definition's range and without required details. */
   public static TestCheck invalidOutput(TestDefinitions.Definition measurement) {
     return new TestCheck(
-        "test.invalid-output",
+        "urn:test:test.invalid-output",
         "1",
         c -> {
           Files.writeString(c.outputDirectory().resolve("log.txt"), "output");
@@ -88,7 +88,7 @@ public final class MisbehavingChecks {
   /** References an evidence file outside its output directory. */
   public static TestCheck evidenceOutside(TestDefinitions.Definition d, Path outside) {
     return new TestCheck(
-        "test.evidence-outside",
+        "urn:test:test.evidence-outside",
         "1",
         c ->
             CheckResult.test(Outcome.PASSED)
@@ -102,6 +102,6 @@ public final class MisbehavingChecks {
   /** Returns a test result for a measurement definition. */
   public static TestCheck wrongKind(TestDefinitions.Definition measurement) {
     return new TestCheck(
-        "test.wrong-kind", "1", c -> CheckResult.test(Outcome.FAILED), measurement);
+        "urn:test:test.wrong-kind", "1", c -> CheckResult.test(Outcome.FAILED), measurement);
   }
 }

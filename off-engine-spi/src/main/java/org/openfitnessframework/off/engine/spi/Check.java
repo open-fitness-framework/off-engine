@@ -27,10 +27,11 @@ import org.openfitnessframework.off.core.model.ArtifactRef;
 public interface Check {
 
   /**
-   * The identifier of the check, unique among all registered checks, e.g. {@code
-   * org.example.checks.topology}.
+   * The identifier of the check, unique among all registered checks: an absolute URI, e.g. {@code
+   * https://example.org/checks/topology}. Reports name it with {@link #version()} as a tool in
+   * {@code assessment.tools}; any other id stops startup ({@code INVALID_CHECK}).
    *
-   * @return a non-blank identifier
+   * @return an absolute URI
    */
   String id();
 

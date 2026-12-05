@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-fitness-framework.org/ofe/order/v1",
+  "title": "OFE assessment order v1",
+  "description": "An order for the OFF Engine (OFE): which snapshot to assess and against what, a fitness profile or an explicit list of statements. Orders are the OFE's own format; assessment requests are outside the OFF specification (OFF 0.3 §5.2). Rules this schema cannot express: (1) Relative paths in an order file are resolved against the folder of the order file. (2) With a profile, the OFE resolves it only from its local artifact directories or a file given on the command line and checks its digest (DIGEST_MISMATCH, ARTIFACT_NOT_FOUND); the profile must parse strictly (OFF 0.3 §5.1) and must not declare requiredExtensions; its id must equal the id of the reference. (3) Statement ids are unique; parameters must satisfy the parameterSchema of the definition when a check is registered for it, and contain integers only as JSON numbers. (4) corrects must start with the reportIdBase of the issuing OFE and differ from the new report id (INVALID_CORRECTS). (5) A given binding is verified against the data before any check runs. Version 1 of this document never changes; an incompatible change is a new format id.",
+  "type": "object",
+  "required": ["format", "snapshot"],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "https://open-fitness-framework.org/ofe/order/v1"
+    },
+    "snapshot": {
+      "$ref": "#/$defs/snapshot"
+    },
+    "profile": {
+      "$ref": "#/$defs/artifactRef"
+    },
+    "statements": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/statement"
+      }
+    },
+    "corrects": {
+      "type": "string",
+      "pattern": "^https://"
+    }
+  },
+  "oneOf": [
+    {
+      "required": ["profile"],
+      "not": {
+        "required": ["statements"]
+      }
+    },
+    {
+      "required": ["statements"],
+      "not": {
+        "required": ["profile"]
+      }
+    }
+  ],
+  "$defs": {
+    "absoluteUri": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:"
+    },
+    "digest": {
+      "type": "object",
+      "required": ["algorithm", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "algorithm": {
+          "const": "sha-256"
+        },
+        "value": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "artifactRef": {
+      "type": "object",
+      "required": ["id", "digest"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/absoluteUri"
+        },
+        "digest": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "binding": {
+      "description": "An OFF asset binding (OFF 0.3 §4.4).",
+      "type": "object",
+      "required": ["assetId", "representationId", "snapshotId", "digestKind", "digest"],
+      "additionalProperties": false,
+      "properties": {
+        "assetId": {
+          "$ref": "#/$defs/absoluteUri"
+        },
+        "representationId": {
+          "$ref": "#/$defs/absoluteUri"
+        },
+        "snapshotId": {
+          "$ref": "#/$defs/absoluteUri"
+        },
+        "digestKind": {
+          "enum": ["content", "manifest"]
+        },
+        "digest": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "location": {
+      "type": "object",
+      "required": ["path"],
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "snapshot": {
+      "description": "The data: either a binding that is verified against it, or the three ids from which the OFE binds it.",
+      "type": "object",
+      "required": ["location"],
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "$ref": "#/$defs/binding"
+        },
+        "assetId": {
+          "$ref": "#/$defs/absoluteUri"
+        },
+        "representationId": {
+          "$ref": "#/$defs/absoluteUri"
+        },
+        "snapshotId": {
+          "$ref": "#/$defs/absoluteUri"
+        },
+        "location": {
+          "$ref": "#/$defs/location"
+        },
+        "manifest": {
+          "$ref": "#/$defs/location"
+        }
+      },
+      "oneOf": [
+        {
+          "required": ["binding"],
+          "not": {
+            "anyOf": [
+              {
+                "required": ["assetId"]
+              },
+              {
+                "required": ["representationId"]
+              },
+              {
+                "required": ["snapshotId"]
+              }
+            ]
+          }
+        },
+        {
+          "required": ["assetId", "representationId", "snapshotId"],
+          "not": {
+            "anyOf": [
+              {
+                "required": ["binding"]
+              },
+              {
+                "required": ["manifest"]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "statement": {
+      "type": "object",
+      "required": ["id", "definition", "parameters"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+        },
+        "definition": {
+          "$ref": "#/$defs/artifactRef"
+        },
+        "parameters": {
+          "type": "object"
+        }
+      }
+    }
+  }
+}

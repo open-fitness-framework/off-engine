@@ -25,7 +25,9 @@ import tools.jackson.dataformat.yaml.YAMLMapper;
  * <p>The YAML file is a mapping with the names of {@link ConfigKey#fileName()}; unknown names,
  * duplicate names and values that are not plain text are refused ({@link OfeCode#INVALID_CONFIG}).
  * Relative paths in the file are resolved against the file's folder. Empty environment variables
- * and options count as not set.
+ * and options count as not set. A list setting ({@link ConfigKey#isList()}) is a YAML list or one
+ * string in the file and a value separated by {@link ConfigKey#PATH_LIST_SEPARATOR} elsewhere; its
+ * setting holds the paths joined with that separator.
  */
 public final class ConfigLoader {
 
@@ -144,20 +146,72 @@ public final class ConfigLoader {
         continue;
       }
       JsonNode node = member.getValue();
-      if (!node.isString()) {
+      List<String> values = new ArrayList<>();
+      if (key.isList() && node.isArray()) {
+        boolean ok = true;
+        for (JsonNode element : node) {
+          if (!element.isString()) {
+            ok = false;
+            break;
+          }
+          String item = text(element.asString());
+          if (item != null) {
+            values.add(item);
+          }
+        }
+        if (!ok) {
+          problems.add(
+              new Problem(
+                  OfeCode.INVALID_CONFIG,
+                  memberSource,
+                  "the value must be plain text or a list of plain text"));
+          continue;
+        }
+      } else if (node.isString()) {
+        String item = text(node.asString());
+        if (item != null) {
+          values.addAll(key.isList() ? split(item) : List.of(item));
+        }
+      } else {
         problems.add(
-            new Problem(OfeCode.INVALID_CONFIG, memberSource, "the value must be plain text"));
+            new Problem(
+                OfeCode.INVALID_CONFIG,
+                memberSource,
+                key.isList()
+                    ? "the value must be plain text or a list of plain text"
+                    : "the value must be plain text"));
         continue;
       }
-      String value = text(node.asString());
-      if (value == null) {
+      if (values.isEmpty()) {
         continue;
       }
       if (key.isPath() && folder != null) {
-        value = folder.resolve(value).normalize().toString();
+        Path base = folder;
+        values.replaceAll(v -> base.resolve(v).normalize().toString());
       }
-      settings.put(key, new Setting(key, value, memberSource));
+      settings.put(
+          key, new Setting(key, String.join(ConfigKey.PATH_LIST_SEPARATOR, values), memberSource));
     }
+  }
+
+  /**
+   * Splits a list value at the platform path separator; empty parts are dropped.
+   *
+   * @param value the value
+   * @return the parts, stripped
+   */
+  public static List<String> split(String value) {
+    List<String> parts = new ArrayList<>();
+    for (String part :
+        java.util.regex.Pattern.compile(
+                java.util.regex.Pattern.quote(ConfigKey.PATH_LIST_SEPARATOR))
+            .split(value, -1)) {
+      String stripped = part.strip();
+      if (!stripped.isEmpty()) {
+        parts.add(stripped);
+      }
+    }
+    return parts;
   }
 
   private static String location(JacksonException e) {

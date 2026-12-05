@@ -63,14 +63,14 @@ class CheckRegistryTest {
 
   @Test
   void holdsBuiltInChecksAndMatchesOnlyExactRefs() {
-    CheckRegistry registry = ok(CheckRegistry.load(List.of(check("x", "1", A, B)), null));
+    CheckRegistry registry = ok(CheckRegistry.load(List.of(check("urn:test:x", "1", A, B)), null));
     assertThat(registry.checks()).hasSize(1);
     RegisteredCheck x = registry.checks().get(0);
-    assertThat(x.id()).isEqualTo("x");
+    assertThat(x.id()).isEqualTo("urn:test:x");
     assertThat(x.source()).isEqualTo(CheckSource.BUILT_IN);
     assertThat(x.source().isBuiltIn()).isTrue();
     assertThat(x.source()).hasToString("built-in");
-    assertThat(x.describe()).isEqualTo("x 1 (built-in)");
+    assertThat(x.describe()).isEqualTo("urn:test:x 1 (built-in)");
     assertThat(x.definitions()).containsExactly(A.ref(), B.ref());
     assertThat(registry.find(A.ref())).contains(x);
     assertThat(registry.definition(B.ref())).contains(B.definition());
@@ -87,7 +87,7 @@ class CheckRegistryTest {
   void keepsTheDefinitionPluginOfACheckForTheFinalReport() {
     DefinitionPlugin plugin = new NoProblems(A.ref());
     TestCheck withPlugin =
-        new TestCheck("p", "1", c -> CheckResult.test(Outcome.PASSED), plugin, A);
+        new TestCheck("urn:test:p", "1", c -> CheckResult.test(Outcome.PASSED), plugin, A);
     CheckRegistry registry = ok(CheckRegistry.load(List.of(withPlugin), null));
     assertThat(registry.definitionsWithPlugins().find(A.ref()).orElseThrow().plugin())
         .contains(plugin);
@@ -96,7 +96,7 @@ class CheckRegistryTest {
 
   @Test
   void refusesAPluginForAnotherDefinition() {
-    TestCheck mismatch = new TestCheck("p", "1", c -> null, new NoProblems(C.ref()), A);
+    TestCheck mismatch = new TestCheck("urn:test:p", "1", c -> null, new NoProblems(C.ref()), A);
     assertThat(codes(CheckRegistry.load(List.of(mismatch), null)))
         .containsExactly(OfeCode.INVALID_CHECK);
   }
@@ -104,7 +104,8 @@ class CheckRegistryTest {
   @Test
   void refusesADefinitionThatDoesNotMatchItsDigest() {
     Map<ArtifactRef, byte[]> docs = Map.of(A.ref(), C.bytes());
-    Checked<CheckRegistry> checked = CheckRegistry.load(List.of(new TestCheck("bad", docs)), null);
+    Checked<CheckRegistry> checked =
+        CheckRegistry.load(List.of(new TestCheck("urn:test:bad", docs)), null);
     assertThat(codes(checked)).containsExactly(OfeCode.DEFINITION_DIGEST_MISMATCH);
     assertThat(checked.problems().get(0).source()).contains("bad");
     assertThat(checked.problems().get(0).message()).contains(A.ref().id());
@@ -114,7 +115,8 @@ class CheckRegistryTest {
   void refusesAMissingDefinition() {
     Map<ArtifactRef, byte[]> docs = new HashMap<>();
     docs.put(A.ref(), null);
-    Checked<CheckRegistry> checked = CheckRegistry.load(List.of(new TestCheck("gone", docs)), null);
+    Checked<CheckRegistry> checked =
+        CheckRegistry.load(List.of(new TestCheck("urn:test:gone", docs)), null);
     assertThat(codes(checked)).containsExactly(OfeCode.DEFINITION_NOT_FOUND);
     assertThat(checked.problems().get(0).message()).contains(A.ref().id());
   }
@@ -122,7 +124,7 @@ class CheckRegistryTest {
   @Test
   void refusesADefinitionThatCannotBeOpened() {
     Check throwing =
-        new TestCheck("io", Map.of(A.ref(), A.bytes())) {
+        new TestCheck("urn:test:io", Map.of(A.ref(), A.bytes())) {
           @Override
           public @Nullable InputStream openDefinition(ArtifactRef definition) {
             throw new IllegalStateException("broken");
@@ -136,7 +138,10 @@ class CheckRegistryTest {
   void refusesBytesThatAreNotADefinition() {
     byte[] junk = "{\"no\":\"definition\"}".getBytes(StandardCharsets.UTF_8);
     ArtifactRef ref = new ArtifactRef("https://example.org/def/junk", Digests.sha256(junk));
-    assertThat(codes(CheckRegistry.load(List.of(new TestCheck("junk", Map.of(ref, junk))), null)))
+    assertThat(
+            codes(
+                CheckRegistry.load(
+                    List.of(new TestCheck("urn:test:junk", Map.of(ref, junk))), null)))
         .containsExactly(OfeCode.DEFINITION_INVALID);
   }
 
@@ -144,7 +149,9 @@ class CheckRegistryTest {
   void refusesADefinitionWhoseIdDiffersFromTheRef() {
     ArtifactRef ref = new ArtifactRef("https://example.org/def/other", A.ref().digest());
     assertThat(
-            codes(CheckRegistry.load(List.of(new TestCheck("id", Map.of(ref, A.bytes()))), null)))
+            codes(
+                CheckRegistry.load(
+                    List.of(new TestCheck("urn:test:id", Map.of(ref, A.bytes()))), null)))
         .containsExactly(OfeCode.DEFINITION_INVALID);
   }
 
@@ -152,12 +159,12 @@ class CheckRegistryTest {
   void refusesChecksWithoutIdentityOrDefinitions() {
     assertThat(codes(CheckRegistry.load(List.of(check(" ", "1", A)), null)))
         .containsExactly(OfeCode.INVALID_CHECK);
-    assertThat(codes(CheckRegistry.load(List.of(check("x", "", A)), null)))
+    assertThat(codes(CheckRegistry.load(List.of(check("urn:test:x", "", A)), null)))
         .containsExactly(OfeCode.INVALID_CHECK);
-    assertThat(codes(CheckRegistry.load(List.of(check("x", "1")), null)))
+    assertThat(codes(CheckRegistry.load(List.of(check("urn:test:x", "1")), null)))
         .containsExactly(OfeCode.INVALID_CHECK);
     Check nullDefinitions =
-        new TestCheck("n", "1", c -> null, A) {
+        new TestCheck("urn:test:n", "1", c -> null, A) {
           @Override
           @SuppressWarnings("NullAway")
           public Set<ArtifactRef> definitions() {
@@ -167,7 +174,7 @@ class CheckRegistryTest {
     assertThat(codes(CheckRegistry.load(List.of(nullDefinitions), null)))
         .containsExactly(OfeCode.INVALID_CHECK);
     Check nullEntry =
-        new TestCheck("n", "1", c -> null, A) {
+        new TestCheck("urn:test:n", "1", c -> null, A) {
           @Override
           public Set<ArtifactRef> definitions() {
             Set<ArtifactRef> set = new java.util.HashSet<>();
@@ -178,7 +185,7 @@ class CheckRegistryTest {
     assertThat(codes(CheckRegistry.load(List.of(nullEntry), null)))
         .containsExactly(OfeCode.INVALID_CHECK);
     Check throwingId =
-        new TestCheck("t", "1", c -> null, A) {
+        new TestCheck("urn:test:t", "1", c -> null, A) {
           @Override
           public String id() {
             throw new IllegalStateException();
@@ -187,7 +194,7 @@ class CheckRegistryTest {
     assertThat(codes(CheckRegistry.load(List.of(throwingId), null)))
         .containsExactly(OfeCode.INVALID_CHECK);
     Check throwingPlugin =
-        new TestCheck("t", "1", c -> null, A) {
+        new TestCheck("urn:test:t", "1", c -> null, A) {
           @Override
           public Optional<DefinitionPlugin> definitionPlugin(ArtifactRef definition) {
             throw new IllegalStateException();
@@ -196,7 +203,7 @@ class CheckRegistryTest {
     assertThat(codes(CheckRegistry.load(List.of(throwingPlugin), null)))
         .containsExactly(OfeCode.INVALID_CHECK);
     Check nullPlugin =
-        new TestCheck("t", "1", c -> null, A) {
+        new TestCheck("urn:test:t", "1", c -> null, A) {
           @Override
           @SuppressWarnings("NullAway")
           public Optional<DefinitionPlugin> definitionPlugin(ArtifactRef definition) {
@@ -210,7 +217,8 @@ class CheckRegistryTest {
   @Test
   void twoChecksForOneDefinitionFailStartup() {
     Checked<CheckRegistry> checked =
-        CheckRegistry.load(List.of(check("first", "1", A), check("second", "1", A, B)), null);
+        CheckRegistry.load(
+            List.of(check("urn:test:first", "1", A), check("urn:test:second", "1", A, B)), null);
     assertThat(codes(checked)).containsExactly(OfeCode.DUPLICATE_CHECK);
     Problem problem = checked.problems().get(0);
     assertThat(problem.source() + problem.message())
@@ -220,8 +228,35 @@ class CheckRegistryTest {
 
   @Test
   void twoChecksWithTheSameIdFailStartup() {
-    assertThat(codes(CheckRegistry.load(List.of(check("x", "1", A), check("x", "2", B)), null)))
+    assertThat(
+            codes(
+                CheckRegistry.load(
+                    List.of(check("urn:test:x", "1", A), check("urn:test:x", "2", B)), null)))
         .containsExactly(OfeCode.DUPLICATE_CHECK);
+  }
+
+  @Test
+  void checkIdMustBeAnAbsoluteUri() {
+    Checked<CheckRegistry> checked =
+        CheckRegistry.load(List.of(check("org.example.checks.topology", "1", A)), null);
+    assertThat(codes(checked)).containsExactly(OfeCode.INVALID_CHECK);
+    assertThat(checked.problems().get(0).source()).contains("built-in");
+    assertThat(checked.problems().get(0).message())
+        .contains("org.example.checks.topology")
+        .contains("absolute URI");
+  }
+
+  @Test
+  void pluginCheckIdMustBeAnAbsoluteUriAndNamesTheJar() throws IOException {
+    Path plugins = pluginDir();
+    TestJars.pluginJar(
+        plugins,
+        "free-text.jar",
+        List.of("org.example.f.FreeText"),
+        new PluginCheck("org.example.f.FreeText", "org.example.freetext", C));
+    Checked<CheckRegistry> checked = CheckRegistry.load(List.of(), plugins);
+    assertThat(codes(checked)).containsExactly(OfeCode.INVALID_CHECK);
+    assertThat(checked.problems().get(0).source()).contains("plug-in free-text.jar");
   }
 
   @Test
@@ -229,7 +264,11 @@ class CheckRegistryTest {
     Map<ArtifactRef, byte[]> wrong = Map.of(B.ref(), C.bytes());
     Checked<CheckRegistry> checked =
         CheckRegistry.load(
-            List.of(check("", "1", A), new TestCheck("bad", wrong), check("x", "1", C)), null);
+            List.of(
+                check("", "1", A),
+                new TestCheck("urn:test:bad", wrong),
+                check("urn:test:x", "1", C)),
+            null);
     assertThat(codes(checked))
         .containsExactly(OfeCode.INVALID_CHECK, OfeCode.DEFINITION_DIGEST_MISMATCH);
   }
@@ -237,25 +276,31 @@ class CheckRegistryTest {
   @Test
   void registryDigestIsStableAndChangesWithChecksVersionsAndDefinitions() {
     Digest base =
-        ok(CheckRegistry.load(List.of(check("x", "1", A, B), check("y", "1", C)), null)).digest();
+        ok(CheckRegistry.load(
+                List.of(check("urn:test:x", "1", A, B), check("urn:test:y", "1", C)), null))
+            .digest();
     // same set in another order → same digest
     assertThat(
-            ok(CheckRegistry.load(List.of(check("y", "1", C), check("x", "1", B, A)), null))
+            ok(CheckRegistry.load(
+                    List.of(check("urn:test:y", "1", C), check("urn:test:x", "1", B, A)), null))
                 .digest())
         .isEqualTo(base);
     assertThat(
-            ok(CheckRegistry.load(List.of(check("x", "2", A, B), check("y", "1", C)), null))
+            ok(CheckRegistry.load(
+                    List.of(check("urn:test:x", "2", A, B), check("urn:test:y", "1", C)), null))
                 .digest())
         .isNotEqualTo(base);
     assertThat(
-            ok(CheckRegistry.load(List.of(check("x", "1", A), check("y", "1", B, C)), null))
+            ok(CheckRegistry.load(
+                    List.of(check("urn:test:x", "1", A), check("urn:test:y", "1", B, C)), null))
                 .digest())
         .isNotEqualTo(base);
     assertThat(
-            ok(CheckRegistry.load(List.of(check("x", "1", A, B), check("z", "1", C)), null))
+            ok(CheckRegistry.load(
+                    List.of(check("urn:test:x", "1", A, B), check("urn:test:z", "1", C)), null))
                 .digest())
         .isNotEqualTo(base);
-    assertThat(ok(CheckRegistry.load(List.of(check("x", "1", A, B)), null)).digest())
+    assertThat(ok(CheckRegistry.load(List.of(check("urn:test:x", "1", A, B)), null)).digest())
         .isNotEqualTo(base);
   }
 
@@ -285,13 +330,14 @@ class CheckRegistryTest {
         plugins,
         "b-plugin.jar",
         List.of("# a comment", "org.example.plugin.TopologyCheck  # trailing comment"),
-        new PluginCheck("org.example.plugin.TopologyCheck", "org.example.topology", C));
+        new PluginCheck(
+            "org.example.plugin.TopologyCheck", "https://example.org/checks/topology", C));
     TestJars.pluginJar(plugins, "a-empty.jar", List.of());
     Files.writeString(plugins.resolve("readme.txt"), "not a jar");
-    CheckRegistry registry = ok(CheckRegistry.load(List.of(check("x", "1", A)), plugins));
+    CheckRegistry registry = ok(CheckRegistry.load(List.of(check("urn:test:x", "1", A)), plugins));
     assertThat(registry.checks())
         .extracting(RegisteredCheck::id)
-        .containsExactly("org.example.topology", "x");
+        .containsExactly("https://example.org/checks/topology", "urn:test:x");
     RegisteredCheck plugin = registry.find(C.ref()).orElseThrow();
     assertThat(plugin.source()).isEqualTo(CheckSource.plugin("b-plugin.jar"));
     assertThat(plugin.source().isBuiltIn()).isFalse();
@@ -309,16 +355,17 @@ class CheckRegistryTest {
         plugins,
         "p.jar",
         List.of("org.example.p.Check1"),
-        new PluginCheck("org.example.p.Check1", "org.example.one", C));
+        new PluginCheck("org.example.p.Check1", "https://example.org/checks/one", C));
     Digest fromPlugin = ok(CheckRegistry.load(List.of(), plugins)).digest();
-    TestCheck same = new TestCheck("org.example.one", "2.0.0", c -> null, C);
+    TestCheck same = new TestCheck("https://example.org/checks/one", "2.0.0", c -> null, C);
     assertThat(ok(CheckRegistry.load(List.of(same), null)).digest()).isEqualTo(fromPlugin);
   }
 
   @Test
   void emptyPluginDirectoryGivesOnlyBuiltInChecks() throws IOException {
-    CheckRegistry registry = ok(CheckRegistry.load(List.of(check("x", "1", A)), pluginDir()));
-    assertThat(registry.checks()).extracting(RegisteredCheck::id).containsExactly("x");
+    CheckRegistry registry =
+        ok(CheckRegistry.load(List.of(check("urn:test:x", "1", A)), pluginDir()));
+    assertThat(registry.checks()).extracting(RegisteredCheck::id).containsExactly("urn:test:x");
   }
 
   @Test
@@ -336,7 +383,7 @@ class CheckRegistryTest {
         plugins,
         "good.jar",
         List.of("org.example.g.Good"),
-        new PluginCheck("org.example.g.Good", "org.example.good", C));
+        new PluginCheck("org.example.g.Good", "https://example.org/checks/good", C));
     Checked<CheckRegistry> checked = CheckRegistry.load(List.of(), plugins);
     assertThat(codes(checked)).containsExactly(OfeCode.PLUGIN_LOAD_FAILED);
     assertThat(checked.problems().get(0).source()).isEqualTo("plug-in broken.jar");
@@ -358,7 +405,7 @@ class CheckRegistryTest {
         plugins,
         "twice.jar",
         List.of("org.example.t.Twice", "org.example.t.Twice"),
-        new PluginCheck("org.example.t.Twice", "org.example.twice", C));
+        new PluginCheck("org.example.t.Twice", "https://example.org/checks/twice", C));
     Checked<CheckRegistry> checked = CheckRegistry.load(List.of(), plugins);
     assertThat(codes(checked)).containsExactly(OfeCode.DUPLICATE_CHECK);
     assertThat(checked.problems().get(0).source()).isEqualTo("plug-in twice.jar");
@@ -371,8 +418,9 @@ class CheckRegistryTest {
         plugins,
         "clash.jar",
         List.of("org.example.c.Clash"),
-        new PluginCheck("org.example.c.Clash", "org.example.clash", A));
-    Checked<CheckRegistry> checked = CheckRegistry.load(List.of(check("x", "1", A)), plugins);
+        new PluginCheck("org.example.c.Clash", "https://example.org/checks/clash", A));
+    Checked<CheckRegistry> checked =
+        CheckRegistry.load(List.of(check("urn:test:x", "1", A)), plugins);
     assertThat(codes(checked)).containsExactly(OfeCode.DUPLICATE_CHECK);
     Problem problem = checked.problems().get(0);
     assertThat(problem.source() + " " + problem.message())

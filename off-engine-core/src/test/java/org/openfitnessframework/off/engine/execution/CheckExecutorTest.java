@@ -143,7 +143,7 @@ class CheckExecutorTest {
   void validResultsBecomeRecordsInStatementOrder() throws IOException {
     TestCheck tests =
         new TestCheck(
-            "tests",
+            "urn:test:tests",
             "1",
             c -> {
               Files.writeString(c.outputDirectory().resolve("found.txt"), "roads found");
@@ -158,7 +158,7 @@ class CheckExecutorTest {
             T1);
     TestCheck measurements =
         new TestCheck(
-            "measurements",
+            "urn:test:measurements",
             "1",
             c -> {
               Files.createDirectories(c.outputDirectory().resolve("out"));
@@ -220,7 +220,7 @@ class CheckExecutorTest {
     AtomicReference<List<Path>> outputContent = new AtomicReference<>();
     TestCheck check =
         new TestCheck(
-            "ctx",
+            "urn:test:ctx",
             "1",
             c -> {
               seen.set(c);
@@ -258,7 +258,7 @@ class CheckExecutorTest {
     List<Integer> sizes = Collections.synchronizedList(new ArrayList<>());
     TestCheck check =
         new TestCheck(
-            "dirs",
+            "urn:test:dirs",
             "1",
             c -> {
               try (Stream<Path> files = Files.list(c.outputDirectory())) {
@@ -286,7 +286,7 @@ class CheckExecutorTest {
     // EC-3: a valid earl:failed is kept as returned
     TestCheck check =
         new TestCheck(
-            "f",
+            "urn:test:f",
             "1",
             c ->
                 CheckResult.test(Outcome.FAILED)
@@ -300,7 +300,8 @@ class CheckExecutorTest {
   @Test
   void keepsAValidInconclusiveMeasurement() throws IOException {
     TestCheck check =
-        new TestCheck("i", "1", c -> CheckResult.measurement(ExecutionStatus.INCONCLUSIVE), M1);
+        new TestCheck(
+            "urn:test:i", "1", c -> CheckResult.measurement(ExecutionStatus.INCONCLUSIVE), M1);
     AssertionRecord record = run(executor(check), statement("r", M1)).get(0).record();
     assertThat(record.executionStatus()).isEqualTo(ExecutionStatus.INCONCLUSIVE);
     assertThat(record.value()).isNull();
@@ -313,7 +314,7 @@ class CheckExecutorTest {
     AtomicInteger runs = new AtomicInteger();
     TestCheck check =
         new TestCheck(
-            "counting",
+            "urn:test:counting",
             "1",
             c -> {
               runs.incrementAndGet();
@@ -349,7 +350,7 @@ class CheckExecutorTest {
     AtomicInteger runs = new AtomicInteger();
     TestCheck check =
         new TestCheck(
-            "counting",
+            "urn:test:counting",
             "1",
             c -> {
               runs.incrementAndGet();
@@ -403,13 +404,13 @@ class CheckExecutorTest {
     // EC-2: StackOverflowError and OutOfMemoryError
     TestCheck oom =
         new TestCheck(
-            "oom",
+            "urn:test:oom",
             "1",
             c -> {
               throw new OutOfMemoryError("simulated");
             },
             T2);
-    TestCheck good = new TestCheck("good", "1", c -> CheckResult.test(Outcome.PASSED), T1);
+    TestCheck good = new TestCheck("urn:test:good", "1", c -> CheckResult.test(Outcome.PASSED), T1);
     List<StatementResult> results =
         run(
             executor(MisbehavingChecks.stackOverflow(M1), oom, good),
@@ -425,7 +426,7 @@ class CheckExecutorTest {
   void hangingCheckTimesOutAndTheJobContinues() throws IOException {
     // AC-16, EC-1: limit 1, the hanging check ignores interrupts; the next statement still runs
     CountDownLatch release = new CountDownLatch(1);
-    TestCheck good = new TestCheck("good", "1", c -> CheckResult.test(Outcome.PASSED), T1);
+    TestCheck good = new TestCheck("urn:test:good", "1", c -> CheckResult.test(Outcome.PASSED), T1);
     CheckExecutor executor =
         executor(registry(MisbehavingChecks.hanging(T2, release), good), 1, Duration.ofMillis(300));
     try {
@@ -458,7 +459,7 @@ class CheckExecutorTest {
   @Test
   void wrongKindIsReplaced() throws IOException {
     TestCheck measurementForTest =
-        new TestCheck("mt", "1", c -> CheckResult.completed(integer("1")), T1);
+        new TestCheck("urn:test:mt", "1", c -> CheckResult.completed(integer("1")), T1);
     List<StatementResult> results =
         run(
             executor(MisbehavingChecks.wrongKind(M1), measurementForTest),
@@ -474,7 +475,7 @@ class CheckExecutorTest {
     Definition m3 = TestDefinitions.measurement("https://example.org/def/m3");
     TestCheck reasonWithPassed =
         new TestCheck(
-            "rp",
+            "urn:test:rp",
             "1",
             c ->
                 new CheckResult.Test(
@@ -482,7 +483,7 @@ class CheckExecutorTest {
             T1);
     TestCheck valueWithoutCompleted =
         new TestCheck(
-            "vc",
+            "urn:test:vc",
             "1",
             c ->
                 new CheckResult.Measurement(
@@ -490,7 +491,7 @@ class CheckExecutorTest {
             M1);
     TestCheck wrongUnit =
         new TestCheck(
-            "wu",
+            "urn:test:wu",
             "1",
             c ->
                 CheckResult.completed(
@@ -499,7 +500,7 @@ class CheckExecutorTest {
             M2);
     TestCheck wrongType =
         new TestCheck(
-            "wt",
+            "urn:test:wt",
             "1",
             c ->
                 CheckResult.completed(new TypedValue(ValueType.STRING, "one", null))
@@ -594,7 +595,7 @@ class CheckExecutorTest {
                       new EvidenceFile("./a.txt".substring(2), "text/plain", EvidenceRole.LOG));
                 }));
     for (Case c : cases) {
-      TestCheck check = new TestCheck("ev-" + c.name(), "1", c.behaviour()::run, T1);
+      TestCheck check = new TestCheck("urn:test:ev-" + c.name(), "1", c.behaviour()::run, T1);
       List<StatementResult> results = run(executor(check), statement("t", T1));
       assertOutputInvalid(results.get(0), c.code());
     }
@@ -616,7 +617,7 @@ class CheckExecutorTest {
 
   @Test
   void statementsWithoutCheckAreNotExecutedButNeverDropped() throws IOException {
-    TestCheck good = new TestCheck("good", "1", c -> CheckResult.test(Outcome.PASSED), T1);
+    TestCheck good = new TestCheck("urn:test:good", "1", c -> CheckResult.test(Outcome.PASSED), T1);
     ArtifactRef otherDigest = new ArtifactRef(T1.ref().id(), Digests.sha256(new byte[] {7}));
     List<StatementResult> results =
         run(
@@ -637,10 +638,13 @@ class CheckExecutorTest {
 
   @Test
   void oneFailingStatementNeverStopsTheOthers() throws IOException {
-    TestCheck good = new TestCheck("good", "1", c -> CheckResult.test(Outcome.PASSED), T1);
+    TestCheck good = new TestCheck("urn:test:good", "1", c -> CheckResult.test(Outcome.PASSED), T1);
     TestCheck goodM =
         new TestCheck(
-            "goodm", "1", c -> CheckResult.completed(integer("5")).withDetails(countDetails()), M1);
+            "urn:test:goodm",
+            "1",
+            c -> CheckResult.completed(integer("5")).withDetails(countDetails()),
+            M1);
     List<StatementResult> results =
         run(
             executor(MisbehavingChecks.crashing(T2), good, goodM),
@@ -665,7 +669,7 @@ class CheckExecutorTest {
     AtomicInteger maximum = new AtomicInteger();
     TestCheck slow =
         new TestCheck(
-            "slow",
+            "urn:test:slow",
             "1",
             c -> {
               int now = running.incrementAndGet();
@@ -709,7 +713,7 @@ class CheckExecutorTest {
 
   @Test
   void anOutputDirectoryThatCannotBeCreatedIsAnEngineError() throws IOException {
-    TestCheck good = new TestCheck("good", "1", c -> CheckResult.test(Outcome.PASSED), T1);
+    TestCheck good = new TestCheck("urn:test:good", "1", c -> CheckResult.test(Outcome.PASSED), T1);
     Path notADirectory = Files.writeString(temp.resolve("plain-file"), "x");
     assertThatThrownBy(() ->
             executor(good)

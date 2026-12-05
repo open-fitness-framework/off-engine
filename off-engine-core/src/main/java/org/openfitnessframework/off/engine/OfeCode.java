@@ -60,8 +60,8 @@ public enum OfeCode {
    */
   DEFINITION_INVALID,
   /**
-   * A check has no id, no version or no definitions, or one of its methods threw at startup; the
-   * registry refuses to start.
+   * A check has no id, no version or no definitions, its id is not an absolute URI, or one of its
+   * methods threw at startup; the registry refuses to start.
    */
   INVALID_CHECK,
   /**
@@ -74,6 +74,30 @@ public enum OfeCode {
    * plug-in directory is missing; the engine never starts with a partial plug-in set.
    */
   PLUGIN_LOAD_FAILED,
+  /**
+   * The check configuration file names a check id that is not registered; the engine refuses to
+   * start.
+   */
+  UNKNOWN_CHECK_IN_CONFIGURATION,
+  /**
+   * Order: the data does not match the given binding; no check runs and nothing is signed. One
+   * violation per changed, added or removed path, or one for the whole snapshot.
+   */
+  BINDING_MISMATCH,
+  /** Order: the profile is in none of the configured artifact directories or files. */
+  ARTIFACT_NOT_FOUND,
+  /** Order: the profile matches the digest of its reference, but its {@code id} differs. */
+  PROFILE_ID_MISMATCH,
+  /**
+   * Order: members that exclude each other are given together (both {@code profile} and {@code
+   * statements}, a binding together with ids, a manifest without a binding).
+   */
+  CONFLICTING_MEMBERS,
+  /**
+   * Order: {@code corrects} is not an HTTPS URI under this issuer's {@code reportIdBase}, or equals
+   * the new report's id.
+   */
+  INVALID_CORRECTS,
   /**
    * Limitation code: the check threw or returned no result; the record is {@code earl:cantTell} /
    * {@code EXECUTION_ERROR} or {@code executionStatus: error}.
