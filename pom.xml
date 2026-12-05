@@ -79,6 +79,8 @@
     <nimbus-jose-jwt.version>10.11</nimbus-jose-jwt.version>
     <testcontainers.version>2.0.5</testcontainers.version>
     <archunit.version>1.5.1</archunit.version>
+    <!-- Same version as off-core uses; test scope only (OpenAPI document validation in off-engine-e2e) -->
+    <json-schema-validator.version>3.0.9</json-schema-validator.version>
 
     <!-- Quality tooling -->
     <errorprone.version>2.53.0</errorprone.version>
@@ -142,6 +144,12 @@
         <version>${javalin.version}</version>
       </dependency>
       <dependency>
+        <!-- Javalin's Jetty brings 2.1.1 and, through jakarta.interceptor-api, 2.1.0: converge on the newer -->
+        <groupId>jakarta.annotation</groupId>
+        <artifactId>jakarta.annotation-api</artifactId>
+        <version>2.1.1</version>
+      </dependency>
+      <dependency>
         <groupId>info.picocli</groupId>
         <artifactId>picocli</artifactId>
         <version>${picocli.version}</version>
@@ -175,6 +183,11 @@
         <groupId>com.nimbusds</groupId>
         <artifactId>nimbus-jose-jwt</artifactId>
         <version>${nimbus-jose-jwt.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.networknt</groupId>
+        <artifactId>json-schema-validator</artifactId>
+        <version>${json-schema-validator.version}</version>
       </dependency>
       <dependency>
         <groupId>com.tngtech.archunit</groupId>
