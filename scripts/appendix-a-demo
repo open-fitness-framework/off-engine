@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# The specification's Appendix A example by hand (PROJ-10 AC-13), with the real OFE:
+#
+#   1. a test-only issuer key            ofe keys generate
+#   2. the snapshot binding              ofe bind buildings.gpkg
+#   3. the signed report (0.98 profile)  ofe assess, evidence on, PROJ-9 test configuration
+#   4. the issuer's public keys          ofe keys export-jwks
+#   5. verification and two decisions    off-core ReportVerifier and Evaluator:
+#                                        FIT with the 0.98 profile, NOT_FIT with the 0.995 profile
+#
+# Usage: scripts/appendix-a-demo [<work folder>]   (default: a new temporary folder)
+# Needs a build first: ./mvnw -B -DskipTests install
+set -euo pipefail
+source "$(dirname "$0")/appendix-a-classpath.sh"
+
+FIXTURES="$ROOT/off-engine-e2e/src/test/resources/appendix-a"
+ISSUER="https://issuer.test.example/ofe"
+WORK="${1:-$(mktemp -d "${TMPDIR:-/tmp}/appendix-a-demo.XXXXXX")}"
+mkdir -p "$WORK"
+WORK="$(cd "$WORK" && pwd)"
+TOOL=(java -cp "$APPENDIX_A_CP" org.openfitnessframework.off.engine.e2e.appendixa.AppendixATool)
+
+ofe() {
+  echo "\$ ofe $*" | sed "s#$WORK/##g; s#$FIXTURES/#<fixtures>/#g; s#$FIXTURES#<fixtures>#g" >&2
+  java -jar "$OFE_JAR" "$@"
+}
+
+step() {
+  echo >&2
+  echo "== $*" >&2
+}
+
+profile_ref() {
+  local digest
+  digest="$(sha256sum "$1" | cut -d' ' -f1)"
+  printf '{"id":"https://profiles.example.org/building-heights","digest":{"algorithm":"sha-256","value":"%s"}}' "$digest"
+}
+
+echo "Appendix A demo, working in $WORK" >&2
+"${TOOL[@]}" plugin "$WORK/plugins"
+
+step "1. Test-only issuer key for $ISSUER"
+ofe keys generate --issuer "$ISSUER" --out "$WORK/signing-key.jwk" >&2
+
+step "2. Bind the snapshot buildings.gpkg (1,000 buildings, 987 with a height)"
+ofe bind "$FIXTURES/buildings.gpkg" \
+  --asset-id https://data.city.example/buildings \
+  --representation-id https://data.city.example/buildings/geopackage \
+  --snapshot-id https://data.city.example/buildings/snapshots/2026-11-01 \
+  --out "$WORK/binding.json" >&2
+
+step "3. Assess with the Appendix A profile (height-completeness gte 0.98)"
+ofe assess --issuer "$ISSUER" --signing-key "$WORK/signing-key.jwk" \
+  --plugin-dir "$WORK/plugins" --artifact-dir "$FIXTURES" \
+  --evidence-base-url https://evidence.test.example/ofe/ --evidence-dir "$WORK/evidence" \
+  --profile "$(profile_ref "$FIXTURES/profile-0.98.json")" \
+  --data "$FIXTURES/buildings.gpkg" --binding "$WORK/binding.json" \
+  --out "$WORK/report.jws" 2>&1 | grep -v ' INFO ' >&2
+
+step "4. Export the issuer's JWKS"
+ofe keys export-jwks --issuer "$ISSUER" --signing-key "$WORK/signing-key.jwk" --out "$WORK/jwks.json" >&2
+
+step "5. Verify and evaluate with off-core: profile 0.98, then profile 0.995"
+echo >&2
+"${TOOL[@]}" evaluate \
+  --report "$WORK/report.jws" --binding "$WORK/binding.json" --jwks "$WORK/jwks.json" \
+  --method "$(java -jar "$OFE_JAR" method --ref)" \
+  --profile "$FIXTURES/profile-0.98.json" --strict-profile "$FIXTURES/profile-0.995.json"

@@ -21,7 +21,8 @@
 - **JWT / JWS:** the JDK's crypto plus strict parsers, as in off-core (report signing through off-core's `Signer`, gateway JWT verification in `off-engine-server`). No JOSE library at runtime; Nimbus JOSE+JWT in test scope only.
 - **Tests:**
   - JUnit 5 + AssertJ for unit tests in every module;
-  - `off-engine-e2e`: end-to-end tests against `BASE_URL` (the built image in the CI test environment); every response is validated against `openapi.yaml`;
+  - `off-engine-e2e`: end-to-end tests against `BASE_URL` (the built image in the CI test environment); every response is validated against `openapi.yaml`. It also holds the Appendix A end-to-end test (PROJ-10, `AppendixA*IT`): it starts the runnable JAR `off-engine-cli/target/ofe.jar` as separate processes and evaluates with off-core; it runs in every `./mvnw -B verify` (failsafe), without `BASE_URL`;
+  - off-conformance: the CI job `conformance` runs the pinned release (`OFF_CONFORMANCE_VERSION` and its SHA-256 in `.github/workflows/ci.yml`) against `ofe conformance`; the version changes only through an explicit PR;
   - Testcontainers only where a test needs the OFE and runner pair locally;
   - the reference external check: pytest via uv.
 - **Quality:**
@@ -60,7 +61,8 @@ off-engine-core/                         engine API, no HTTP, no CLI; the manife
 off-engine-checks/                       first checks + their AssertionDefinition documents (src/main/resources/artifacts/)
 off-engine-server/                       Javalin adapter, openapi.yaml
 off-engine-cli/                          picocli, builds the runnable JAR (shaded, main class …engine.cli.Ofe)
-off-engine-e2e/                          end-to-end tests against BASE_URL (not published)
+off-engine-e2e/                          end-to-end tests against BASE_URL and the Appendix A test with the runnable JAR (not published)
+scripts/                                 appendix-a-demo, generate-appendix-a-fixtures (PROJ-10)
 checks/python-attribute-completeness/    reference external check (uv project)
 deploy/compose.test.yml                  OFE + runner for CI (PROJ-2)
 Dockerfile                               image (PROJ-2)
@@ -77,4 +79,4 @@ Dockerfile                               image (PROJ-2)
 
 ## Commands
 
-Defined in `.factory/setup.json`: `install`, `checks` (including the platform checks `delivery-config`, `workflows`, `dockerfile`, `compose-test`), `dev` (`ofe serve` from the runnable JAR, data and job directories under `target/dev/`) and `e2e` (`./mvnw -B -pl off-engine-e2e verify`; the E2E tests run only when `BASE_URL` is set). `preview` stays empty (no preview environment).
+Defined in `.factory/setup.json`: `install`, `checks` (including the platform checks `delivery-config`, `workflows`, `dockerfile`, `compose-test`), `dev` (`ofe serve` from the runnable JAR, data and job directories under `target/dev/`) and `e2e` (`./mvnw -B -pl off-engine-e2e verify`; the E2E tests against a running OFE run only when `BASE_URL` is set; the Appendix A test runs always and needs a previous `install`). `preview` stays empty (no preview environment).

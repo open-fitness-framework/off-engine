@@ -87,3 +87,68 @@ jobs:
           path: "**/target/site/jacoco/"
           if-no-files-found: ignore
           retention-days: 14
+
+  # PROJ-10 AC-18: the pinned off-conformance release against the built JAR (adapter
+  # `ofe conformance`, class core-issuer). The suite version and the archive's SHA-256 change only
+  # together, through an explicit PR (a new release with new issuer cases must pass there first).
+  conformance:
+    name: off-conformance (core-issuer)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      OFF_CONFORMANCE_VERSION: "0.3.0.dev1"
+      OFF_CONFORMANCE_SHA256: "c28427843899bc4b59d358f73c0f698da7137dd2217c2b40f48b5a05db338918"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Build the runnable JAR
+        run: ./mvnw -B -q -DskipTests -pl off-engine-cli -am package
+
+      - name: Download and verify off-conformance ${{ env.OFF_CONFORMANCE_VERSION }}
+        run: |
+          archive="off-conformance-${OFF_CONFORMANCE_VERSION}.tar.gz"
+          mkdir -p "$RUNNER_TEMP/off-conformance"
+          cd "$RUNNER_TEMP/off-conformance"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/open-fitness-framework/off-conformance/releases/download/${OFF_CONFORMANCE_VERSION}/${archive}"
+          echo "${OFF_CONFORMANCE_SHA256}  ${archive}" | sha256sum --check --strict
+          tar -xzf "$archive"
+
+      - name: Run the core-issuer cases
+        run: |
+          jar="$GITHUB_WORKSPACE/off-engine-cli/target/ofe.jar"
+          cd "$RUNNER_TEMP/off-conformance/off-conformance-${OFF_CONFORMANCE_VERSION}"
+          uv run --locked off-conformance run \
+            --adapter "java -jar $jar conformance" \
+            --class core-issuer \
+            --report-dir "$GITHUB_WORKSPACE/conformance-reports"
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo "### off-conformance ${OFF_CONFORMANCE_VERSION} (core-issuer)"
+            echo
+            echo '```'
+            head -n 5 conformance-reports/report-core-issuer.txt 2>/dev/null || echo "no report written"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the conformance reports (JSON, JUnit, text)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: off-conformance-reports
+          path: conformance-reports/
+          if-no-files-found: warn
+          retention-days: 30
