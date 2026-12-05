@@ -16,6 +16,8 @@ The test environment runs two services from the same image: `ofe` (`ofe serve`, 
 
 Server provisioning: none.
 
+`staging` and `production` are not added to `.factory/delivery.json` in this project (no PROJ-4 or PROJ-5 here, see "Deviations").
+
 ## 2. Orchestration tier
 
 - **Tier:** `compose` (required by the schema; only the CI test environment uses it).
@@ -30,15 +32,21 @@ No environment runs on the factory server, so no capacity calculation is needed.
 
 | Type | Name (proposed) | Content | Backup |
 |---|---|---|---|
-| volume | `ofe-data` | issued reports, evidence (content-addressed) | yes: evidence must stay retrievable at its `href` as long as reports refer to it |
-| volume or secret mount | `ofe-keys` | signing keys and the JWKS history (current and previous public keys with `kid`) | yes, encrypted: losing the history breaks verification of earlier reports |
-| volume | `ofe-jobs` | downloads and per-job check inputs and outputs, shared with the runner | no: temporary, deleted at the end of each job |
+| volume | `ofe-data` | data directory: issued reports, evidence (content-addressed) | yes: evidence must stay retrievable at its `href` as long as reports refer to it |
+| secret mount (file) | `ofe-signing-key` | the current private signing key, one private JWK; its path is `OFE_SIGNING_KEY_FILE` (PROJ-5) | yes, in the deployment's secret store, which is the source of the mounted file; never as a plain volume backup |
+| volume (file) | `ofe-keys` | key directory: the key history file with the previous **public** keys (`OFE_KEY_HISTORY_FILE`, PROJ-5); not secret | yes: losing the history drops earlier keys from the JWKS and breaks verification of earlier reports; a configured but missing history file stops the OFE from starting |
+| volume | `ofe-jobs` | job directory: downloads and per-job check inputs and outputs, shared with the runner; also holds the runner's Unix socket | no: temporary, deleted at the end of each job |
+| directory (read-only) | `ofe-plugins` | optional plug-in directory with third-party check JARs (PROJ-6) | no: provided by the deployment from its own source (image or release artifacts), not written by the OFE |
 | memory | – | job queue and finished jobs (24 h) | no: lost on restart, clients resubmit |
+| memory | – | cached gateway JWKS (PROJ-3, PROJ-13) and a short cache of health results (a few seconds) | no: rebuilt after a restart |
 
 - **Retention:**
   - downloaded snapshots and job directories are deleted when the job ends (also on failure and timeout);
   - finished jobs stay retrievable for 24 h by default (configurable);
   - reports and evidence are kept until an operator deletes them.
+- **Backup:** not applicable here (`backup.enabled: false`); the combined deployment backs up the state marked "yes" above.
+- **Restore test:** not applicable here; owned by the combined deployment.
+- **Restic repository:** not applicable here; owned by the combined deployment.
 - **PITR:** not applicable (no database).
 - **Offline copy of `RESTIC_PASSWORD`:** not applicable here; the combined deployment names it.
 - **Staging data:** not applicable here.
@@ -56,6 +64,16 @@ Endpoints: `/livez`, `/readyz`, `/health` (only with `Authorization: Bearer $HEA
 | `ofc` | no | only with publishing configured: the OFC publish endpoint is reachable (jobs still finish, publishing is retried) |
 
 Components that are not configured are not listed in `/health`. `/readyz` fails only on `signing-key`, `storage` and `runner`. The runner has no network; its liveness and readiness are answered over the Unix socket (details in PROJ-14).
+
+**Dependencies that are not health components**, each with the reason:
+
+| Dependency | Why it is not checked |
+|---|---|
+| download targets (snapshot URLs, PROJ-12) | supplied per job by the client and different for every order; there is no fixed target to probe. A failed or blocked download fails only that job, with a clear error in the job status |
+| plug-in directory (PROJ-6) | checked once at startup: a configured but missing directory stops the OFE, so a running OFE always has it |
+| key history file (PROJ-5) | checked once at startup like the plug-in directory; the loaded keys are covered by `signing-key` |
+| Maven Central, GitHub Releases, GHCR | release-time targets of PROJ-16, not used by a running OFE |
+| Infisical or another secret store | the OFE never talks to a secret store; it reads mounted files (PROJ-5) |
 
 ## 5. Observability and watchdog
 
@@ -76,11 +94,13 @@ No Infisical project in this project: nothing runs here. The secrets below are t
 
 | Name | Purpose |
 |---|---|
-| `OFE_SIGNING_KEY` (or the key directory as a secret mount) | ES256 private key(s) of the issuer identity |
+| signing key file (path in `OFE_SIGNING_KEY_FILE`) | ES256 private key of the issuer identity as a private JWK, provided by the deployment as a mounted file (mode `0600`); the OFE never reads keys from environment variables (PROJ-5) |
 | `HEALTH_TOKEN` | access to `/health` |
 | `OFE_OFC_PUBLISH_TOKEN` | only with publishing (PROJ-17): credential of the OFE at the gateway/OFC; may become OIDC client credentials |
 
-Configuration, not secret: issuer identity (HTTPS URI), report id base, validity settings, gateway issuer, audience and JWKS URL, private-host allowlist for downloads, `checks.runner`, data, key and job directories.
+Configuration, not secret: configuration file (`OFE_CONFIG`), issuer identity (`OFE_ISSUER`, HTTPS URI), report id base (`OFE_REPORT_ID_BASE`), operator (`OFE_OPERATOR`), validity (`OFE_VALID_FOR`), key history file (`OFE_KEY_HISTORY_FILE`), gateway issuer, audience and JWKS URL, private-host allowlist for downloads, `checks.runner`, data, key, job and plug-in directories.
+
+**Dependency on Infisical:** none in this project. The combined deployment decides how it provides the files and variables above.
 
 Release secrets (PROJ-16) as **GitHub environment secrets** of the environment `release` (required reviewer: the maintainer, tags `v*` only), the same set as off-core:
 
@@ -89,11 +109,12 @@ Release secrets (PROJ-16) as **GitHub environment secrets** of the environment `
 | `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_TOKEN` | `release` | Central Portal user token |
 | `GPG_PRIVATE_KEY`, `GPG_PASSPHRASE` | `release` | signing the Maven artifacts with the OFF release signing subkey (offline primary key: see off-core `docs/operations.md`, section 3) |
 
-The image is pushed to GHCR with the workflow's `GITHUB_TOKEN`. Test keys in fixtures are generated, committed only as clearly marked test keys, and never secrets.
+The image is pushed to GHCR with the workflow's `GITHUB_TOKEN`. Test keys and test tokens are generated at test time (in tests, or at container start in the test environment) and never committed: the secret scan in `factory-verify` and CI blocks private keys, JWS and tokens in the repository.
 
 ## 7. Feature flags
 
 - **OpenFeature + flagd:** not set up (`flags.enabled: false`). Optional behaviour (HTTP service, runner mode, metrics, publishing) is configuration, not feature flags.
+- **File:** not applicable (no `flags/flags.json`).
 
 ## 8. Additional requirements
 
@@ -102,6 +123,9 @@ The image is pushed to GHCR with the workflow's `GITHUB_TOKEN`. Test keys in fix
 | Data protection (GDPR): snapshots may contain personal data | processed locally in a per-job directory, deleted at the end of the job; no record contents in logs or error messages; the OFE adds no personal data to evidence or record details on its own initiative; each check decides what evidence it emits (Section 13) |
 | Untrusted data and third-party checks (Section 13) | all checks run in the check runner (`network_mode: none`, no secrets, read-only root filesystem, time and resource limits) when serving HTTP; parsers hardened; first-party checks free of network APIs by build rules |
 | Downloads (Section 13 network controls) | HTTPS only, no URL credentials, private and loopback addresses blocked unless allowlisted, size and time limits, binding verified before any check runs |
+| Signing key protection (Sections 6.1, 8.1) | private key only as a mounted file with mode `0600`, never in images, the repository, environment variables or any output; startup refuses unsafe key states (PROJ-5) |
+| Authentication | no login in the OFE; gateway-signed JWT verified by the OFE; without a configured gateway the job API binds to loopback only; JWKS, OpenAPI, evidence and the health endpoints are public, `/health` details only with `HEALTH_TOKEN` |
+| No secrets in logs and reports (Section 6.4) | no record contents, tokens, key material or URL query strings in logs, errors or exception messages; no URL credentials or expiring tokens in reports |
 | Availability target, data location | none of our own; decided by the combined deployment |
 | Retention | as in section 3 |
 
@@ -114,12 +138,15 @@ The image is pushed to GHCR with the workflow's `GITHUB_TOKEN`. Test keys in fix
 | State and backup | `state: []`, backup disabled, although the application has state | nothing runs here; the state to back up is documented in section 3 for the deployment project | 2026-12-05 |
 | Health check order | PROJ-3 after PROJ-13 and PROJ-14 | its critical components (signing key, storage, runner) only exist then; PROJ-2 brings the minimal endpoints CI needs | 2026-12-05 |
 | Authentication | no login in the app; gateway-signed JWT | auth, OIDC and roles live in a shared gateway of the combined deployment | 2026-12-05 |
+| Secrets | no Infisical project; secret names only, values provided by the combined deployment | nothing runs here; the OFE reads mounted files and environment variables and never talks to a secret store | 2026-12-05 |
+| Observability and watchdog | `observability.enabled: false`, `watchdog.provider: none` | no host and no environment here; the application side (JSON logs, `/metrics`) is PROJ-15, collection and heartbeats belong to the combined deployment | 2026-12-05 |
+| `/health` components | only configured components appear in `/health`, although `health.components` lists all five | `runner`, `gateway-jwks` and `ofc` exist only in some configurations; listing them as down when they are not used would be wrong | 2026-12-05 |
 
 ## 10. Runbooks
 
 - **Release (PROJ-16):** tag `v*` → approval on the GitHub environment `release` → Maven Central bundle, runnable JAR on GitHub Releases, image on GHCR. Details come with PROJ-16.
 - **Key rotation:** `ofe keys rotate` creates a new `kid`, keeps the previous public key in the JWKS for verification; policy owners copy the new key into their trust policies after checking it out of band (the JWKS is not trust).
-- **Deploy, rollback, restore, incident:** in the combined deployment project.
+- **Deploy, rollback, restore, recovery on a new host, incident:** in the combined deployment project.
 
 ## 11. One-time steps (human)
 
@@ -128,3 +155,19 @@ The image is pushed to GHCR with the workflow's `GITHUB_TOKEN`. Test keys in fix
 - [ ] Dependabot alerts and security updates on (Settings → Code security)
 - [ ] Private vulnerability reporting on (Settings → Code security)
 - [ ] For PROJ-16: GitHub environment `release` (required reviewer: you, tags `v*` only) with the release secrets of section 6
+
+## 12. Check by the factory
+
+**Date:** 2026-12-05 · **Spec:** PROJ-1 (conventions check) · **Basis:** Software Factory operations conventions, `docs/briefing.md`, `docs/PRD.md`, `docs/stack.md`, the skeleton, the specs PROJ-2 to PROJ-6, `.factory/delivery.json`, `.factory/setup.json`, `.github/`.
+
+**Result:** gaps found and closed in this document. No contradiction with tier `compose` or with "this project deploys nothing", so no decision was needed from the project owner. `.factory/delivery.json` is unchanged and valid against the schema of factory-pipelines v0.3.1 (`delivery-config` green). The repository contained only the skeleton (no application code beyond `OffEngineInfo`), so state, dependencies and secrets were derived from the briefing, the PRD, the stack and the specs. The secret scan (gitleaks) found no secrets in the history.
+
+| Checked item | Finding | Action |
+|---|---|---|
+| State | data, key and job directories and the in-memory job store were listed; the key layout did not match PROJ-5 (private key file and public key history are separate files), and the plug-in directory (PROJ-6) and the in-memory caches (gateway JWKS, health results) were missing | section 3: key state split into signing key (secret mount) and key history (volume), plug-in directory and caches added, each with its backup decision; `state: []` stays, reason in section 9 |
+| Dependencies | runner socket, gateway JWKS and OFC are health components; download targets had no entry | section 4: table of dependencies that are not health components, each with a reason (download targets, plug-in directory, key history, release targets, secret store) |
+| Requirements | data protection, sandboxing and download controls were mapped; key protection, authentication and "no secrets in logs and reports" were not | section 8: three rows added |
+| Tier | `compose` fits the CI test environment (two services from one image); nothing is deployed from this project | none |
+| Secrets | `OFE_SIGNING_KEY` contradicted PROJ-5 (keys never in environment variables, mounted file only); committing marked test keys contradicted the secret scan | section 6: signing key as a mounted file (`OFE_SIGNING_KEY_FILE`), configuration variables of PROJ-5 named, test keys generated at test time and never committed; no Infisical (section 9) |
+| Template sections | sections 3 (backup, restore test, restic repository), 6 (dependency on Infisical), 7 (file) and 10 (recovery on a new host) had no entry; observability, watchdog, secrets and the conditional `/health` components were not listed as deviations | entries marked as not applicable with a reason; three deviations added to section 9 |
+| `delivery.json` ↔ this document | consistent: `health.components`, `state`, `backup`, `observability`, `watchdog` and `flags` match the decisions here. `$schema` points to the moving tag `v0`, the check `delivery-config` to `v0.3.1`; both resolve to the same schema today | none (`$schema` is only an editor hint; the check is the binding one) |

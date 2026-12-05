@@ -6,7 +6,7 @@ Next free ID: PROJ-18
 
 | ID | Feature | Type | Status | Folder |
 |----|---------|------|--------|--------|
-| PROJ-1 | Conventions check | Platform | Planned | [PROJ-1-conventions-check](PROJ-1-conventions-check/) |
+| PROJ-1 | Conventions check | Platform | In Review | [PROJ-1-conventions-check](PROJ-1-conventions-check/) |
 | PROJ-2 | CI and test environment (Java 21/25, image, OFE + runner in compose, minimal `serve`) | Platform | Planned | [PROJ-2-ci-test](PROJ-2-ci-test/) |
 | PROJ-3 | Health check (`signing-key`, `storage`, `runner`, `gateway-jwks`, `ofc`) | Platform | Planned | [PROJ-3-health-check](PROJ-3-health-check/) |
 | PROJ-4 | Snapshot binding: manifest format v1, `bind`, `verify-binding` (incl. `--from-report`, `--from-request`, `--decision`) | Product | Planned | [PROJ-4-snapshot-binding](PROJ-4-snapshot-binding/) |
