@@ -3,8 +3,19 @@ name: delivery
 
 on:
   pull_request:
+    # Skipped when a change touches only documentation or specs (every changed file matches).
+    # The required checks (verify-commits, gitleaks) run in their own workflows and are not filtered.
+    paths-ignore:
+      - "docs/**"
+      - "features/**"
+      - "*.md"
   push:
     branches: [main]
+    # Same filter for pushes to main.
+    paths-ignore:
+      - "docs/**"
+      - "features/**"
+      - "*.md"
   workflow_dispatch:
     inputs:
       action:
