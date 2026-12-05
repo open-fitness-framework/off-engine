@@ -75,3 +75,13 @@ Yes, a minimal HTTP service: the pipeline's test environment needs `/livez`, `/r
 - **E2E switched on by `BASE_URL`** | **Alternative:** a separate Maven profile named in the command | **Trade-off:** implicit, but the pipeline sets `BASE_URL` anyway and a local `verify` never tries to reach a server (2026-12-05)
 - **No test signing key yet** | **Alternative:** generate an unused key at container start now | **Trade-off:** one more step for PROJ-5, but no dead configuration that nothing reads (2026-12-05)
 - **Runner skeleton in `off-engine-core`** | **Alternative:** in the CLI module | **Trade-off:** follows the package plan in `docs/stack.md` (`runner` in core); PROJ-14 replaces the ping with the real protocol (2026-12-05)
+
+## Implementation
+
+- **Built as planned:** `ci.yml` (Java 21/25, three gates plus a summary table, JaCoCo artifact), the delivery triggers, `dependabot.yml`, the two-stage `Dockerfile`, `.dockerignore`, `deploy/compose.test.yml`, `ofe serve` / `ofe runner` / `ofe version`, the first `openapi.yaml`, and the E2E tests `HealthE2EIT` and `OpenApiE2EIT`.
+- **Runner health in the test environment (addition):** `ofe runner --ping` asks the runner over its socket. The compose file uses it as the runner's health check, and `ofe` starts only when the runner is healthy. So a green test environment also shows that the runner listens on the shared job volume, although it has no network.
+- **E2E validates bodies too:** besides validating `/openapi.json` against the official OpenAPI 3.1 schema (stored as `off-engine-e2e/src/test/resources/openapi/oas-3.1-schema-2022-10-07.json`, Apache 2.0, from the OpenAPI Initiative), the tests check the `/livez` and `/readyz` bodies against the `Status` schema of the served document.
+- **Base images pinned by digest** (`eclipse-temurin:21-jdk-noble`, `eclipse-temurin:21-jre-noble`), so Dependabot proposes each new image as a PR. `python3` comes from Ubuntu and is not pinned to a package version (hadolint rule DL3008 switched off for that line, with the reason in the `Dockerfile`).
+- **Dependency convergence:** Javalin's Jetty brings two versions of `jakarta.annotation-api`; the parent POM now pins 2.1.1.
+- **Coverage gates:** `off-engine-core` 90 % line / 85 % branch (stack target), `off-engine-server` 85 % / 80 %, `off-engine-cli` 60 % / 50 % (the blocking `serve` loop is tested end to end, not in unit tests).
+- **Checked locally on Java 25** (Temurin 25.0.5) as well as Java 21: `./mvnw -B verify` green on both.
