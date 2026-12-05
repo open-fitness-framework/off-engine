@@ -1,0 +1,62 @@
+# syntax=docker/dockerfile:1
+# Image of the OFF Engine (OFE): one image for `ofe serve` (default), `ofe runner` and every CLI command.
+
+# --- Stage 1: build the runnable JAR (off-engine-cli/target/ofe.jar) from source ---
+FROM eclipse-temurin:21-jdk-noble@sha256:43151467884a80872f6b3683c08969a8d07188ce3d0c357da52bb7e931c350c1 AS build
+WORKDIR /src
+COPY .mvn/ .mvn/
+COPY mvnw pom.xml LICENSE ./
+COPY off-engine-spi/ off-engine-spi/
+COPY off-engine-core/ off-engine-core/
+COPY off-engine-checks/ off-engine-checks/
+COPY off-engine-server/ off-engine-server/
+COPY off-engine-cli/ off-engine-cli/
+COPY off-engine-e2e/pom.xml off-engine-e2e/pom.xml
+# Tests and quality gates run in CI (ci.yml, the delivery checks); here only the JAR is built.
+RUN --mount=type=cache,target=/root/.m2 \
+    ./mvnw -B -q -pl off-engine-cli -am -DskipTests package
+
+# --- Stage 2: runtime: Temurin 21 JRE + Python 3 (external checks), non-root ---
+FROM eclipse-temurin:21-jre-noble@sha256:d8c4be3c3bfbb003cf84ce7ad32dd73533cee8f21bd8a0a1f9a38eaddcdfd443
+
+ARG GIT_COMMIT=unknown
+ARG APP_VERSION=0.0.0
+
+LABEL org.opencontainers.image.title="off-engine" \
+      org.opencontainers.image.description="OFF Engine (OFE): snapshot binding, fitness checks and signed fitness reports" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.source="https://github.com/open-fitness-framework/off-engine" \
+      org.opencontainers.image.revision="${GIT_COMMIT}" \
+      org.opencontainers.image.version="${APP_VERSION}"
+
+# python3 runs external checks (reference check: Python >= 3.12, the noble package is 3.12).
+# Not pinned to a package version: Ubuntu removes superseded versions, which would break the build;
+# the base image tag is kept current by Dependabot and the image is scanned in CI.
+# hadolint ignore=DL3008
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd --system --gid 10001 ofe \
+    && useradd --system --uid 10001 --gid ofe --home-dir /var/lib/ofe --shell /usr/sbin/nologin ofe \
+    && mkdir -p /opt/ofe /var/lib/ofe/data /var/lib/ofe/jobs \
+    && chown -R ofe:ofe /var/lib/ofe
+
+COPY --from=build /src/off-engine-cli/target/ofe.jar /opt/ofe/ofe.jar
+COPY --chmod=0755 <<'SCRIPT' /usr/local/bin/ofe
+#!/bin/sh
+# shellcheck disable=SC2086
+exec java ${JAVA_OPTS:-} -jar /opt/ofe/ofe.jar "$@"
+SCRIPT
+
+ENV GIT_COMMIT=${GIT_COMMIT} \
+    APP_VERSION=${APP_VERSION} \
+    PORT=8080 \
+    OFE_DATA_DIR=/var/lib/ofe/data \
+    OFE_JOB_DIR=/var/lib/ofe/jobs \
+    JAVA_OPTS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
+
+USER 10001:10001
+WORKDIR /var/lib/ofe
+EXPOSE 8080
+CMD ["ofe", "serve"]
