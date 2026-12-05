@@ -1,6 +1,9 @@
 package org.openfitnessframework.off.engine.config;
 
-/** The settings of the configuration (issuer, keys, checks) with their names in each source. */
+/**
+ * The settings of the configuration (issuer, keys, checks, artifacts) with their names in each
+ * source.
+ */
 public enum ConfigKey {
   /** The issuer identity, an HTTPS URI. */
   ISSUER("issuer", "OFE_ISSUER", "--issuer", false),
@@ -19,7 +22,19 @@ public enum ConfigKey {
   /** The largest number of checks running at the same time; default the number of CPU cores. */
   CHECK_PARALLELISM("checkParallelism", "OFE_CHECK_PARALLELISM", "--check-parallelism", false),
   /** The deadline of one check, an ISO 8601 duration; default 10 minutes. */
-  CHECK_TIMEOUT("checkTimeout", "OFE_CHECK_TIMEOUT", "--check-timeout", false);
+  CHECK_TIMEOUT("checkTimeout", "OFE_CHECK_TIMEOUT", "--check-timeout", false),
+  /**
+   * The local directories profiles are resolved from (PROJ-7), index or content-addressed; none by
+   * default. Several directories are separated by the platform path separator ({@code :} on Unix);
+   * in the YAML file a list or one string.
+   */
+  ARTIFACT_DIRECTORIES("artifactDirectories", "OFE_ARTIFACT_DIRS", "--artifact-dir", true),
+  /** The check configuration file of the instance (PROJ-7); none by default. */
+  CHECK_CONFIGURATION(
+      "checkConfiguration", "OFE_CHECK_CONFIGURATION_FILE", "--check-configuration", true);
+
+  /** The separator of several paths in one value: the platform path separator. */
+  public static final String PATH_LIST_SEPARATOR = java.io.File.pathSeparator;
 
   /** Environment variable with the path of the YAML configuration file. */
   public static final String ENV_CONFIG = "OFE_CONFIG";
@@ -70,10 +85,20 @@ public enum ConfigKey {
    * Whether the value is a file path (relative paths in the YAML file are resolved against its
    * folder).
    *
-   * @return {@code true} for {@link #SIGNING_KEY}, {@link #KEY_HISTORY} and {@link
-   *     #PLUGIN_DIRECTORY}
+   * @return {@code true} for {@link #SIGNING_KEY}, {@link #KEY_HISTORY}, {@link #PLUGIN_DIRECTORY},
+   *     {@link #ARTIFACT_DIRECTORIES} and {@link #CHECK_CONFIGURATION}
    */
   public boolean isPath() {
     return path;
+  }
+
+  /**
+   * Whether the value is a list of paths, separated by {@link #PATH_LIST_SEPARATOR} (in the YAML
+   * file also a list).
+   *
+   * @return {@code true} for {@link #ARTIFACT_DIRECTORIES}
+   */
+  public boolean isList() {
+    return this == ARTIFACT_DIRECTORIES;
   }
 }

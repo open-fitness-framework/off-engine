@@ -15,9 +15,12 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.ViolationCode;
 import org.openfitnessframework.off.core.canon.Digests;
+import org.openfitnessframework.off.core.model.ArtifactRef;
 import org.openfitnessframework.off.core.model.AssetBinding;
 import org.openfitnessframework.off.core.model.Digest;
 import org.openfitnessframework.off.core.model.DigestKind;
+import org.openfitnessframework.off.core.model.FitnessProfile;
+import org.openfitnessframework.off.core.produce.IssuedReport;
 import org.openfitnessframework.off.core.value.Uris;
 import org.openfitnessframework.off.engine.binding.BindResult;
 import org.openfitnessframework.off.engine.binding.BindingCode;
@@ -34,27 +37,136 @@ import org.openfitnessframework.off.engine.binding.internal.SnapshotScanner;
 import org.openfitnessframework.off.engine.binding.internal.SnapshotScanner.LocalFile;
 import org.openfitnessframework.off.engine.binding.internal.SnapshotScanner.Problem;
 import org.openfitnessframework.off.engine.binding.internal.Utf8Order;
+import org.openfitnessframework.off.engine.order.Order;
+import org.openfitnessframework.off.engine.order.OrderFormat;
+import org.openfitnessframework.off.engine.report.AssessmentSetup;
+import org.openfitnessframework.off.engine.report.MethodDocument;
+import org.openfitnessframework.off.engine.report.internal.Assessor;
 
 /**
  * The engine API of the OFF Engine. Adapters (CLI, HTTP) only translate between their protocol and
  * these methods.
  *
  * <p>Input problems are returned as {@link EngineValidation}, never thrown; codes are off-core's
- * violation codes and {@link BindingCode}. Instances are immutable and thread-safe.
+ * violation codes, {@link BindingCode} and {@link OfeCode}. Instances are immutable and
+ * thread-safe.
  *
  * @see <a href="https://github.com/open-fitness-framework/off-specification">OFF 0.3</a>
  */
 public final class OffEngine {
 
-  private OffEngine() {}
+  private final @Nullable Assessor assessor;
+
+  private OffEngine(@Nullable AssessmentSetup setup) {
+    this.assessor = setup == null ? null : new Assessor(this, setup);
+  }
 
   /**
-   * Creates an engine.
+   * Creates an engine that binds and verifies bindings, but cannot assess.
    *
    * @return the engine
    */
   public static OffEngine create() {
-    return new OffEngine();
+    return new OffEngine(null);
+  }
+
+  /**
+   * Creates an engine that can also assess orders, with everything loaded and checked at startup.
+   *
+   * @param setup the registry, execution settings, issuer, signing key, check configuration,
+   *     artifact directories, clock, id generator and work directory
+   * @return the engine
+   */
+  public static OffEngine create(AssessmentSetup setup) {
+    return new OffEngine(Objects.requireNonNull(setup, "setup"));
+  }
+
+  /**
+   * Returns the order format v1 artifact (JSON Schema 2020-12) and its {@code ArtifactRef}.
+   *
+   * @return the artifact
+   */
+  public OrderFormat orderFormat() {
+    return OrderFormat.v1();
+  }
+
+  /**
+   * Returns the OFE's method artifact v1, named by every report as {@code assessment.method}.
+   *
+   * @return the artifact
+   */
+  public MethodDocument method() {
+    return MethodDocument.v1();
+  }
+
+  /**
+   * Pins a profile file: its {@code id} and the SHA-256 of its exact bytes. Used when a profile is
+   * given only as a file.
+   *
+   * <p>Violation codes (input {@code profile}): the codes of off-core's strict profile reader (e.g.
+   * {@code JSON_SYNTAX}, {@code MISSING_MEMBER}, {@code UNSUPPORTED_EXTENSION}).
+   *
+   * @param profile the profile bytes
+   * @return the reference, or the violations of the profile
+   * @see <a href="https://github.com/open-fitness-framework/off-specification">OFF 0.3 §4.3,
+   *     §5.1</a>
+   */
+  public EngineValidation<ArtifactRef> profileRef(byte[] profile) {
+    Objects.requireNonNull(profile, "profile");
+    byte[] bytes = profile.clone();
+    return EngineValidation.of(FitnessProfile.read(bytes), EngineViolation.PROFILE)
+        .map(p -> new ArtifactRef(p.id(), Digests.sha256(bytes)));
+  }
+
+  /**
+   * Assesses an order: see {@link #assess(Order, byte[])} without a profile file.
+   *
+   * @param order the order
+   * @return the issued report, or the violations of the order
+   * @throws IllegalStateException if this engine was created without a setup, or if the report
+   *     cannot be built, validated, signed or verified
+   */
+  public EngineValidation<IssuedReport> assess(Order order) {
+    return assess(order, null);
+  }
+
+  /**
+   * Assesses an order and returns the signed report (OFF 0.3 §6).
+   *
+   * <p>Everything that can reject the order happens before any check runs, in this order: {@code
+   * corrects} ({@code INVALID_CORRECTS}); the profile, resolved only from {@code profileFile} and
+   * the artifact directories and checked by digest ({@code ARTIFACT_NOT_FOUND}, {@code
+   * DIGEST_MISMATCH}, {@code RESOURCE_LIMIT}, {@code PROFILE_ID_MISMATCH}, off-core's profile codes
+   * such as {@code UNSUPPORTED_EXTENSION}); the snapshot, verified against its binding ({@code
+   * BINDING_MISMATCH} per changed, added or removed path, or the codes of {@link #verifyBinding})
+   * or bound ({@link #bind}); the statements (codes of the execution API such as {@code
+   * SCHEMA_VIOLATION}, {@code INVALID_LOCAL_ID}, {@code DUPLICATE_LOCAL_ID}, with pointers into the
+   * order or the profile). Then every statement runs (one record per statement, in order; record id
+   * = requirement id, definition and parameters copied verbatim; the {@code condition} is never
+   * read; a definition without a registered check gives an {@code earl:untested} test record with
+   * {@code NO_CHECK}). The report body is built (method, tools, configuration, issuer, ids and
+   * validity), each check's definition plug-in runs once on the final report context (a rejected
+   * record is replaced with {@code CHECK_OUTPUT_INVALID}), the body is validated completely, signed
+   * and the JWS verified with the public key of the signing key.
+   *
+   * @param order the order
+   * @param profileFile the bytes of a profile file, asked before the artifact directories, or
+   *     {@code null}
+   * @return the issued report (JWS bytes, credential, {@code ArtifactRef}), or the violations of
+   *     the order; then no check ran and nothing was signed
+   * @throws IllegalStateException if this engine was created without a setup, or if the report
+   *     cannot be built, validated, signed or verified (nothing is returned then)
+   * @throws java.io.UncheckedIOException if the work directory cannot be created
+   * @see <a href="https://github.com/open-fitness-framework/off-specification">OFF 0.3 §5.2, §6,
+   *     §8.1, §10.2</a>
+   */
+  public EngineValidation<IssuedReport> assess(Order order, byte @Nullable [] profileFile) {
+    Objects.requireNonNull(order, "order");
+    if (assessor == null) {
+      throw new IllegalStateException(
+          "this engine cannot assess; create it with OffEngine.create(AssessmentSetup)");
+    }
+    return assessor.assess(order, profileFile);
   }
 
   /**

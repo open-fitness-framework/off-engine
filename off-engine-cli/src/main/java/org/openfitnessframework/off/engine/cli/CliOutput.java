@@ -59,6 +59,8 @@ final class CliOutput {
       case EngineViolation.REPORT -> "--from-report";
       case EngineViolation.REQUEST -> "--from-request";
       case EngineViolation.DECISION -> "--decision";
+      case EngineViolation.ORDER -> "order";
+      case EngineViolation.PROFILE -> "profile";
       default -> input;
     };
   }

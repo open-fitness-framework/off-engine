@@ -4,3 +4,4 @@ mvnw text eol=lf
 # PROJ-4: pinned artifacts and binding fixtures keep their exact bytes on every checkout
 off-engine-core/src/main/resources/artifacts/** -text
 off-engine-core/src/test/resources/binding/** -text
+off-engine-core/src/test/resources/assess/** -text

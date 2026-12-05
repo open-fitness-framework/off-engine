@@ -17,7 +17,7 @@ import org.openfitnessframework.off.engine.binding.BindingCode;
  * @param code the violation code, {@code UPPER_SNAKE_CASE}
  * @param input which input the violation concerns: {@value #ASSET_ID}, {@value #REPRESENTATION_ID},
  *     {@value #SNAPSHOT_ID}, {@value #SNAPSHOT}, {@value #MANIFEST}, {@value #BINDING}, {@value
- *     #REPORT}, {@value #REQUEST} or {@value #DECISION}
+ *     #REPORT}, {@value #REQUEST}, {@value #DECISION}, {@value #ORDER} or {@value #PROFILE}
  * @param location where in the input: a JSON Pointer (RFC 6901) for JSON inputs, the path relative
  *     to the snapshot root ({@code /}-separated) for {@value #SNAPSHOT} entries, {@code ""} for the
  *     input as a whole
@@ -52,6 +52,12 @@ public record EngineViolation(String code, String input, String location, String
   /** Input: a fitness decision. */
   public static final String DECISION = "decision";
 
+  /** Input: an assessment order (PROJ-7). */
+  public static final String ORDER = "order";
+
+  /** Input: the fitness profile an order names. */
+  public static final String PROFILE = "profile";
+
   /** Creates a violation; all components are required. */
   public EngineViolation {
     Objects.requireNonNull(code, "code");
@@ -71,6 +77,19 @@ public record EngineViolation(String code, String input, String location, String
    */
   public static EngineViolation of(
       BindingCode code, String input, String location, String message) {
+    return new EngineViolation(code.name(), input, location, message);
+  }
+
+  /**
+   * Creates a violation with a code of the engine.
+   *
+   * @param code the code
+   * @param input the input it concerns
+   * @param location the location in the input
+   * @param message English description
+   * @return the violation
+   */
+  public static EngineViolation of(OfeCode code, String input, String location, String message) {
     return new EngineViolation(code.name(), input, location, message);
   }
 

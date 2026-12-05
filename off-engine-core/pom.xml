@@ -67,6 +67,17 @@
   </dependencies>
 
   <build>
+    <resources>
+      <resource>
+        <filtering>false</filtering>
+        <directory>src/main/resources</directory>
+      </resource>
+      <!-- the engine version for assessment.tools (PROJ-7) -->
+      <resource>
+        <filtering>true</filtering>
+        <directory>src/main/resources-filtered</directory>
+      </resource>
+    </resources>
     <plugins>
       <!--
         Test JAR for the CLI tests: binding test data (PROJ-4) and the check fixtures (test

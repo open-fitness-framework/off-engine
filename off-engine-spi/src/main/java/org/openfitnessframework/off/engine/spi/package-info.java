@@ -9,14 +9,15 @@
  * <h2>Rules for a check</h2>
  *
  * <ul>
- *   <li>A check declares its own {@link org.openfitnessframework.off.engine.spi.Check#id() id},
- *       {@link org.openfitnessframework.off.engine.spi.Check#version() version} and a non-empty set
- *       of exact definition {@code ArtifactRef}s (id and digest). For each of them it supplies the
- *       bytes of the {@code AssertionDefinition} document, usually a resource in its own JAR; the
- *       OFE verifies them against the digest at startup ({@code DEFINITION_NOT_FOUND}, {@code
- *       DEFINITION_DIGEST_MISMATCH}, {@code DEFINITION_INVALID}). Two checks for the same {@code
- *       ArtifactRef}, or a check listed twice, stop startup ({@code DUPLICATE_CHECK}); an
- *       unreadable JAR stops it as well ({@code PLUGIN_LOAD_FAILED}).
+ *   <li>A check declares its own {@link org.openfitnessframework.off.engine.spi.Check#id() id} (an
+ *       absolute URI, reported as a tool of the assessment; any other id stops startup with {@code
+ *       INVALID_CHECK}), {@link org.openfitnessframework.off.engine.spi.Check#version() version}
+ *       and a non-empty set of exact definition {@code ArtifactRef}s (id and digest). For each of
+ *       them it supplies the bytes of the {@code AssertionDefinition} document, usually a resource
+ *       in its own JAR; the OFE verifies them against the digest at startup ({@code
+ *       DEFINITION_NOT_FOUND}, {@code DEFINITION_DIGEST_MISMATCH}, {@code DEFINITION_INVALID}). Two
+ *       checks for the same {@code ArtifactRef}, or a check listed twice, stop startup ({@code
+ *       DUPLICATE_CHECK}); an unreadable JAR stops it as well ({@code PLUGIN_LOAD_FAILED}).
  *   <li>A statement is matched to a check only by an exact {@code ArtifactRef}. Another digest of
  *       the same definition id, or a similar name, has no check.
  *   <li>{@link org.openfitnessframework.off.engine.spi.Check#execute(CheckContext) execute}

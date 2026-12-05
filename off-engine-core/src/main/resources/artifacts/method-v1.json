@@ -1,0 +1,32 @@
+{
+  "id": "https://open-fitness-framework.org/ofe/method/v1",
+  "version": "1",
+  "name": "OFF Engine automatic assessment method v1",
+  "description": "How the OFF Engine (OFE) turns an order into the records of a fitness report. The OFE produces evidence and never decides fitness; it never reads the condition of a requirement.",
+  "manifestFormat": {
+    "id": "https://open-fitness-framework.org/ofe/manifest-format/v1",
+    "digest": {
+      "algorithm": "sha-256",
+      "value": "e06fd8abed1dbba20e889b169835cc461ad84b10e09428378747d0db00428434"
+    }
+  },
+  "snapshot": [
+    "Before any check runs, a given asset binding is verified against the data: a content binding by the SHA-256 of the file bytes, a manifest binding by the SHA-256 of the manifest (format manifestFormat) rebuilt from the directory, or, with the bound manifest, file by file. A mismatch rejects the order; no check runs and nothing is signed.",
+    "Without a binding, the OFE binds the data itself from assetId, representationId and snapshotId and uses that binding as the report subject.",
+    "Checks read the snapshot only; a directory snapshot exposes exactly the files of its manifest."
+  ],
+  "execution": [
+    "Statements come from the requirements of a fitness profile (record id = requirement id, definition and parameters copied verbatim from the statement) or from an explicit list of statements in the order; the report has exactly one record per statement, in statement order.",
+    "A statement is executed by the registered check whose definition reference equals the statement's definition exactly (id and digest). Definition documents are taken only from the registered checks.",
+    "Parameters are validated against the parameterSchema of the definition before any check runs; any violation rejects the order.",
+    "Every result is validated with the generic record checks of the definition (kind, parameterSchema, value type, unit, range, required details) and, on the final report, with the definition plug-in the check supplies.",
+    "Each check receives only its own entry of the pinned check configuration of the OFE instance (assessment.configuration)."
+  ],
+  "failureSemantics": [
+    "NO_CHECK: no check is registered for the definition; the record is earl:untested (test) or executionStatus notExecuted (measurement).",
+    "CHECK_FAILED: the check threw or returned no result; the record is earl:cantTell with reason EXECUTION_ERROR (test) or executionStatus error (measurement).",
+    "CHECK_TIMEOUT: the check did not finish before its deadline; the record is written as for CHECK_FAILED and a late result is ignored.",
+    "CHECK_OUTPUT_INVALID: the result had the wrong kind, failed the generic record checks, referenced an invalid evidence file or was rejected by the definition plug-in; the record is written as for CHECK_FAILED with the violation codes and none of the check's output is kept.",
+    "earl:failed is never written in place of a result."
+  ]
+}

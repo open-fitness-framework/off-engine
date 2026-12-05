@@ -1,6 +1,8 @@
 package org.openfitnessframework.off.engine.cli;
 
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.engine.config.ConfigKey;
@@ -86,6 +88,23 @@ final class ConfigOptions {
               + " environment: OFE_CHECK_TIMEOUT).")
   @Nullable String checkTimeout;
 
+  @Option(
+      names = "--artifact-dir",
+      paramLabel = "<dir>",
+      description =
+          "Local directory profiles are resolved from, index (artifacts.json) or content-addressed"
+              + " (sha-256/); repeatable (file: artifactDirectories, environment:"
+              + " OFE_ARTIFACT_DIRS, separated by the path separator).")
+  List<String> artifactDirectories = new ArrayList<>();
+
+  @Option(
+      names = "--check-configuration",
+      paramLabel = "<file>",
+      description =
+          "Check configuration file {\"id\": <uri>, \"checks\": {…}}, pinned at startup (file:"
+              + " checkConfiguration, environment: OFE_CHECK_CONFIGURATION_FILE).")
+  @Nullable String checkConfiguration;
+
   Map<ConfigKey, String> values() {
     Map<ConfigKey, String> values = new EnumMap<>(ConfigKey.class);
     put(values, ConfigKey.ISSUER, issuer);
@@ -97,6 +116,13 @@ final class ConfigOptions {
     put(values, ConfigKey.PLUGIN_DIRECTORY, pluginDirectory);
     put(values, ConfigKey.CHECK_PARALLELISM, checkParallelism);
     put(values, ConfigKey.CHECK_TIMEOUT, checkTimeout);
+    if (!artifactDirectories.isEmpty()) {
+      put(
+          values,
+          ConfigKey.ARTIFACT_DIRECTORIES,
+          String.join(ConfigKey.PATH_LIST_SEPARATOR, artifactDirectories));
+    }
+    put(values, ConfigKey.CHECK_CONFIGURATION, checkConfiguration);
     return values;
   }
 

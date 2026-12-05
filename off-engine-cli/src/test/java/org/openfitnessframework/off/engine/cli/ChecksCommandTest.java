@@ -45,7 +45,8 @@ class ChecksCommandTest {
         plugins,
         "topology.jar",
         List.of("org.example.topo.TopologyCheck"),
-        new PluginCheck("org.example.topo.TopologyCheck", "org.example.topology", D));
+        new PluginCheck(
+            "org.example.topo.TopologyCheck", "https://example.org/checks/topology", D));
     return plugins;
   }
 

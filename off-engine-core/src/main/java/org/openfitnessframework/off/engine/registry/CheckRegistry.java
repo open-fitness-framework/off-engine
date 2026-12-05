@@ -34,6 +34,7 @@ import org.openfitnessframework.off.core.model.Digest;
 import org.openfitnessframework.off.core.resolve.ArtifactResolver;
 import org.openfitnessframework.off.core.resolve.Resolution;
 import org.openfitnessframework.off.core.resolve.VerifiedResolution;
+import org.openfitnessframework.off.core.value.Uris;
 import org.openfitnessframework.off.engine.Checked;
 import org.openfitnessframework.off.engine.OfeCode;
 import org.openfitnessframework.off.engine.Problem;
@@ -47,11 +48,12 @@ import org.openfitnessframework.off.engine.spi.Check;
  * <p>Loading collects every problem and refuses the whole registry if there is one: a definition
  * document that is missing ({@link OfeCode#DEFINITION_NOT_FOUND}), does not match its digest
  * ({@link OfeCode#DEFINITION_DIGEST_MISMATCH}) or is not a valid {@code AssertionDefinition}
- * ({@link OfeCode#DEFINITION_INVALID}); a check without id, version or definitions ({@link
- * OfeCode#INVALID_CHECK}); two checks for the same {@code ArtifactRef}, two checks with the same
- * id, or a check listed twice ({@link OfeCode#DUPLICATE_CHECK}); a plug-in JAR that cannot be
- * loaded or a missing plug-in directory ({@link OfeCode#PLUGIN_LOAD_FAILED}). The engine never
- * starts with a partial set.
+ * ({@link OfeCode#DEFINITION_INVALID}); a check without id, version or definitions, or whose id is
+ * not an absolute URI ({@link OfeCode#INVALID_CHECK}; the id becomes the tool id in {@code
+ * assessment.tools}); two checks for the same {@code ArtifactRef}, two checks with the same id, or
+ * a check listed twice ({@link OfeCode#DUPLICATE_CHECK}); a plug-in JAR that cannot be loaded or a
+ * missing plug-in directory ({@link OfeCode#PLUGIN_LOAD_FAILED}). The engine never starts with a
+ * partial set.
  *
  * <p>A statement is matched only by an exact {@code ArtifactRef} (id and digest). The registry is
  * immutable and thread-safe; it reads no clock and uses no network.
@@ -273,8 +275,24 @@ public final class CheckRegistry {
               OfeCode.INVALID_CHECK, where, "the check declares no " + String.join(", ", missing)));
       return null;
     }
+    if (!Uris.isAbsolute(id.strip())) {
+      problems.add(
+          new Problem(
+              OfeCode.INVALID_CHECK,
+              where,
+              "the check id \""
+                  + printable(id.strip())
+                  + "\" is not an absolute URI (it becomes the tool id in assessment.tools), e.g."
+                  + " https://example.org/checks/topology"));
+      return null;
+    }
     refs.sort(REF_ORDER);
     return new RegisteredCheck(check, id.strip(), version.strip(), source, refs);
+  }
+
+  private static String printable(String value) {
+    String cut = value.length() > 200 ? value.substring(0, 200) + "…" : value;
+    return cut.replaceAll("\\p{Cntrl}", "?");
   }
 
   private static boolean isBlank(@Nullable String value) {
