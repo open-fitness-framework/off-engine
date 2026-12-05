@@ -18,7 +18,7 @@ Next free ID: PROJ-18
 | PROJ-10 | Spec example end to end (Appendix A, evaluator FIT / NOT_FIT) and off-conformance issuer adapter | Product | Planned | [PROJ-10-appendix-a-e2e-conformance](PROJ-10-appendix-a-e2e-conformance/) |
 | PROJ-11 | External check protocol v1 and Python reference check | Product | Planned | [PROJ-11-external-check-protocol](PROJ-11-external-check-protocol/) |
 | PROJ-12 | Snapshot downloads: HTTPS file list, SSRF controls, private-host allowlist, binding check | Product | Planned | [PROJ-12-snapshot-downloads](PROJ-12-snapshot-downloads/) |
-| PROJ-13 | HTTP service: job API, OpenAPI 3.1, gateway JWT, JWKS and evidence endpoints | Product | Roadmap | |
+| PROJ-13 | HTTP service: job API, OpenAPI 3.1, gateway JWT, JWKS and evidence endpoints | Product | Planned | [PROJ-13-http-service](PROJ-13-http-service/) |
 | PROJ-14 | Check runner (`ofe runner`, Unix socket, job volume) | Product | Roadmap | |
 | PROJ-15 | Application observability: JSON logs, `/metrics` | Product | Roadmap | |
 | PROJ-16 | Release: Maven Central, runnable JAR, GHCR image | Product | Roadmap | |
