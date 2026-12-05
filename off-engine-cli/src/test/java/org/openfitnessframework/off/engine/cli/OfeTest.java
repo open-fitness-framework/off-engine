@@ -22,7 +22,7 @@ class OfeTest {
   private final StringWriter err = new StringWriter();
 
   private int run(String... args) {
-    CommandLine cli = new CommandLine(new Ofe());
+    CommandLine cli = Ofe.commandLine(new Ofe());
     cli.setOut(new PrintWriter(out, true));
     cli.setErr(new PrintWriter(err, true));
     return cli.execute(args);
