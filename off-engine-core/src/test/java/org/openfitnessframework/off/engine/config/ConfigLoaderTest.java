@@ -181,4 +181,58 @@ class ConfigLoaderTest {
     assertThat(ConfigKey.REPORT_ID_BASE.optionName()).isEqualTo("--report-id-base");
     assertThat(ConfigKey.ISSUER.isPath()).isFalse();
   }
+
+  @Test
+  void artifactDirectoriesAreAListInTheFileAndSeparatedElsewhere() throws IOException {
+    Path file = yaml("artifactDirectories:\n  - profiles\n  - /abs/cas\n  - ''\n");
+    EffectiveConfig config =
+        ConfigLoader.load(java.util.Map.of(), file.toString(), java.util.Map.of()).value();
+    Setting setting = setting(config, ConfigKey.ARTIFACT_DIRECTORIES);
+    assertThat(ConfigLoader.split(setting.value()))
+        .containsExactly(dir.resolve("profiles").toString(), "/abs/cas");
+    assertThat(setting.source()).contains("artifactDirectories");
+
+    Path single = yaml("artifactDirectories: profiles\ncheckConfiguration: checks.json\n");
+    EffectiveConfig one =
+        ConfigLoader.load(java.util.Map.of(), single.toString(), java.util.Map.of()).value();
+    assertThat(setting(one, ConfigKey.ARTIFACT_DIRECTORIES).value())
+        .isEqualTo(dir.resolve("profiles").toString());
+    assertThat(setting(one, ConfigKey.CHECK_CONFIGURATION).value())
+        .isEqualTo(dir.resolve("checks.json").toString());
+
+    Path empty = yaml("artifactDirectories: []\n");
+    assertThat(
+            ConfigLoader.load(java.util.Map.of(), empty.toString(), java.util.Map.of())
+                .value()
+                .get(ConfigKey.ARTIFACT_DIRECTORIES))
+        .isNull();
+  }
+
+  @Test
+  void listsOfOtherValuesAreRefused() throws IOException {
+    for (String content :
+        java.util.List.of(
+            "artifactDirectories:\n  - [a]\n",
+            "artifactDirectories:\n  a: b\n",
+            "issuer:\n  - https://a.example\n")) {
+      Path file = yaml(content);
+      assertThat(
+              ConfigLoader.load(java.util.Map.of(), file.toString(), java.util.Map.of()).problems())
+          .as(content)
+          .singleElement()
+          .satisfies(p -> assertThat(p.code()).isEqualTo(OfeCode.INVALID_CONFIG));
+    }
+  }
+
+  @Test
+  void newKeyNames() {
+    assertThat(ConfigKey.ARTIFACT_DIRECTORIES.environmentName()).isEqualTo("OFE_ARTIFACT_DIRS");
+    assertThat(ConfigKey.ARTIFACT_DIRECTORIES.optionName()).isEqualTo("--artifact-dir");
+    assertThat(ConfigKey.ARTIFACT_DIRECTORIES.isList()).isTrue();
+    assertThat(ConfigKey.CHECK_CONFIGURATION.environmentName())
+        .isEqualTo("OFE_CHECK_CONFIGURATION_FILE");
+    assertThat(ConfigKey.CHECK_CONFIGURATION.optionName()).isEqualTo("--check-configuration");
+    assertThat(ConfigKey.CHECK_CONFIGURATION.isList()).isFalse();
+    assertThat(ConfigKey.CHECK_CONFIGURATION.isPath()).isTrue();
+  }
 }

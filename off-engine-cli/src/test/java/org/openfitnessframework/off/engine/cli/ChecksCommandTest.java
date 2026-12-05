@@ -63,7 +63,7 @@ class ChecksCommandTest {
     assertThat(run("checks", "list", "--plugin-dir", pluginDirectory().toString())).isZero();
     assertThat(out.toString())
         .contains("1 check(s)")
-        .contains("org.example.topology 2.0.0  [plug-in topology.jar]")
+        .contains("https://example.org/checks/topology 2.0.0  [plug-in topology.jar]")
         .contains("  " + D.ref().id() + "  sha-256 " + D.ref().digest().value())
         .doesNotContain(EMPTY_DIGEST);
   }
@@ -75,7 +75,7 @@ class ChecksCommandTest {
     String json = out.toString().strip();
     assertThat(json)
         .startsWith("{\"checks\":[{")
-        .contains("\"id\":\"org.example.topology\"")
+        .contains("\"id\":\"https://example.org/checks/topology\"")
         .contains("\"version\":\"2.0.0\"")
         .contains("\"source\":\"plug-in\"")
         .contains("\"jar\":\"topology.jar\"")
