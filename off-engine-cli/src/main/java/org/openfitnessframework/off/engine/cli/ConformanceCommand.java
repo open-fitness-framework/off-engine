@@ -53,7 +53,7 @@ import picocli.CommandLine.Spec;
 @Command(
     name = "conformance",
     description = "Adapter for the off-conformance suite (protocol version 1, class core-issuer).",
-    subcommands = {ConformanceCommand.Info.class, ConformanceCommand.Sign.class})
+    subcommands = {ConformanceCommand.InfoCommand.class, ConformanceCommand.SignCommand.class})
 final class ConformanceCommand {
 
   /** The adapter protocol version implemented. */
@@ -77,7 +77,7 @@ final class ConformanceCommand {
             + " version, classes, extensions and the registry's definitions.",
         "Exit 0 on success, 2 on a usage or configuration error, 3 on an internal error."
       })
-  static final class Info implements Callable<Integer> {
+  static final class InfoCommand implements Callable<Integer> {
 
     @Spec CommandSpec spec = CommandSpec.create();
 
@@ -130,7 +130,7 @@ final class ConformanceCommand {
             + " validity, kid and test key; write the compact JWS (ASCII, no newline).",
         "Exit 0 when the JWS was written, 2 for a malformed case, 3 on an internal error."
       })
-  static final class Sign implements Callable<Integer> {
+  static final class SignCommand implements Callable<Integer> {
 
     @Spec CommandSpec spec = CommandSpec.create();
 
