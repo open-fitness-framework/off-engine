@@ -25,7 +25,7 @@
 
 **Modes**
 - [ ] AC-1: Given `ofe serve`, then `checks.runner` defaults to `remote`; with `remote`, no check code (Java plug-in or external check) runs in the OFE process; `checks.runner=local` remains an explicit opt-in with the startup warning of PROJ-13.
-- [ ] AC-2: Given `ofe runner`, then it starts with only check-related configuration (plug-in directory, external-checks directory, check configuration, `checks.disable`, limits, job volume path); it refuses to start if issuer, signing key, key history, gateway or evidence settings are given to it, with code `RUNNER_CONFIG_NOT_ALLOWED`.
+- [ ] AC-2: Given `ofe runner`, then it starts with only check-related configuration (plug-in directory, external-checks directory, check configuration, `checks.disable`, the artifact directories, limits, job volume path); it refuses to start if issuer, signing key, key history, gateway or evidence settings are given to it, with code `RUNNER_CONFIG_NOT_ALLOWED`.
 - [ ] AC-3: Given the test environment (PROJ-2), then `runner` runs with `network_mode: none`, a read-only root filesystem, no secrets, memory and CPU limits, `restart: unless-stopped`, and as a different user than `ofe`.
 
 **Protocol**
@@ -51,6 +51,7 @@
 
 **Probe**
 - [ ] AC-19: Given `ofe runner --probe` inside the runner container, then it exits 0 if the runner process is alive and has loaded its registry, otherwise 1, without network and without connecting as a client of the OFE's socket; the test environment uses it as the runner's healthcheck.
+- [ ] AC-20: Given checks that read artifacts through their context (PROJ-6 AC-24), then the runner resolves them from the same artifact directories as the OFE, mounted read-only into the runner container; the `run` message carries no artifact contents, and a check in the runner cannot write to the artifact directories.
 
 ## Edge Cases
 - EC-1: A Java plug-in calls `System.exit` inside the runner → the runner dies → AC-14 for the running jobs; the orchestrator restarts it.
@@ -68,6 +69,7 @@
 - [ ] _none_
 
 ## Product Decisions
+- Artifact access for checks (PROJ-6 AC-24, #44) works in the runner through the same artifact directories, mounted read-only, rather than the OFE copying artifacts into every job (2026-12-05).
 - The runner is untrusted: it executes, the OFE judges; every raw result is validated as if it came from a check, and the runner never sees the key (2026-12-05).
 - Registry and protocol stay slim: both sides load the same checks the same way and compare digests; four messages over a Unix socket, versioned (2026-12-05).
 - Inputs are read-only for the runner through two users and file permissions; each statement writes only to its own directory (2026-12-05).

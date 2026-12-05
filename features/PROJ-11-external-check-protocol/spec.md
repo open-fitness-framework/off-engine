@@ -18,6 +18,7 @@
 - As the OFF project I want a reference external check that matches the Java check exactly so that the protocol is proven end to end.
 
 ## Out of Scope
+- Artifact access for external checks (PROJ-6 AC-24 gives it to Java checks); a later protocol version can add it
 - Network isolation of check processes (the runner, PROJ-14)
 - Running checks at startup to test them
 - Shell commands, environment variables chosen by the check, or other protocol versions than v1
