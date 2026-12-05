@@ -15,7 +15,7 @@
   - picocli;
   - FastCSV (`de.siegmar:fastcsv`) for CSV: RFC 4180, streaming;
   - `org.xerial:sqlite-jdbc` for GeoPackage, opened read-only, extension loading and `ATTACH` disabled; no geometry parsing in v1;
-  - JSON Schema validation through off-core (networknt 3.x, remote `$ref` off);
+  - JSON Schema validation through off-core (networknt 3.x, remote `$ref` off). Exception (decided in #44, PROJ-9): off-core 0.1.0 has no public validator for arbitrary schemas, so `off-engine-checks` uses networknt `json-schema-validator` directly, at the same version as off-core (`json-schema-validator.version`), with the 2020-12 dialect, remote fetching off and every external load blocked, `format` annotation-only, and without the YAML module;
   - SLF4J 2.0 with Logback, JSON lines through Logback's `JsonEncoder`;
   - JSpecify (`@Nullable`).
 - **JWT / JWS:** the JDK's crypto plus strict parsers, as in off-core (report signing through off-core's `Signer`, gateway JWT verification in `off-engine-server`). No JOSE library at runtime; Nimbus JOSE+JWT in test scope only.
@@ -30,7 +30,7 @@
   - `-Xlint:all -Werror`;
   - JaCoCo gates per module (set by the feature that adds code; target ≥ 90 % line and ≥ 85 % branch for `off-engine-spi`, `off-engine-core` and `off-engine-checks`);
   - javadoc with doclint for the published modules;
-  - forbidden-apis: no `java.net`, sockets, `HttpClient`, `ProcessBuilder` or `Runtime.exec` in `off-engine-checks` and the check SPI (ArchUnit where forbidden-apis cannot express a rule);
+  - forbidden-apis: no `java.net`, sockets, `HttpClient`, `ProcessBuilder` or `Runtime.exec` in `off-engine-checks` and the check SPI (ArchUnit where forbidden-apis cannot express a rule); the rules of `off-engine-checks` are in `off-engine-checks/src/build/forbidden-apis.txt` (PROJ-9);
   - actionlint for workflows; hadolint for the `Dockerfile` (from PROJ-2);
   - reproducible JARs (`project.build.outputTimestamp`).
 - **Package manager / build:** Maven via the Maven Wrapper (`./mvnw`), versions of all libraries and plugins as properties in the parent POM. uv for the Python reference check. `.java-version` (`21`) tells the factory-pipelines checks and E2E steps which JDK to set up (from v0.3.1); keep it equal to `maven.compiler.release` (the enforcer fails the build if they differ).

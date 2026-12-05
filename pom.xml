@@ -79,7 +79,7 @@
     <nimbus-jose-jwt.version>10.11</nimbus-jose-jwt.version>
     <testcontainers.version>2.0.5</testcontainers.version>
     <archunit.version>1.5.1</archunit.version>
-    <!-- Same version as off-core uses; test scope only (OpenAPI document validation in off-engine-e2e) -->
+    <!-- Same version as off-core uses: record validation in off-engine-checks (PROJ-9) and OpenAPI document validation in off-engine-e2e -->
     <json-schema-validator.version>3.0.9</json-schema-validator.version>
 
     <!-- Quality tooling -->
