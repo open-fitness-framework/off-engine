@@ -53,7 +53,7 @@ No environment runs on the factory server, so no capacity calculation is needed.
 
 ## 4. Health
 
-Endpoints: `/livez`, `/readyz`, `/health` (only with `Authorization: Bearer $HEALTH_TOKEN`). Built by PROJ-3; PROJ-2 provides a minimal `/livez` and `/readyz` for CI.
+Endpoints: `/livez`, `/readyz`, `/health` (only with `Authorization: Bearer <health token>`, read from `HEALTH_TOKEN_FILE`, never from an environment variable). Built by PROJ-3; PROJ-2 provides a minimal `/livez` and `/readyz` for CI.
 
 | Component | Critical | What is checked |
 |---|---|---|
@@ -95,7 +95,7 @@ No Infisical project in this project: nothing runs here. The secrets below are t
 | Name | Purpose |
 |---|---|
 | signing key file (path in `OFE_SIGNING_KEY_FILE`) | ES256 private key of the issuer identity as a private JWK, provided by the deployment as a mounted file (mode `0600`); the OFE never reads keys from environment variables (PROJ-5) |
-| `HEALTH_TOKEN` | access to `/health` |
+| `HEALTH_TOKEN_FILE` | path of the file with the token for `/health` (the token itself is the secret; a `HEALTH_TOKEN` environment variable is refused, PROJ-3) |
 | `OFE_OFC_PUBLISH_TOKEN` | only with publishing (PROJ-17): credential of the OFE at the gateway/OFC; may become OIDC client credentials |
 
 Configuration, not secret: configuration file (`OFE_CONFIG`), issuer identity (`OFE_ISSUER`, HTTPS URI), report id base (`OFE_REPORT_ID_BASE`), operator (`OFE_OPERATOR`), validity (`OFE_VALID_FOR`), key history file (`OFE_KEY_HISTORY_FILE`), gateway issuer, audience and JWKS URL, private-host allowlist for downloads, `checks.runner`, data, key, job and plug-in directories.
@@ -124,7 +124,7 @@ The image is pushed to GHCR with the workflow's `GITHUB_TOKEN`. Test keys and te
 | Untrusted data and third-party checks (Section 13) | all checks run in the check runner (`network_mode: none`, no secrets, read-only root filesystem, time and resource limits) when serving HTTP; parsers hardened; first-party checks free of network APIs by build rules |
 | Downloads (Section 13 network controls) | HTTPS only, no URL credentials, private and loopback addresses blocked unless allowlisted, size and time limits, binding verified before any check runs |
 | Signing key protection (Sections 6.1, 8.1) | private key only as a mounted file with mode `0600`, never in images, the repository, environment variables or any output; startup refuses unsafe key states (PROJ-5) |
-| Authentication | no login in the OFE; gateway-signed JWT verified by the OFE; without a configured gateway the job API binds to loopback only; JWKS, OpenAPI, evidence and the health endpoints are public, `/health` details only with `HEALTH_TOKEN` |
+| Authentication | no login in the OFE; gateway-signed JWT verified by the OFE; without a configured gateway the job API binds to loopback only; JWKS, OpenAPI, evidence and the health endpoints are public, `/health` details only with the health token (`HEALTH_TOKEN_FILE`) |
 | No secrets in logs and reports (Section 6.4) | no record contents, tokens, key material or URL query strings in logs, errors or exception messages; no URL credentials or expiring tokens in reports |
 | Availability target, data location | none of our own; decided by the combined deployment |
 | Retention | as in section 3 |
