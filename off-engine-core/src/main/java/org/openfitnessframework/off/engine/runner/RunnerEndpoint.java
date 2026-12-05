@@ -83,7 +83,9 @@ public final class RunnerEndpoint implements AutoCloseable {
   }
 
   private void acceptLoop() {
-    while (server.isOpen()) {
+    // Ends only through close(): accept() then throws ClosedChannelException (or its subclass
+    // AsynchronousCloseException), whatever the timing.
+    while (true) {
       try {
         SocketChannel connection = server.accept();
         Thread.ofVirtual().name("runner-connection").start(() -> answer(connection));
