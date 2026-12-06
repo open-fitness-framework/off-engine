@@ -1,14 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Logs go to stderr; stdout is reserved for command results. JSON lines follow with PROJ-15. -->
+<!-- Until a command starts: readable lines on stderr (stdout is reserved for command results).
+     Each command then switches the output (PROJ-15): serve and runner write JSON lines to stdout,
+     the other commands text or, with -\-log-format json, JSON lines to stderr. -->
 <configuration>
   <statusListener class="ch.qos.logback.core.status.NopStatusListener"/>
   <appender name="STDERR" class="ch.qos.logback.core.ConsoleAppender">
     <target>System.err</target>
-    <encoder>
-      <pattern>%d{yyyy-MM-dd'T'HH:mm:ss.SSSX,UTC} %-5level %logger{36} - %msg%n</pattern>
-    </encoder>
+    <encoder class="org.openfitnessframework.off.engine.cli.logging.TextLineEncoder"/>
   </appender>
   <logger name="org.eclipse.jetty" level="WARN"/>
+  <logger name="io.javalin" level="WARN"/>
   <root level="INFO">
     <appender-ref ref="STDERR"/>
   </root>

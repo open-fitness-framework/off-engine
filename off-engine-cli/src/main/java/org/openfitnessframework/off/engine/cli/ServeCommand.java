@@ -16,6 +16,7 @@ import org.openfitnessframework.off.engine.config.EffectiveConfig;
 import org.openfitnessframework.off.engine.config.IssuerConfig;
 import org.openfitnessframework.off.engine.config.Setting;
 import org.openfitnessframework.off.engine.config.UuidV7Generator;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 import org.openfitnessframework.off.engine.evidence.EvidenceStore;
 import org.openfitnessframework.off.engine.execution.ExecutionSettings;
 import org.openfitnessframework.off.engine.keys.KeyStore;
@@ -29,13 +30,13 @@ import org.openfitnessframework.off.engine.runner.RemoteChecks;
 import org.openfitnessframework.off.engine.runner.RunnerHello;
 import org.openfitnessframework.off.engine.runner.RunnerProtocol;
 import org.openfitnessframework.off.engine.server.HealthSetup;
+import org.openfitnessframework.off.engine.server.ManagementPortUnavailableException;
+import org.openfitnessframework.off.engine.server.MetricsSetup;
 import org.openfitnessframework.off.engine.server.OfeServer;
 import org.openfitnessframework.off.engine.server.ServerConfig;
 import org.openfitnessframework.off.engine.server.ServicePaths;
 import org.openfitnessframework.off.engine.server.ServiceSettings;
 import org.openfitnessframework.off.engine.server.ServiceSetup;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Model.CommandSpec;
@@ -65,8 +66,6 @@ import picocli.CommandLine.Spec;
           + " configuration."
     })
 final class ServeCommand implements Callable<Integer> {
-
-  private static final Logger LOG = LoggerFactory.getLogger(ServeCommand.class);
 
   /** The settings that make up an issuer configuration (the check settings do not). */
   private static final Set<ConfigKey> ISSUER_KEYS =
@@ -199,7 +198,16 @@ final class ServeCommand implements Callable<Integer> {
   @Override
   public Integer call() throws InterruptedException {
     Prepared prepared = prepare();
-    OfeServer server = OfeServer.start(prepared.config(), prepared.setup());
+    OfeServer server;
+    try {
+      server = OfeServer.start(prepared.config(), prepared.setup());
+    } catch (ManagementPortUnavailableException e) {
+      // the management port is in use (PROJ-15 EC-4): a clear message and exit code 2
+      throw new ProblemsException(
+          java.util.List.of(
+              new org.openfitnessframework.off.engine.Problem(
+                  OfeCode.INVALID_CONFIG, "metrics.port", String.valueOf(e.getMessage()))));
+    }
     CountDownLatch stopped = new CountDownLatch(1);
     Runtime.getRuntime()
         .addShutdownHook(
@@ -222,9 +230,18 @@ final class ServeCommand implements Callable<Integer> {
     checkIssuerConfiguration();
     CheckRegistry registry = loadChecks();
     EffectiveConfig effective = config();
+    configLoaded("serve", effective);
     ServiceSettings settings = CliSupport.orFail(ServiceSettings.from(effective));
     Ofe root = CliSupport.root(spec);
     ServerConfig env = ServerConfig.fromEnvironment(root.environment());
+    MetricsSetup metrics =
+        CliSupport.orFail(
+            MetricsSetup.from(
+                effective,
+                env.port(),
+                HealthSetup.version(root.environment()),
+                HealthSetup.commit(root.environment()),
+                RunnerHello.of(registry, null).registryDigest()));
     ServerConfig config =
         new ServerConfig(settings.bind(), env.port(), env.dataDirectory(), env.jobDirectory());
     IssuerConfig issuer = CliSupport.orFail(IssuerConfig.from(effective));
@@ -287,7 +304,26 @@ final class ServeCommand implements Callable<Integer> {
             paths,
             root.clock(),
             runner,
-            health));
+            health,
+            metrics));
+  }
+
+  /**
+   * {@code config.loaded} (PROJ-15): whether a file was read and the names of the settings that are
+   * set, never their values.
+   *
+   * @param service {@code serve} or {@code runner}
+   * @param effective the merged configuration
+   */
+  static void configLoaded(String service, EffectiveConfig effective) {
+    OfeEvent.CONFIG_LOADED
+        .line()
+        .with("service", service)
+        .with("file", effective.configFile() != null)
+        .with(
+            "settings",
+            effective.settings().keySet().stream().map(ConfigKey::fileName).sorted().toList())
+        .log();
   }
 
   /** A set {@code HEALTH_TOKEN} variable ends {@code serve} with exit code 2 (PROJ-3 AC-15). */
@@ -313,20 +349,16 @@ final class ServeCommand implements Callable<Integer> {
   private static @Nullable String healthToken(EffectiveConfig effective) {
     Setting setting = effective.get(ConfigKey.HEALTH_TOKEN_FILE);
     if (setting == null || setting.value().isBlank()) {
-      LOG.info(
-          "health.no_token: no health token file is configured (HEALTH_TOKEN_FILE,"
-              + " health.tokenFile), so /health answers 401 to every request");
+      OfeEvent.HEALTH_NO_TOKEN.log();
       return null;
     }
     Optional<String> token =
         CliSupport.orFail(SecretFile.read(Path.of(setting.value()), "health token file"));
     if (token.isEmpty()) {
-      LOG.warn(
-          "health.empty_token: the health token file is empty, so /health answers 401 to every"
-              + " request");
+      OfeEvent.HEALTH_EMPTY_TOKEN.log();
       return null;
     }
-    LOG.info("health.token_loaded: /health accepts the token from the health token file");
+    OfeEvent.HEALTH_TOKEN_LOADED.log();
     return token.get();
   }
 
@@ -336,37 +368,30 @@ final class ServeCommand implements Callable<Integer> {
       @Nullable String evidenceBaseUrl,
       ServicePaths paths) {
     if (settings.checksRunner().equals(ServiceSettings.RUNNER_LOCAL)) {
-      LOG.warn(
-          "checks.local: checks.runner=local, so check code (plug-ins and external checks) runs in"
-              + " the service process; use the check runner (checks.runner=remote, ofe runner)"
-              + " in production");
+      OfeEvent.CHECKS_LOCAL.log();
     } else {
-      LOG.info(
-          "checks.remote: checks run in the check runner on {}/{}; the service is ready once the"
-              + " runner's hello matches, and a job waits at most {} for it",
-          RunnerProtocol.SOCKET_DIRECTORY,
-          RunnerProtocol.SOCKET_FILE_NAME,
-          settings.runnerWait());
+      OfeEvent.CHECKS_REMOTE
+          .line()
+          .with("socket", RunnerProtocol.SOCKET_DIRECTORY + "/" + RunnerProtocol.SOCKET_FILE_NAME)
+          .with("runnerWaitSeconds", settings.runnerWait().toSeconds())
+          .log();
     }
     if (settings.gateway() == null) {
-      LOG.info(
-          "service.loopback_only: no gateway is configured (gatewayIssuer, gatewayAudience,"
-              + " gatewayJwksUrl), so the job API accepts requests without a token as subject"
-              + " {} and the service binds to {} only",
-          ServiceSettings.LOCAL_SUBJECT,
-          settings.bind());
+      OfeEvent.SERVICE_LOOPBACK_ONLY
+          .line()
+          .with("subject", ServiceSettings.LOCAL_SUBJECT)
+          .with("host", settings.bind())
+          .log();
     }
     if (paths.issuerPath() == null) {
-      LOG.info(
-          "jwks.external: the issuer {} is not served below publicBaseUrl; the JWKS is served at"
-              + " {}, and the operator must host it at the issuer URI",
-          issuer.issuer(),
-          ServicePaths.WELL_KNOWN_JWKS);
+      OfeEvent.JWKS_EXTERNAL
+          .line()
+          .with("issuer", issuer.issuer())
+          .with("jwksPath", ServicePaths.WELL_KNOWN_JWKS)
+          .log();
     }
     if (evidenceBaseUrl != null && paths.evidencePrefix() == null) {
-      LOG.info(
-          "evidence.external: evidenceBaseUrl is not below publicBaseUrl; the operator must"
-              + " publish the evidence directory there");
+      OfeEvent.EVIDENCE_EXTERNAL.log();
     }
   }
 
@@ -409,11 +434,12 @@ final class ServeCommand implements Callable<Integer> {
       return;
     }
     LoadedKeys keys = CliSupport.orFail(CliSupport.keyStore(spec).load(issuer));
-    LOG.info(
-        "keys.loaded: kid {} (thumbprint {}), {} previous key(s); test signature verified",
-        keys.current().kid(),
-        keys.current().thumbprint(),
-        keys.history().entries().size());
+    OfeEvent.KEYS_LOADED
+        .line()
+        .with("kid", keys.current().kid())
+        .with("thumbprint", keys.current().thumbprint())
+        .with("previousKeys", keys.history().entries().size())
+        .log();
   }
 
   /**
@@ -431,19 +457,23 @@ final class ServeCommand implements Callable<Integer> {
     Optional<CheckConfiguration> checkConfiguration =
         CliSupport.orFail(CheckConfiguration.from(effective, registry));
     ArtifactDirectories directories = CliSupport.orFail(ArtifactDirectories.from(effective));
-    LOG.info(
-        "assess.configured: check configuration {}, {} artifact director(ies)",
-        checkConfiguration
-            .map(c -> c.ref().id() + " sha-256 " + c.ref().digest().value())
-            .orElse("(none)"),
-        directories.directories().size());
-    LOG.info(
-        "checks.loaded: {} check(s), registry digest {} {}, parallelism {}, timeout {}",
-        registry.checks().size(),
-        registry.digest().algorithm(),
-        registry.digest().value(),
-        settings.parallelism(),
-        settings.timeout());
+    OfeEvent.ASSESS_CONFIGURED
+        .line()
+        .with(
+            "checkConfiguration",
+            checkConfiguration.map(c -> c.ref().id() + " " + c.ref().digest().value()).orElse(null))
+        .with("artifactDirectories", directories.directories().size())
+        .log();
+    RunnerHello hello = RunnerHello.of(registry, checkConfiguration.orElse(null));
+    OfeEvent.CHECKS_LOADED
+        .line()
+        .with("checks", registry.checks().size())
+        .with("registryDigest", hello.registryDigest())
+        .with("checkConfigurationDigest", hello.checkConfigurationDigest())
+        .with("parallelism", settings.parallelism())
+        .with("timeoutSeconds", settings.timeout().toSeconds())
+        .with("artifactDirectories", directories.directories().size())
+        .log();
     return registry;
   }
 }

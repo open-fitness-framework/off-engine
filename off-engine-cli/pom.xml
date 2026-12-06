@@ -44,9 +44,13 @@
       <artifactId>jspecify</artifactId>
     </dependency>
     <dependency>
+      <!-- compile scope: the OFE's own JSON and text encoders (PROJ-15) -->
       <groupId>ch.qos.logback</groupId>
       <artifactId>logback-classic</artifactId>
-      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-api</artifactId>
     </dependency>
 
     <dependency>

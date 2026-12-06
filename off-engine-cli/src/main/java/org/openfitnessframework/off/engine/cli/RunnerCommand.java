@@ -16,6 +16,7 @@ import org.openfitnessframework.off.engine.Problem;
 import org.openfitnessframework.off.engine.config.ConfigKey;
 import org.openfitnessframework.off.engine.config.EffectiveConfig;
 import org.openfitnessframework.off.engine.config.Setting;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 import org.openfitnessframework.off.engine.execution.ExecutionSettings;
 import org.openfitnessframework.off.engine.execution.LocalChecks;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
@@ -25,8 +26,7 @@ import org.openfitnessframework.off.engine.runner.JobVolume;
 import org.openfitnessframework.off.engine.runner.RunnerHello;
 import org.openfitnessframework.off.engine.runner.RunnerProbe;
 import org.openfitnessframework.off.engine.runner.RunnerServer;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.openfitnessframework.off.engine.server.HealthSetup;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Model.CommandSpec;
@@ -56,8 +56,6 @@ import picocli.CommandLine.Spec;
     })
 final class RunnerCommand implements Callable<Integer> {
 
-  private static final Logger LOG = LoggerFactory.getLogger(RunnerCommand.class);
-
   /** Environment variable with the job directory, shared with {@code ofe serve}. */
   static final String ENV_JOB_DIR = "OFE_JOB_DIR";
 
@@ -75,7 +73,8 @@ final class RunnerCommand implements Callable<Integer> {
           ConfigKey.CHECK_PARALLELISM,
           ConfigKey.CHECK_TIMEOUT,
           ConfigKey.ARTIFACT_DIRECTORIES,
-          ConfigKey.CHECK_CONFIGURATION);
+          ConfigKey.CHECK_CONFIGURATION,
+          ConfigKey.LOG_LEVEL);
 
   @Spec CommandSpec spec = CommandSpec.create();
 
@@ -111,6 +110,7 @@ final class RunnerCommand implements Callable<Integer> {
     }
     EffectiveConfig effective = CliSupport.loadConfig(spec, options);
     refuseOtherSettings(effective);
+    ServeCommand.configLoaded("runner", effective);
     ExecutionSettings execution = CliSupport.orFail(ExecutionSettings.from(effective));
     CheckRegistry registry = CliSupport.checkRegistry(effective);
     Optional<CheckConfiguration> checkConfiguration =
@@ -133,20 +133,27 @@ final class RunnerCommand implements Callable<Integer> {
         .addShutdownHook(
             new Thread(
                 () -> {
+                  OfeEvent.SERVICE_STOPPING.line().with("service", "runner").log();
                   probeFile.close();
                   server.close();
                   JobVolume.delete(privateRoot);
+                  OfeEvent.SERVICE_STOPPED.line().with("service", "runner").log();
                 },
                 "ofe-runner-shutdown"));
-    LOG.info(
-        "runner.started: {} check(s), registry digest {}, check configuration {}, parallelism {},"
-            + " timeout {}, {} artifact director(ies)",
-        registry.checks().size(),
-        hello.registryDigest(),
-        hello.checkConfigurationDigest(),
-        execution.parallelism(),
-        execution.timeout(),
-        artifacts.directories().size());
+    OfeEvent.CHECKS_LOADED
+        .line()
+        .with("checks", registry.checks().size())
+        .with("registryDigest", hello.registryDigest())
+        .with("checkConfigurationDigest", hello.checkConfigurationDigest())
+        .with("parallelism", execution.parallelism())
+        .with("timeoutSeconds", execution.timeout().toSeconds())
+        .with("artifactDirectories", artifacts.directories().size())
+        .log();
+    OfeEvent.SERVICE_STARTED
+        .line()
+        .with("service", "runner")
+        .with("version", HealthSetup.version(CliSupport.root(spec).environment()))
+        .log();
     server.awaitClose();
     return 0;
   }
