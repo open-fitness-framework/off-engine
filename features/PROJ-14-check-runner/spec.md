@@ -26,7 +26,7 @@
 **Modes**
 - [ ] AC-1: Given `ofe serve`, then `checks.runner` defaults to `remote`; with `remote`, no check code (Java plug-in or external check) runs in the OFE process; `checks.runner=local` remains an explicit opt-in with the startup warning of PROJ-13.
 - [ ] AC-2: Given `ofe runner`, then it starts with only check-related configuration (plug-in directory, external-checks directory, check configuration, `checks.disable`, the artifact directories, limits, job volume path); it refuses to start if issuer, signing key, key history, gateway or evidence settings are given to it, with code `RUNNER_CONFIG_NOT_ALLOWED`.
-- [ ] AC-3: Given the test environment (PROJ-2), then `runner` runs with `network_mode: none`, a read-only root filesystem, no secrets, memory and CPU limits, `restart: unless-stopped`, and as a different user than `ofe`.
+- [ ] AC-3: Given the test environment (PROJ-2), then `runner` runs with `network_mode: none`, a read-only root filesystem, no secrets, memory and CPU limits, `restart: unless-stopped`, and as a different user than `ofe`; `ofe` uses `checks.runner=remote` with it (replacing `local` from PROJ-13 AC-26), so `/readyz` answers `200` from `BASE_URL` only after a matching `hello`.
 
 **Protocol**
 - [ ] AC-4: Given the runner protocol `…/ofe/runner-protocol/v1`, then it has exactly four message types: `hello` (protocol version, registry digest, check-configuration digest), `run` (one job), `result` (raw results of one job) and `ping`; all JSON over the Unix socket `run/runner.sock` on the job volume.
@@ -36,8 +36,8 @@
 - [ ] AC-8: Given a `result`, then the OFE applies all of PROJ-6's validation and failure mapping and PROJ-8's evidence checks and limits to it as if it came directly from a check; a test with a forged runner that returns a "valid" result for a check that does not exist, a wrong kind, an evidence path outside its directory or an oversized `details` shows that the OFE produces the same inconclusive records as for a misbehaving check.
 
 **Job volume and permissions**
-- [ ] AC-9: Given a job, then the OFE writes the snapshot to `jobs/<jobId>/in/` owned by the OFE's user with files `0444` and directories `0555`, and creates `jobs/<jobId>/out/<recordId>/` owned by the runner's user; a test check that tries to modify or delete a file in `in/` fails, and the snapshot digest is unchanged afterwards.
-- [ ] AC-10: Given two jobs running at the same time, then a check of one job cannot read or write any file of the other job.
+- [ ] AC-9: Given a job, then the OFE writes the snapshot to `jobs/<jobId>/in/` owned by the OFE's user with files `0444` and directories `0555`, and creates `jobs/<jobId>/out/<recordId>/` so that the runner's user can write to it and the OFE's user can read and delete everything in it (both users share a group; no capability is needed); a test check that tries to modify or delete a file in `in/` fails, and the snapshot digest is unchanged afterwards.
+- [ ] AC-10: Given two jobs, then the runner runs only one of them at a time, and the OFE opens a job's directory to the runner's user only when it sends that job's `run` (until then `0700`); a test check cannot read or write any file of another job.
 - [ ] AC-11: Given the socket, then only the OFE's user can connect to it, and the runner serves exactly one client connection at a time.
 - [ ] AC-12: Given a job finished (any outcome), then the OFE deletes `jobs/<jobId>/` completely after reading the outputs.
 
@@ -47,11 +47,14 @@
 - [ ] AC-15: Given a single check crashes, times out or returns invalid output while the runner stays up, then only that statement's record is inconclusive (PROJ-6) and the job completes with a report.
 - [ ] AC-16: Given the runner does not answer a job by its deadline plus 30 s, then the OFE fails the job with `RUNNER_FAILED`, tells the runner to drop it, and no late result is used.
 - [ ] AC-17: Given the runner restarts, then the OFE reconnects automatically, repeats `hello`, and accepts jobs again when it matches; jobs that were running at the time have failed by AC-14.
-- [ ] AC-18: Given the OFE's worker count (PROJ-13), then the OFE never sends more concurrent jobs to the runner than that.
+- [ ] AC-18: Given several jobs ready for checks, then the OFE sends the runner one job at a time and the next only after the previous one's `result` or failure; the OFE's workers (PROJ-13) keep downloading other jobs meanwhile.
 
 **Probe**
 - [ ] AC-19: Given `ofe runner --probe` inside the runner container, then it exits 0 if the runner process is alive and has loaded its registry, otherwise 1, without network and without connecting as a client of the OFE's socket; the test environment uses it as the runner's healthcheck.
 - [ ] AC-20: Given checks that read artifacts through their context (PROJ-6 AC-24), then the runner resolves them from the same artifact directories as the OFE, mounted read-only into the runner container; the `run` message carries no artifact contents, and a check in the runner cannot write to the artifact directories.
+
+**Test environment**
+- [ ] AC-21: Given the end-to-end tests, then at least one job runs through an `ofe` and a `runner` container of the built image with the users, permissions and mounts of AC-3, AC-9 and AC-20, with a test check that tries to modify `in/`, read another job's directory, write to an artifact directory and connect to the socket; every attempt fails and the job ends with a report.
 
 ## Edge Cases
 - EC-1: A Java plug-in calls `System.exit` inside the runner → the runner dies → AC-14 for the running jobs; the orchestrator restarts it.
@@ -75,3 +78,5 @@
 - Inputs are read-only for the runner through two users and file permissions; each statement writes only to its own directory (2026-12-05).
 - A runner failure fails the job without a report; a single misbehaving check only affects its own record (2026-12-05).
 - `checks.runner=remote` becomes the default for `serve`; `local` stays an explicit opt-in (2026-12-05).
+- The runner runs one job at a time and sees only that job's directory: all checks share the runner's user (Java plug-ins even its JVM), so only this keeps a compromised check from copying another job's data into its own, public evidence. Statements within a job still run in parallel, and downloads continue meanwhile (2026-12-06).
+- Directory permissions work without capabilities (both containers drop all): the two users share a group instead of the OFE changing file owners (2026-12-06).
