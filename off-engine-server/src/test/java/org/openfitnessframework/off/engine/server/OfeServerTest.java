@@ -213,7 +213,7 @@ class OfeServerTest {
     assertThat(cancelled.statusCode()).isEqualTo(200);
     assertThat(ServerFixture.json(cancelled).path("status").asString()).isEqualTo("cancelled");
     assertThat(root.resolve("jobs").resolve(id)).doesNotExist();
-    assertThat(fixture.interrupted.get()).isEqualTo(1);
+    assertThat(fixture.awaitInterrupted(1)).isEqualTo(1);
 
     HttpResponse<String> again = fixture.delete("/v1/jobs/" + id);
     assertThat(again.statusCode()).isEqualTo(409);
@@ -448,7 +448,7 @@ class OfeServerTest {
     fixture.post(fixture.order());
     server.close();
     server.close();
-    assertThat(fixture.interrupted.get()).isEqualTo(1);
+    assertThat(fixture.awaitInterrupted(1)).isEqualTo(1);
     assertThat(root.resolve("jobs").resolve(first)).doesNotExist();
   }
 
