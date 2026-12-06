@@ -22,10 +22,10 @@ import org.openfitnessframework.off.engine.events.OfeEvent;
 /**
  * The OFE's Prometheus metrics (PROJ-15 AC-10 to AC-13). Counters and histograms change only
  * through the catalogue events they listen to ({@code job.finished}, {@code check.finished}, {@code
- * download.finished|failed}, {@code report.issued}, {@code auth.rejected}), so logs and metrics
- * never disagree; gauges are read when scraped. Label values come only from fixed sets (statuses,
- * codes, results) or the check registry (check ids), never from subjects, ids, URLs or record
- * values.
+ * download.finished|failed}, {@code report.issued}, {@code auth.rejected}, {@code
+ * publish.finished|failed|retrying}), so logs and metrics never disagree; gauges are read when
+ * scraped. Label values come only from fixed sets (statuses, codes, results) or the check registry
+ * (check ids), never from subjects, ids, URLs or record values.
  */
 public final class OfeMetrics implements EventListener, AutoCloseable {
 
@@ -34,6 +34,12 @@ public final class OfeMetrics implements EventListener, AutoCloseable {
 
   /** The value of {@code result} of a download that finished. */
   public static final String DOWNLOAD_OK = "ok";
+
+  /** The value of {@code result} of a publication that was published. */
+  public static final String PUBLISHED = "published";
+
+  /** The value of {@code result} of a publication that failed. */
+  public static final String FAILED = "failed";
 
   /** Content type of the Prometheus text format. */
   public static final String CONTENT_TYPE = PrometheusTextFormatWriter.CONTENT_TYPE;
@@ -69,6 +75,8 @@ public final class OfeMetrics implements EventListener, AutoCloseable {
   private final Counter downloadBytes;
   private final Counter reports;
   private final Counter authRejected;
+  private final Counter publications;
+  private final Counter publicationRetries;
   private boolean listening;
 
   /**
@@ -85,6 +93,26 @@ public final class OfeMetrics implements EventListener, AutoCloseable {
       IntSupplier queued,
       IntSupplier running,
       BooleanSupplier runnerUp,
+      boolean jvm) {
+    this(build, queued, running, runnerUp, () -> 0, jvm);
+  }
+
+  /**
+   * Creates the metrics with the number of pending publications (PROJ-17 AC-20).
+   *
+   * @param build the build info
+   * @param queued the number of queued jobs
+   * @param running the number of running jobs
+   * @param runnerUp whether the check runner is ready
+   * @param pendingPublications the number of publications waiting or running (0 without publishing)
+   * @param jvm whether to register the standard JVM metrics
+   */
+  public OfeMetrics(
+      BuildInfo build,
+      IntSupplier queued,
+      IntSupplier running,
+      BooleanSupplier runnerUp,
+      IntSupplier pendingPublications,
       boolean jvm) {
     jobs =
         Counter.builder()
@@ -151,6 +179,22 @@ public final class OfeMetrics implements EventListener, AutoCloseable {
             .name("ofe_auth_rejected_total")
             .help("Job requests refused (401, or 403 without the submit role)")
             .register(registry);
+    publications =
+        Counter.builder()
+            .name("ofe_publications_total")
+            .help("Publications to the OFC that ended, by result (published or failed)")
+            .labelNames("result")
+            .register(registry);
+    GaugeWithCallback.builder()
+        .name("ofe_publications_pending")
+        .help("Publications to the OFC waiting or running now")
+        .callback(cb -> cb.call(pendingPublications.getAsInt()))
+        .register(registry);
+    publicationRetries =
+        Counter.builder()
+            .name("ofe_publication_retries_total")
+            .help("Publication attempts that failed transiently and are repeated")
+            .register(registry);
     Info info =
         Info.builder()
             .name("ofe_build_info")
@@ -169,6 +213,8 @@ public final class OfeMetrics implements EventListener, AutoCloseable {
     jobs.labelValues(JobStatus.CANCELLED.json(), NONE);
     downloads.labelValues(DOWNLOAD_OK);
     downloadBytes.labelValues(DOWNLOAD_OK);
+    publications.labelValues(PUBLISHED);
+    publications.labelValues(FAILED);
   }
 
   /** Starts listening to the catalogue events. */
@@ -206,6 +252,9 @@ public final class OfeMetrics implements EventListener, AutoCloseable {
       case DOWNLOAD_FAILED -> downloaded(text(fields, "code"), fields.get("bytes"));
       case REPORT_ISSUED -> reports.inc();
       case AUTH_REJECTED -> authRejected.inc();
+      case PUBLISH_FINISHED -> publications.labelValues(PUBLISHED).inc();
+      case PUBLISH_FAILED -> publications.labelValues(FAILED).inc();
+      case PUBLISH_RETRYING -> publicationRetries.inc();
       default -> {
         // other events have no metric
       }

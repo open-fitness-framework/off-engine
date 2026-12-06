@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: OFF Engine (OFE) HTTP API
-  version: 0.4.0
+  version: 0.5.0
   summary: Job API of the OFF Engine. Produces evidence only; never decides fitness.
   description: |
     Hand-written contract of the OFE's HTTP API. An endpoint that is not in this document does not
@@ -363,7 +363,9 @@ paths:
         The state of every configured health component, only with the health token
         (`Authorization: Bearer <token>`, the content of the file named by `HEALTH_TOKEN_FILE` or
         `health.tokenFile`). Components that are not configured are left out: `runner` only with
-        `checks.runner=remote`, `gateway-jwks` only with a gateway. Each component counts as
+        `checks.runner=remote`, `gateway-jwks` only with a gateway, `ofc` only with publishing to
+        the OFF Catalogue configured (never critical; its entry also carries the `pending` and
+        `failed` publications). Each component counts as
         `down` with `error: "timeout"` when it does not answer within 3 s; results are reused for
         2 s, and a running check is shared by concurrent requests. `status` is `down` (HTTP 503)
         when a critical component is down, `degraded` (HTTP 200) when only non-critical ones are,
@@ -627,7 +629,18 @@ components:
           description: >-
             Why the component is down, a short fixed text such as `timeout`, `not connected`,
             `hello mismatch`, `key not loadable`, `kid not in JWKS`,
-            `data directory not writable`, `job directory not writable` or `refresh failed`.
+            `data directory not writable`, `job directory not writable` or `refresh failed`;
+            for `ofc`: `unreachable`, `timeout`, `token_rejected` or `not_publisher`.
+        pending:
+          type: integer
+          minimum: 0
+          description: >-
+            Only for `ofc`: the publications waiting or running now (recorded in the data
+            directory, PROJ-17).
+        failed:
+          type: integer
+          minimum: 0
+          description: Only for `ofc`: the publications that failed since the service started.
       oneOf:
         - required: [latencyMs]
         - required: [error]
@@ -712,6 +725,60 @@ components:
             minimum: 1
         problem:
           $ref: "#/components/schemas/JobProblem"
+        publication:
+          $ref: "#/components/schemas/Publication"
+    Publication:
+      description: >-
+        Only for a succeeded job of a service that publishes to the OFF Catalogue (`ofc.baseUrl`,
+        PROJ-17): the publication of the report and its evidence, made in the background after
+        the job succeeded. `pending` while it waits or runs (transient failures are retried for
+        `ofc.retryFor`, default 24 h from the job's success), `published` with the report's URL at
+        the OFC, `failed` with the code of the refusal or of the last transient failure.
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [pending, published, failed]
+        url:
+          type: string
+          format: uri
+          description: Only when `published`: the absolute URL of the report at the OFC.
+        code:
+          type: string
+          pattern: "^[A-Z][A-Z0-9_]*$"
+          description: >-
+            Only when `failed`: the OFC's problem code (e.g. `UNSUPPORTED_MEDIA_TYPE`,
+            `REPORT_REJECTED`), `OFC_HTTP_<status>` when its answer had none, or the OFE's own
+            code (`OFC_UNREACHABLE`, `OFC_TOKEN_UNREADABLE`, `PUBLICATION_INPUT_MISSING`,
+            `EVIDENCE_CORRUPT`).
+      allOf:
+        - if:
+            properties:
+              status:
+                const: published
+          then:
+            required: [url]
+            not:
+              required: [code]
+        - if:
+            properties:
+              status:
+                const: failed
+          then:
+            required: [code]
+            not:
+              required: [url]
+        - if:
+            properties:
+              status:
+                const: pending
+          then:
+            not:
+              anyOf:
+                - required: [url]
+                - required: [code]
     JobProblem:
       description: Only for a failed job.
       type: object

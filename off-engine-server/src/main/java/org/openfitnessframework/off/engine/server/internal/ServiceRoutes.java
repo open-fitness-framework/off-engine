@@ -334,6 +334,17 @@ public final class ServiceRoutes {
       p.put("detail", problem.detail());
       Json.addViolations(p.putArray("violations"), problem.violations());
     }
+    JobView.Publication publication = view.publication();
+    if (publication != null) {
+      ObjectNode p = node.putObject("publication");
+      p.put("status", publication.status());
+      if (publication.url() != null) {
+        p.put("url", publication.url());
+      }
+      if (publication.code() != null) {
+        p.put("code", publication.code());
+      }
+    }
     return node;
   }
 

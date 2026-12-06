@@ -8,6 +8,8 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.engine.events.OfeEvent;
 import org.openfitnessframework.off.engine.evidence.EvidenceStore;
+import org.openfitnessframework.off.engine.publish.PublishSettings;
+import org.openfitnessframework.off.engine.publish.Publisher;
 import org.openfitnessframework.off.engine.runner.RemoteChecks;
 import org.openfitnessframework.off.engine.server.internal.DirectoryProbe;
 import org.openfitnessframework.off.engine.server.internal.EngineJobRunner;
@@ -24,6 +26,7 @@ import org.openfitnessframework.off.engine.server.internal.JobService;
 import org.openfitnessframework.off.engine.server.internal.ManagementServer;
 import org.openfitnessframework.off.engine.server.internal.OfeMetrics;
 import org.openfitnessframework.off.engine.server.internal.OpenApiDocument;
+import org.openfitnessframework.off.engine.server.internal.Publications;
 import org.openfitnessframework.off.engine.server.internal.ReportStore;
 import org.openfitnessframework.off.engine.server.internal.ServiceRoutes;
 
@@ -54,6 +57,7 @@ public final class OfeServer implements AutoCloseable {
   private final @Nullable RemoteChecks runner;
   private final @Nullable OfeMetrics metrics;
   private final @Nullable ManagementServer management;
+  private final @Nullable Publications publications;
   private boolean closed;
 
   private OfeServer(
@@ -62,7 +66,9 @@ public final class OfeServer implements AutoCloseable {
       ServiceSettings settings,
       @Nullable RemoteChecks runner,
       @Nullable OfeMetrics metrics,
-      @Nullable ManagementServer management) {
+      @Nullable ManagementServer management,
+      @Nullable Publications publications) {
+    this.publications = publications;
     this.app = app;
     this.jobs = jobs;
     this.settings = settings;
@@ -119,6 +125,12 @@ public final class OfeServer implements AutoCloseable {
         List.of(
             DirectoryProbe.prepare(config.dataDirectory()),
             DirectoryProbe.prepare(config.jobDirectory()));
+    PublishSettings publish = setup.publish();
+    Publications publications =
+        publish == null
+            ? null
+            : new Publications(
+                new Publisher(publish, setup.clock()), config.dataDirectory(), setup.clock());
     JobService jobs =
         new JobService(
             runner,
@@ -130,7 +142,8 @@ public final class OfeServer implements AutoCloseable {
                 settings.jobQueueSize(),
                 settings.jobWorkers(),
                 settings.jobsPerSubject(),
-                settings.jobRetention()));
+                settings.jobRetention()),
+            publications);
     ServiceRoutes.Authenticator auth;
     ServiceSettings.Gateway gateway = settings.gateway();
     GatewayJwks gatewayKeys = null;
@@ -152,7 +165,8 @@ public final class OfeServer implements AutoCloseable {
                     storage.get(0),
                     storage.get(1),
                     setup.runner(),
-                    gatewayKeys)),
+                    gatewayKeys,
+                    publications)),
             new HealthToken(health.token()),
             health.version(),
             health.commit(),
@@ -181,6 +195,7 @@ public final class OfeServer implements AutoCloseable {
               jobs::queued,
               jobs::running,
               () -> remote != null && remote.isReady(),
+              publications == null ? () -> 0 : publications::pending,
               true);
       management = ManagementServer.start(config.host(), metricsSetup.port(), metrics);
       metrics.listen();
@@ -202,6 +217,9 @@ public final class OfeServer implements AutoCloseable {
       if (management != null) {
         management.close();
       }
+      if (publications != null) {
+        publications.close();
+      }
       throw e;
     }
     base[0] =
@@ -209,6 +227,16 @@ public final class OfeServer implements AutoCloseable {
             ? settings.publicBaseUrl().toString()
             : "http://" + urlHost(config.host()) + ":" + app.port() + "/";
     jobs.start();
+    if (publications != null && publish != null) {
+      int resumed = publications.resume();
+      OfeEvent.PUBLISH_CONFIGURED
+          .line()
+          .with("ofc", publish.baseUrl().toString())
+          .with("retryForSeconds", publish.retryFor().toSeconds())
+          .with("parallelism", publish.parallelism())
+          .with("resumed", resumed)
+          .log();
+    }
     OfeEvent.SERVICE_STARTED
         .line()
         .with("service", "serve")
@@ -219,7 +247,7 @@ public final class OfeServer implements AutoCloseable {
         .with("checksRunner", settings.checksRunner())
         .withNumber("metricsPort", management == null ? null : (long) management.port())
         .log();
-    return new OfeServer(app, jobs, settings, setup.runner(), metrics, management);
+    return new OfeServer(app, jobs, settings, setup.runner(), metrics, management, publications);
   }
 
   private static String urlHost(String host) {
@@ -269,6 +297,10 @@ public final class OfeServer implements AutoCloseable {
     }
     closed = true;
     jobs.shutdown(settings.shutdownGracePeriod());
+    if (publications != null) {
+      // pending publications keep their records and resume after the next start (EC-5)
+      publications.close();
+    }
     if (runner != null) {
       runner.close();
     }

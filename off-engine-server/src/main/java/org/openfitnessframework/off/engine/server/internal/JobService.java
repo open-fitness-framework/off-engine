@@ -87,6 +87,7 @@ public final class JobService {
   private final Clock clock;
   private final Supplier<UUID> ids;
   private final Limits limits;
+  private final @Nullable Publications publications;
   private final JobStore store = new InMemoryJobStore();
   private final ReentrantLock lock = new ReentrantLock();
   private final Condition queued = lock.newCondition();
@@ -114,6 +115,29 @@ public final class JobService {
       Clock clock,
       Supplier<UUID> ids,
       Limits limits) {
+    this(runner, reports, jobDirectory, clock, ids, limits, null);
+  }
+
+  /**
+   * Creates the service with background publishing of every succeeded job's report (PROJ-17).
+   *
+   * @param runner the engine calls
+   * @param reports the report store
+   * @param jobDirectory the directory below which each job gets its own directory
+   * @param clock the clock
+   * @param ids the job id generator (random UUIDv4)
+   * @param limits the limits
+   * @param publications the background publisher, or {@code null} without publishing
+   */
+  public JobService(
+      JobRunner runner,
+      ReportStore reports,
+      Path jobDirectory,
+      Clock clock,
+      Supplier<UUID> ids,
+      Limits limits,
+      @Nullable Publications publications) {
+    this.publications = publications;
     this.runner = Objects.requireNonNull(runner, "runner");
     this.reports = Objects.requireNonNull(reports, "reports");
     this.jobDirectory = Objects.requireNonNull(jobDirectory, "jobDirectory");
@@ -446,24 +470,33 @@ public final class JobService {
     JobRunner.Outcome outcome = null;
     Exception failure = null;
     String stored = null;
+    Publications.State publication = null;
     try {
       JobVolume.createClosed(dir);
       outcome = runner.run(order, dir);
       if (outcome instanceof JobRunner.Issued issued && !isCancelled(job)) {
         reports.store(issued.digest().value(), issued.jws());
         stored = issued.digest().value();
+        if (publications != null) {
+          // recorded before the job is shown as succeeded (PROJ-17 AC-13)
+          publication = publications.register(job.id().toString(), stored, clock.instant());
+        }
       }
     } catch (IOException | RuntimeException e) {
       failure = e;
     } finally {
       deleteTree(dir);
     }
+    boolean publish = false;
     lock.lock();
     try {
       Instant now = clock.instant();
       running--;
       if (job.status() == JobStatus.CANCELLED) {
         discard(stored);
+        if (publication != null && publications != null) {
+          publications.discard(publication);
+        }
       } else if (failure != null) {
         job.failed(problem(job, failure), now);
         finished(job);
@@ -478,12 +511,18 @@ public final class JobService {
       } else if (outcome instanceof JobRunner.Issued issued) {
         job.succeeded(
             new JobView.ReportSummary(issued.reportId(), issued.digest(), issued.counts()), now);
+        job.publication(publication);
+        publish = publication != null;
         finished(job);
       }
       job.workerDone();
       idle.signalAll();
     } finally {
       lock.unlock();
+    }
+    if (publish && publications != null && publication != null) {
+      // the job is succeeded already; publishing runs in the background (AC-10)
+      publications.start(publication);
     }
   }
 

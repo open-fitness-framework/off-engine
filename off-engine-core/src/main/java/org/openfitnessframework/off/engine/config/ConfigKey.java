@@ -164,7 +164,28 @@ public enum ConfigKey {
    */
   METRICS_ENABLED("metrics.enabled", "OFE_METRICS_ENABLED", "--metrics-enabled", false),
   /** The management port of {@code serve} (PROJ-15); default 9464. */
-  METRICS_PORT("metrics.port", "OFE_METRICS_PORT", "--metrics-port", false);
+  METRICS_PORT("metrics.port", "OFE_METRICS_PORT", "--metrics-port", false),
+  /**
+   * The base URL of the OFF Catalogue reports and evidence are published to (PROJ-17): HTTPS,
+   * ending with {@code /}. Not set means publishing is off. In the YAML file {@code ofc.baseUrl},
+   * also as a nested {@code ofc:} mapping.
+   */
+  OFC_BASE_URL("ofc.baseUrl", "OFE_OFC_BASE_URL", "--ofc", false),
+  /**
+   * The file with the OFE's bearer token for the OFC (PROJ-17), read before every publication
+   * attempt and every health check; required with {@link #OFC_BASE_URL}. The token itself is never
+   * read from an environment variable.
+   */
+  OFC_TOKEN_FILE("ofc.tokenFile", "OFE_OFC_TOKEN_FILE", "--token-file", true),
+  /** A PEM file with extra CA certificates trusted for OFC requests (PROJ-17); none by default. */
+  OFC_CA_FILE("ofc.caFile", "OFE_OFC_CA_FILE", "--ofc-ca-file", true),
+  /**
+   * How long transient publication failures are retried, an ISO 8601 duration (PROJ-17); default 24
+   * hours for {@code serve} (from the job's success) and 2 minutes for {@code ofe publish}.
+   */
+  OFC_RETRY_FOR("ofc.retryFor", "OFE_OFC_RETRY_FOR", "--retry-for", false),
+  /** The largest number of publications of {@code serve} running at once (PROJ-17); default 2. */
+  OFC_PARALLELISM("ofc.parallelism", "OFE_OFC_PARALLELISM", "--ofc-parallelism", false);
 
   /** The separator of several paths in one value: the platform path separator. */
   public static final String PATH_LIST_SEPARATOR = java.io.File.pathSeparator;
@@ -223,7 +244,8 @@ public enum ConfigKey {
    *
    * @return {@code true} for {@link #SIGNING_KEY}, {@link #KEY_HISTORY}, {@link #PLUGIN_DIRECTORY},
    *     {@link #EXTERNAL_CHECKS_DIRECTORY}, {@link #ARTIFACT_DIRECTORIES}, {@link
-   *     #CHECK_CONFIGURATION}, {@link #DOWNLOAD_CA_FILE} and {@link #HEALTH_TOKEN_FILE}
+   *     #CHECK_CONFIGURATION}, {@link #DOWNLOAD_CA_FILE}, {@link #HEALTH_TOKEN_FILE}, {@link
+   *     #OFC_TOKEN_FILE} and {@link #OFC_CA_FILE}
    */
   public boolean isPath() {
     return path;

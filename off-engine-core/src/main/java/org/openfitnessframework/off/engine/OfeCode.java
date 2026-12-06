@@ -228,5 +228,60 @@ public enum OfeCode {
    * leak through {@code docker inspect}, {@code /proc} and child processes. The service does not
    * start.
    */
-  HEALTH_TOKEN_IN_ENVIRONMENT
+  HEALTH_TOKEN_IN_ENVIRONMENT,
+  /**
+   * PROJ-17: {@code ofc.baseUrl} is not an HTTPS URL ending with {@code /} (or has user info, a
+   * query or a fragment), or {@code ofe publish} has no OFC configured.
+   */
+  INVALID_OFC_BASE_URL,
+  /**
+   * PROJ-17: publishing is configured, but {@code ofc.tokenFile} is not set, the file is missing,
+   * not a regular file, unreadable or empty at startup.
+   */
+  OFC_TOKEN_FILE_INVALID,
+  /**
+   * PROJ-17: the environment variable {@code OFE_OFC_PUBLISH_TOKEN} is set; the OFC token is read
+   * only from the file named by {@code OFE_OFC_TOKEN_FILE}. {@code serve} and {@code publish} do
+   * not start.
+   */
+  OFC_TOKEN_IN_ENVIRONMENT,
+  /**
+   * PROJ-17: the token file could not be read before a publication attempt (missing, empty,
+   * unreadable); a transient failure, retried.
+   */
+  OFC_TOKEN_UNREADABLE,
+  /** PROJ-17: the OFC did not answer (connection failure, TLS failure, timeout); transient. */
+  OFC_UNREACHABLE,
+  /**
+   * PROJ-17: {@code GET v1/publisher} did not answer {@code 200} with {@code publisher: true};
+   * {@code ofe publish} sends nothing and exits 1.
+   */
+  OFC_NOT_PUBLISHER,
+  /**
+   * PROJ-17: a pending publication's report, evidence file or sidecar is missing from the data
+   * directory; the publication fails and is not retried.
+   */
+  PUBLICATION_INPUT_MISSING,
+  /**
+   * PROJ-17: a stored evidence file no longer matches its digest; it is not uploaded and the
+   * publication fails.
+   */
+  EVIDENCE_CORRUPT,
+  /**
+   * {@code ofe publish} (PROJ-17): the report file is not a compact JWS whose payload off-core
+   * reads as a fitness report credential.
+   */
+  INVALID_REPORT,
+  /**
+   * {@code ofe publish} (PROJ-17): an evidence item of the report has no file {@code <sha256-hex>}
+   * in the evidence directory (or no evidence directory was given).
+   */
+  EVIDENCE_MISSING,
+  /** {@code ofe publish} (PROJ-17): an evidence file does not match the digest the report pins. */
+  EVIDENCE_DIGEST_MISMATCH,
+  /**
+   * {@code ofe publish} (PROJ-17): an evidence file's sidecar {@code <sha256-hex>.json} is missing
+   * or has no {@code mediaType}.
+   */
+  EVIDENCE_SIDECAR_INVALID
 }

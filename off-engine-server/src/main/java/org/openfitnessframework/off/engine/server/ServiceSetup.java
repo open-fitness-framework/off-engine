@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.engine.OffEngine;
+import org.openfitnessframework.off.engine.publish.PublishSettings;
 import org.openfitnessframework.off.engine.runner.RemoteChecks;
 
 /**
@@ -21,6 +22,7 @@ import org.openfitnessframework.off.engine.runner.RemoteChecks;
  *     service is ready only while it is ready, and closes it when it stops
  * @param health the health token, version, commit and signing-key probe of {@code /health} (PROJ-3)
  * @param metrics whether and where {@code /metrics} is served (PROJ-15)
+ * @param publish the settings of publishing to the OFC (PROJ-17), or {@code null} without
  */
 public record ServiceSetup(
     ServiceSettings settings,
@@ -31,7 +33,34 @@ public record ServiceSetup(
     Clock clock,
     @Nullable RemoteChecks runner,
     HealthSetup health,
-    MetricsSetup metrics) {
+    MetricsSetup metrics,
+    @Nullable PublishSettings publish) {
+
+  /**
+   * A setup without publishing.
+   *
+   * @param settings the service settings
+   * @param engine the engine
+   * @param issuer the issuer URI
+   * @param issuerJwks the issuer's public JWKS
+   * @param paths the JWKS and evidence paths
+   * @param clock the clock
+   * @param runner the check runner connection, or {@code null}
+   * @param health the {@code /health} setup
+   * @param metrics the {@code /metrics} setup
+   */
+  public ServiceSetup(
+      ServiceSettings settings,
+      OffEngine engine,
+      String issuer,
+      String issuerJwks,
+      ServicePaths paths,
+      Clock clock,
+      @Nullable RemoteChecks runner,
+      HealthSetup health,
+      MetricsSetup metrics) {
+    this(settings, engine, issuer, issuerJwks, paths, clock, runner, health, metrics, null);
+  }
 
   /** Checks and copies the components. */
   public ServiceSetup {
