@@ -1,0 +1,193 @@
+package org.openfitnessframework.off.engine.cli;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Path;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.openfitnessframework.off.engine.server.OfeServer;
+import org.openfitnessframework.off.engine.server.ServicePaths;
+import org.slf4j.LoggerFactory;
+import picocli.CommandLine;
+
+/** {@code ofe serve}: the startup rules of the HTTP service (PROJ-13 AC-6, AC-17, AC-20, EC-7). */
+@SuppressWarnings("NullAway") // the gateway is asserted to be present
+class ServeCommandTest {
+
+  static final String ISSUER = "https://ofe.example.org/issuer";
+
+  @TempDir Path dir;
+
+  private final Map<String, String> env = new HashMap<>();
+  private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
+  private String err = "";
+
+  @BeforeEach
+  void setUp() {
+    logs.start();
+    ((Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME)).addAppender(logs);
+    env.put("OFE_DATA_DIR", dir.resolve("data").toString());
+    env.put("OFE_JOB_DIR", dir.resolve("jobs").toString());
+    env.put("PORT", "0");
+    env.put("OFE_ISSUER", ISSUER);
+  }
+
+  @AfterEach
+  void tearDown() {
+    ((Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME)).detachAppender(logs);
+  }
+
+  private Ofe ofe() {
+    return new Ofe(
+        env,
+        Clock.fixed(Instant.parse("2026-12-06T10:00:00Z"), ZoneOffset.UTC),
+        new SecureRandom());
+  }
+
+  private int run(String... args) {
+    StringWriter o = new StringWriter();
+    StringWriter e = new StringWriter();
+    CommandLine cli = Ofe.commandLine(ofe());
+    cli.setOut(new PrintWriter(o, true));
+    cli.setErr(new PrintWriter(e, true));
+    int code = cli.execute(args);
+    err = e.toString();
+    return code;
+  }
+
+  private ServeCommand serve(String... args) {
+    CommandLine cli = Ofe.commandLine(ofe());
+    CommandLine.ParseResult parsed = cli.parseArgs(args);
+    return (ServeCommand) parsed.subcommand().commandSpec().userObject();
+  }
+
+  private Path key() {
+    Path key = dir.resolve("signing-key.jwk");
+    assertThat(run("keys", "generate", "--out", key.toString())).isZero();
+    env.put("OFE_SIGNING_KEY_FILE", key.toString());
+    return key;
+  }
+
+  private boolean logged(String prefix) {
+    return logs.list.stream().anyMatch(e -> e.getFormattedMessage().startsWith(prefix));
+  }
+
+  @Test
+  void refusesToStartWithoutTheLocalRunnerOptIn() {
+    key();
+    assertThat(run("serve")).isEqualTo(2);
+    assertThat(err).contains("RUNNER_NOT_AVAILABLE");
+  }
+
+  @Test
+  void refusesToStartWithoutASigningKey() {
+    assertThat(run("serve", "--checks-runner", "local")).isEqualTo(2);
+    assertThat(err).contains("INVALID_CONFIG").contains("signing key is required");
+    env.remove("OFE_ISSUER");
+    assertThat(run("serve", "--checks-runner", "local")).isEqualTo(2);
+    assertThat(err).contains("ISSUER_MISSING");
+  }
+
+  @Test
+  void refusesANonLoopbackBindWithoutAGateway() {
+    key();
+    assertThat(run("serve", "--checks-runner", "local", "--bind", "0.0.0.0")).isEqualTo(2);
+    assertThat(err).contains("BIND_NOT_ALLOWED");
+  }
+
+  @Test
+  void refusesAnIssuerPathThatCollidesWithTheApi() {
+    env.put("OFE_ISSUER", "https://ofe.example.org/v1");
+    key();
+    assertThat(
+            run(
+                "serve",
+                "--checks-runner",
+                "local",
+                "--public-base-url",
+                "https://ofe.example.org/"))
+        .isEqualTo(2);
+    assertThat(err).contains("PATH_COLLISION");
+  }
+
+  @Test
+  void withoutAGatewayItServesOnLoopbackAndSaysWhy() throws Exception {
+    key();
+    ServeCommand.Prepared prepared = serve("serve", "--checks-runner", "local").prepare();
+
+    assertThat(prepared.config().host()).isEqualTo("127.0.0.1");
+    assertThat(prepared.setup().settings().gateway()).isNull();
+    assertThat(prepared.setup().paths()).isEqualTo(new ServicePaths(null, null));
+    assertThat(prepared.setup().issuerJwks()).contains("\"keys\"").doesNotContain("\"d\"");
+    assertThat(logged("checks.local")).isTrue();
+    assertThat(logged("service.loopback_only")).isTrue();
+    assertThat(logged("jwks.external")).isTrue();
+
+    try (OfeServer server = OfeServer.start(prepared.config(), prepared.setup())) {
+      HttpResponse<String> jobs =
+          HttpClient.newHttpClient()
+              .send(
+                  HttpRequest.newBuilder(
+                          URI.create("http://127.0.0.1:" + server.port() + "/v1/jobs"))
+                      .build(),
+                  HttpResponse.BodyHandlers.ofString());
+      assertThat(jobs.statusCode()).isEqualTo(200);
+    }
+  }
+
+  @Test
+  void withAGatewayItServesTheJwksAtTheIssuerPath() {
+    key();
+    env.put("OFE_GATEWAY_ISSUER", "https://gateway.example.org");
+    env.put("OFE_GATEWAY_AUDIENCE", "https://ofe.example.org");
+    env.put("OFE_GATEWAY_JWKS_URL", "https://gateway.example.org/jwks");
+    env.put("OFE_EVIDENCE_BASE_URL", "https://cdn.example.org/evidence/");
+    ServeCommand.Prepared prepared =
+        serve(
+                "serve",
+                "--checks-runner",
+                "local",
+                "--public-base-url",
+                "https://ofe.example.org/",
+                "--gateway-role-claim",
+                "groups",
+                "--gateway-role-value",
+                "assessors",
+                "--job-queue-size",
+                "7",
+                "--job-workers",
+                "3",
+                "--jobs-per-subject",
+                "4",
+                "--job-retention",
+                "PT1H",
+                "--shutdown-grace-period",
+                "PT5S")
+            .prepare();
+
+    assertThat(prepared.config().host()).isEqualTo("0.0.0.0");
+    assertThat(prepared.setup().paths()).isEqualTo(new ServicePaths("/issuer", null));
+    assertThat(prepared.setup().settings().gateway().roleClaim()).isEqualTo("groups");
+    assertThat(prepared.setup().settings().jobQueueSize()).isEqualTo(7);
+    assertThat(logged("service.loopback_only")).isFalse();
+    assertThat(logged("jwks.external")).isFalse();
+    assertThat(logged("evidence.external")).isTrue();
+  }
+}
