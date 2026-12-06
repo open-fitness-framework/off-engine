@@ -14,7 +14,7 @@ import picocli.CommandLine.Command;
  * Entry point of {@code ofe}.
  *
  * <p>Exit codes: {@code 0} success, {@code 1} a check reported a negative result (e.g. {@code
- * runner --ping} got no answer), {@code 2} usage error or invalid input, {@code 3} internal error.
+ * runner --probe} found no live runner), {@code 2} usage error or invalid input, {@code 3} internal error.
  */
 @Command(
     name = "ofe",
