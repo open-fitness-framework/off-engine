@@ -243,8 +243,11 @@ final class ConfigOptions {
               + " downloadParallelism, environment: OFE_DOWNLOAD_PARALLELISM).")
   @Nullable String downloadParallelism;
 
+  /** Settings given by options of one command only (e.g. the service options of serve). */
+  final Map<ConfigKey, String> extra = new EnumMap<>(ConfigKey.class);
+
   Map<ConfigKey, String> values() {
-    Map<ConfigKey, String> values = new EnumMap<>(ConfigKey.class);
+    Map<ConfigKey, String> values = new EnumMap<>(extra);
     put(values, ConfigKey.ISSUER, issuer);
     put(values, ConfigKey.REPORT_ID_BASE, reportIdBase);
     put(values, ConfigKey.OPERATOR, operator);

@@ -1,0 +1,139 @@
+package org.openfitnessframework.off.engine.server.internal;
+
+import java.time.Instant;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import org.jspecify.annotations.Nullable;
+import org.openfitnessframework.off.engine.order.Order;
+
+/**
+ * One job in memory. Mutable; every change happens under the lock of {@link JobService}.
+ *
+ * <p>The owner is the {@code sub} of the token that created the job, compared exactly; it is never
+ * part of a response.
+ */
+public final class Job {
+
+  private final UUID id;
+  private final String owner;
+  private final Instant createdAt;
+  private final CountDownLatch done = new CountDownLatch(1);
+  private @Nullable Order order;
+  private JobStatus status = JobStatus.QUEUED;
+  private @Nullable Instant startedAt;
+  private @Nullable Instant finishedAt;
+  private @Nullable Thread worker;
+  private JobView.@Nullable ReportSummary report;
+  private JobView.@Nullable JobProblem problem;
+
+  /**
+   * Creates a queued job.
+   *
+   * @param id the id
+   * @param owner the owner's subject
+   * @param order the order
+   * @param createdAt when it was accepted
+   */
+  public Job(UUID id, String owner, Order order, Instant createdAt) {
+    this.id = Objects.requireNonNull(id, "id");
+    this.owner = Objects.requireNonNull(owner, "owner");
+    this.order = Objects.requireNonNull(order, "order");
+    this.createdAt = Objects.requireNonNull(createdAt, "createdAt");
+  }
+
+  /**
+   * The id.
+   *
+   * @return the id
+   */
+  public UUID id() {
+    return id;
+  }
+
+  /**
+   * The owner's subject.
+   *
+   * @return the subject
+   */
+  public String owner() {
+    return owner;
+  }
+
+  /**
+   * When the job was accepted.
+   *
+   * @return the time
+   */
+  public Instant createdAt() {
+    return createdAt;
+  }
+
+  /**
+   * The status.
+   *
+   * @return the status
+   */
+  public JobStatus status() {
+    return status;
+  }
+
+  /**
+   * When the job finished, or {@code null}.
+   *
+   * @return the time
+   */
+  public @Nullable Instant finishedAt() {
+    return finishedAt;
+  }
+
+  /**
+   * An immutable view for responses.
+   *
+   * @return the view
+   */
+  public JobView view() {
+    return new JobView(id, status, createdAt, startedAt, finishedAt, report, problem);
+  }
+
+  CountDownLatch done() {
+    return done;
+  }
+
+  @Nullable Order order() {
+    return order;
+  }
+
+  @Nullable Thread worker() {
+    return worker;
+  }
+
+  void start(Instant now, Thread thread) {
+    status = JobStatus.RUNNING;
+    startedAt = now;
+    worker = thread;
+  }
+
+  void finish(JobStatus end, Instant now) {
+    status = end;
+    if (finishedAt == null) {
+      finishedAt = now;
+    }
+    order = null;
+  }
+
+  void succeeded(JobView.ReportSummary summary, Instant now) {
+    report = summary;
+    finish(JobStatus.SUCCEEDED, now);
+  }
+
+  void failed(JobView.JobProblem why, Instant now) {
+    problem = why;
+    finish(JobStatus.FAILED, now);
+  }
+
+  void workerDone() {
+    worker = null;
+    done.countDown();
+  }
+}

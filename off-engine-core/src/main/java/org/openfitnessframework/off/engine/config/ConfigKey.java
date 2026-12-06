@@ -101,7 +101,46 @@ public enum ConfigKey {
       "downloadTotalTimeout", "OFE_DOWNLOAD_TOTAL_TIMEOUT", "--download-total-timeout", false),
   /** The largest number of files of one order downloading at the same time; default 4. */
   DOWNLOAD_PARALLELISM(
-      "downloadParallelism", "OFE_DOWNLOAD_PARALLELISM", "--download-parallelism", false);
+      "downloadParallelism", "OFE_DOWNLOAD_PARALLELISM", "--download-parallelism", false),
+  /**
+   * The address the HTTP service binds to (PROJ-13); default {@code 0.0.0.0} with a gateway, {@code
+   * 127.0.0.1} without one (then only loopback addresses are accepted).
+   */
+  BIND("bind", "OFE_BIND", "--bind", false),
+  /** The issuer ({@code iss}) of the gateway's tokens (PROJ-13); none means no gateway. */
+  GATEWAY_ISSUER("gatewayIssuer", "OFE_GATEWAY_ISSUER", "--gateway-issuer", false),
+  /** The audience ({@code aud}) the gateway's tokens must name for the OFE (PROJ-13). */
+  GATEWAY_AUDIENCE("gatewayAudience", "OFE_GATEWAY_AUDIENCE", "--gateway-audience", false),
+  /** The URL of the gateway's JWKS (PROJ-13): HTTPS, plain HTTP only for a loopback host. */
+  GATEWAY_JWKS_URL("gatewayJwksUrl", "OFE_GATEWAY_JWKS_URL", "--gateway-jwks-url", false),
+  /** The token claim that must contain the submit role (PROJ-13); default {@code roles}. */
+  GATEWAY_ROLE_CLAIM("gatewayRoleClaim", "OFE_GATEWAY_ROLE_CLAIM", "--gateway-role-claim", false),
+  /** The value of the role claim that allows submitting jobs; default {@code ofe:submit}. */
+  GATEWAY_ROLE_VALUE("gatewayRoleValue", "OFE_GATEWAY_ROLE_VALUE", "--gateway-role-value", false),
+  /**
+   * The external base URL of the HTTP service (PROJ-13), ending with {@code /}; HTTPS and required
+   * with a gateway. Every {@code Location} header and link is built from it.
+   */
+  PUBLIC_BASE_URL("publicBaseUrl", "OFE_PUBLIC_BASE_URL", "--public-base-url", false),
+  /**
+   * Where the HTTP service runs checks ({@code checks.runner}): {@code remote} (the check runner,
+   * PROJ-14; the default) or {@code local} (in the service process, explicit opt-in).
+   */
+  CHECKS_RUNNER("checksRunner", "OFE_CHECKS_RUNNER", "--checks-runner", false),
+  /** The largest number of queued jobs of the HTTP service (PROJ-13); default 100. */
+  JOB_QUEUE_SIZE("jobQueueSize", "OFE_JOB_QUEUE_SIZE", "--job-queue-size", false),
+  /** The number of jobs the HTTP service runs at the same time (PROJ-13); default 2. */
+  JOB_WORKERS("jobWorkers", "OFE_JOB_WORKERS", "--job-workers", false),
+  /** The largest number of queued or running jobs of one subject (PROJ-13); default 10. */
+  JOBS_PER_SUBJECT("jobsPerSubject", "OFE_JOBS_PER_SUBJECT", "--jobs-per-subject", false),
+  /** How long finished jobs are kept, an ISO 8601 duration (PROJ-13); default 24 hours. */
+  JOB_RETENTION("jobRetention", "OFE_JOB_RETENTION", "--job-retention", false),
+  /**
+   * How long running jobs may finish after {@code SIGTERM}, an ISO 8601 duration (PROJ-13); default
+   * 30 seconds.
+   */
+  SHUTDOWN_GRACE_PERIOD(
+      "shutdownGracePeriod", "OFE_SHUTDOWN_GRACE_PERIOD", "--shutdown-grace-period", false);
 
   /** The separator of several paths in one value: the platform path separator. */
   public static final String PATH_LIST_SEPARATOR = java.io.File.pathSeparator;

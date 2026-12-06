@@ -66,6 +66,23 @@ final class SnapshotStage {
   }
 
   /**
+   * Checks what can be checked without reading or downloading anything: the location form against
+   * the binding ({@code KIND_MISMATCH}) and every URL against the network controls ({@code
+   * DOWNLOAD_BLOCKED}, without a name lookup).
+   *
+   * @param snapshot the order's snapshot
+   * @return the violations, empty if the snapshot can be prepared
+   */
+  List<EngineViolation> check(OrderSnapshot snapshot) {
+    List<EngineViolation> kind = checkKind(snapshot);
+    if (!kind.isEmpty()) {
+      return kind;
+    }
+    List<UrlRef> urls = urls(snapshot);
+    return urls.isEmpty() ? List.of() : downloader.preflight(urls);
+  }
+
+  /**
    * Prepares the snapshot.
    *
    * @param snapshot the order's snapshot

@@ -1,41 +1,56 @@
 package org.openfitnessframework.off.engine.cli;
 
+import java.nio.charset.StandardCharsets;
 import java.util.EnumSet;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import org.jspecify.annotations.Nullable;
+import org.openfitnessframework.off.engine.Checked;
+import org.openfitnessframework.off.engine.OfeCode;
+import org.openfitnessframework.off.engine.OffEngine;
 import org.openfitnessframework.off.engine.config.ConfigKey;
 import org.openfitnessframework.off.engine.config.EffectiveConfig;
 import org.openfitnessframework.off.engine.config.IssuerConfig;
+import org.openfitnessframework.off.engine.config.UuidV7Generator;
+import org.openfitnessframework.off.engine.evidence.EvidenceStore;
 import org.openfitnessframework.off.engine.execution.ExecutionSettings;
 import org.openfitnessframework.off.engine.keys.LoadedKeys;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
 import org.openfitnessframework.off.engine.report.ArtifactDirectories;
+import org.openfitnessframework.off.engine.report.AssessmentSetup;
 import org.openfitnessframework.off.engine.report.CheckConfiguration;
 import org.openfitnessframework.off.engine.server.OfeServer;
 import org.openfitnessframework.off.engine.server.ServerConfig;
+import org.openfitnessframework.off.engine.server.ServicePaths;
+import org.openfitnessframework.off.engine.server.ServiceSettings;
+import org.openfitnessframework.off.engine.server.ServiceSetup;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Model.CommandSpec;
+import picocli.CommandLine.Option;
 import picocli.CommandLine.Spec;
 
 /**
- * {@code ofe serve}: runs the HTTP service until the process is stopped.
+ * {@code ofe serve}: runs the HTTP service (PROJ-13) until the process is stopped.
  *
- * <p>Configuration through environment variables: {@code PORT} (default 8080), {@code
- * OFE_DATA_DIR}, {@code OFE_JOB_DIR}, and the issuer configuration (file, {@code OFE_…} variables,
- * options). When an issuer configuration is given, it is validated, and a configured signing key is
- * loaded and its test signature verified before the service starts. The check registry (built-in
- * checks and the plug-in directory) is loaded before the service starts as well.
+ * <p>Configuration: {@code PORT} (default 8080), {@code OFE_DATA_DIR}, {@code OFE_JOB_DIR}, the
+ * issuer configuration with a signing key (required: the service signs reports and publishes the
+ * JWKS), the check settings and the service settings (gateway, {@code publicBaseUrl}, {@code
+ * checks.runner}, bind address, job limits). Everything is validated, the signing key loaded and
+ * its test signature verified, and the check registry loaded before the service starts; any problem
+ * ends {@code serve} with exit code 2. {@code SIGTERM} stops it gracefully.
  */
 @Command(
     name = "serve",
     description = {
-      "Run the HTTP service on 0.0.0.0:$PORT (default 8080).",
-      "Environment: PORT, OFE_DATA_DIR, OFE_JOB_DIR and the OFE_… issuer configuration."
+      "Run the HTTP service (job API, JWKS, evidence) on $PORT (default 8080).",
+      "Needs the issuer configuration with a signing key and checks.runner=local (until the"
+          + " check runner exists). Without a gateway it binds to 127.0.0.1 only.",
+      "Environment: PORT, OFE_DATA_DIR, OFE_JOB_DIR and the OFE_… configuration."
     })
 final class ServeCommand implements Callable<Integer> {
 
@@ -55,12 +70,107 @@ final class ServeCommand implements Callable<Integer> {
 
   @Mixin ConfigOptions options = new ConfigOptions();
 
+  @Option(
+      names = "--bind",
+      paramLabel = "<address>",
+      description =
+          "Address to bind; default 0.0.0.0 with a gateway, 127.0.0.1 without (then only loopback"
+              + " is allowed) (file: bind, environment: OFE_BIND).")
+  @Nullable String bind;
+
+  @Option(
+      names = "--gateway-issuer",
+      paramLabel = "<iss>",
+      description = "Issuer of the gateway's tokens (file: gatewayIssuer, OFE_GATEWAY_ISSUER).")
+  @Nullable String gatewayIssuer;
+
+  @Option(
+      names = "--gateway-audience",
+      paramLabel = "<aud>",
+      description =
+          "Audience the gateway's tokens must name (file: gatewayAudience, OFE_GATEWAY_AUDIENCE).")
+  @Nullable String gatewayAudience;
+
+  @Option(
+      names = "--gateway-jwks-url",
+      paramLabel = "<url>",
+      description =
+          "URL of the gateway's JWKS, https (file: gatewayJwksUrl, OFE_GATEWAY_JWKS_URL).")
+  @Nullable String gatewayJwksUrl;
+
+  @Option(
+      names = "--gateway-role-claim",
+      paramLabel = "<claim>",
+      description =
+          "Claim with the submit role, default roles (file: gatewayRoleClaim,"
+              + " OFE_GATEWAY_ROLE_CLAIM).")
+  @Nullable String gatewayRoleClaim;
+
+  @Option(
+      names = "--gateway-role-value",
+      paramLabel = "<role>",
+      description =
+          "Role that allows submitting jobs, default ofe:submit (file: gatewayRoleValue,"
+              + " OFE_GATEWAY_ROLE_VALUE).")
+  @Nullable String gatewayRoleValue;
+
+  @Option(
+      names = "--public-base-url",
+      paramLabel = "<url>",
+      description =
+          "External base URL ending with /, https; required with a gateway (file: publicBaseUrl,"
+              + " OFE_PUBLIC_BASE_URL).")
+  @Nullable String publicBaseUrl;
+
+  @Option(
+      names = "--checks-runner",
+      paramLabel = "<mode>",
+      description =
+          "Where checks run: remote (default, not available yet) or local (in this process)"
+              + " (file: checksRunner, OFE_CHECKS_RUNNER).")
+  @Nullable String checksRunner;
+
+  @Option(
+      names = "--job-queue-size",
+      paramLabel = "<n>",
+      description = "Largest number of queued jobs, default 100 (OFE_JOB_QUEUE_SIZE).")
+  @Nullable String jobQueueSize;
+
+  @Option(
+      names = "--job-workers",
+      paramLabel = "<n>",
+      description = "Jobs running at the same time, default 2 (OFE_JOB_WORKERS).")
+  @Nullable String jobWorkers;
+
+  @Option(
+      names = "--jobs-per-subject",
+      paramLabel = "<n>",
+      description =
+          "Largest number of queued or running jobs per subject, default 10"
+              + " (OFE_JOBS_PER_SUBJECT).")
+  @Nullable String jobsPerSubject;
+
+  @Option(
+      names = "--job-retention",
+      paramLabel = "<duration>",
+      description = "How long finished jobs are kept, default PT24H (OFE_JOB_RETENTION).")
+  @Nullable String jobRetention;
+
+  @Option(
+      names = "--shutdown-grace-period",
+      paramLabel = "<duration>",
+      description =
+          "How long running jobs may finish after SIGTERM, default PT30S"
+              + " (OFE_SHUTDOWN_GRACE_PERIOD).")
+  @Nullable String shutdownGracePeriod;
+
+  /** The service, ready to start. */
+  record Prepared(ServerConfig config, ServiceSetup setup) {}
+
   @Override
   public Integer call() throws InterruptedException {
-    checkIssuerConfiguration();
-    loadChecks();
-    ServerConfig config = ServerConfig.fromEnvironment(CliSupport.root(spec).environment());
-    OfeServer server = OfeServer.start(config);
+    Prepared prepared = prepare();
+    OfeServer server = OfeServer.start(prepared.config(), prepared.setup());
     CountDownLatch stopped = new CountDownLatch(1);
     Runtime.getRuntime()
         .addShutdownHook(
@@ -75,11 +185,114 @@ final class ServeCommand implements Callable<Integer> {
   }
 
   /**
+   * Loads and checks everything the service needs; every problem ends {@code serve} with exit code
+   * 2 before anything listens.
+   */
+  Prepared prepare() {
+    checkIssuerConfiguration();
+    CheckRegistry registry = loadChecks();
+    EffectiveConfig effective = config();
+    ServiceSettings settings = CliSupport.orFail(ServiceSettings.from(effective));
+    Ofe root = CliSupport.root(spec);
+    ServerConfig env = ServerConfig.fromEnvironment(root.environment());
+    ServerConfig config =
+        new ServerConfig(settings.bind(), env.port(), env.dataDirectory(), env.jobDirectory());
+    IssuerConfig issuer = CliSupport.orFail(IssuerConfig.from(effective));
+    if (issuer.signingKey() == null) {
+      CliSupport.orFail(
+          Checked.failed(
+              OfeCode.INVALID_CONFIG,
+              "configuration",
+              "serve signs reports: a signing key is required (signingKey,"
+                  + " OFE_SIGNING_KEY_FILE)"));
+    }
+    LoadedKeys keys = CliSupport.orFail(CliSupport.keyStore(spec).load(issuer));
+    AssessmentSetup setup =
+        CliSupport.orFail(
+            AssessmentSetup.load(
+                effective,
+                registry,
+                CliSupport.keyStore(spec),
+                root.clock(),
+                new UuidV7Generator(root.clock(), root.random()),
+                config.jobDirectory(),
+                EvidenceStore.inDataDirectory(config.dataDirectory()).directory()));
+    String evidenceBaseUrl = setup.evidence().baseUrl();
+    ServicePaths paths =
+        CliSupport.orFail(
+            ServicePaths.from(settings.publicBaseUrl(), issuer.issuer(), evidenceBaseUrl));
+    logDecisions(settings, issuer, evidenceBaseUrl, paths);
+    return new Prepared(
+        config,
+        new ServiceSetup(
+            settings,
+            OffEngine.create(setup),
+            issuer.issuer(),
+            new String(keys.jwksBytes(), StandardCharsets.UTF_8),
+            paths,
+            root.clock()));
+  }
+
+  private static void logDecisions(
+      ServiceSettings settings,
+      IssuerConfig issuer,
+      @Nullable String evidenceBaseUrl,
+      ServicePaths paths) {
+    LOG.warn(
+        "checks.local: checks.runner=local, so check code (plug-ins and external checks) runs in"
+            + " the service process; use the check runner (checks.runner=remote, PROJ-14) when"
+            + " it is available");
+    if (settings.gateway() == null) {
+      LOG.info(
+          "service.loopback_only: no gateway is configured (gatewayIssuer, gatewayAudience,"
+              + " gatewayJwksUrl), so the job API accepts requests without a token as subject"
+              + " {} and the service binds to {} only",
+          ServiceSettings.LOCAL_SUBJECT,
+          settings.bind());
+    }
+    if (paths.issuerPath() == null) {
+      LOG.info(
+          "jwks.external: the issuer {} is not served below publicBaseUrl; the JWKS is served at"
+              + " {}, and the operator must host it at the issuer URI",
+          issuer.issuer(),
+          ServicePaths.WELL_KNOWN_JWKS);
+    }
+    if (evidenceBaseUrl != null && paths.evidencePrefix() == null) {
+      LOG.info(
+          "evidence.external: evidenceBaseUrl is not below publicBaseUrl; the operator must"
+              + " publish the evidence directory there");
+    }
+  }
+
+  private EffectiveConfig config() {
+    put(ConfigKey.BIND, bind);
+    put(ConfigKey.GATEWAY_ISSUER, gatewayIssuer);
+    put(ConfigKey.GATEWAY_AUDIENCE, gatewayAudience);
+    put(ConfigKey.GATEWAY_JWKS_URL, gatewayJwksUrl);
+    put(ConfigKey.GATEWAY_ROLE_CLAIM, gatewayRoleClaim);
+    put(ConfigKey.GATEWAY_ROLE_VALUE, gatewayRoleValue);
+    put(ConfigKey.PUBLIC_BASE_URL, publicBaseUrl);
+    put(ConfigKey.CHECKS_RUNNER, checksRunner);
+    put(ConfigKey.JOB_QUEUE_SIZE, jobQueueSize);
+    put(ConfigKey.JOB_WORKERS, jobWorkers);
+    put(ConfigKey.JOBS_PER_SUBJECT, jobsPerSubject);
+    put(ConfigKey.JOB_RETENTION, jobRetention);
+    put(ConfigKey.SHUTDOWN_GRACE_PERIOD, shutdownGracePeriod);
+    return CliSupport.loadConfig(spec, options);
+  }
+
+  private void put(ConfigKey key, @Nullable String value) {
+    if (value != null) {
+      options.extra.put(key, value);
+    }
+  }
+
+  /**
    * Validates the issuer configuration when one is given; problems end {@code serve} with exit code
    * 2 before the service starts.
    */
   void checkIssuerConfiguration() {
-    EffectiveConfig effective = CliSupport.loadConfig(spec, options);
+    EffectiveConfig effective = config();
     if (ISSUER_KEYS.stream().noneMatch(key -> effective.get(key) != null)) {
       return;
     }
@@ -100,9 +313,11 @@ final class ServeCommand implements Callable<Integer> {
    * configuration, opens the artifact directories and validates the execution settings; any problem
    * ends {@code serve} with exit code 2 before the service starts, so the engine never runs with a
    * partial plug-in set.
+   *
+   * @return the registry
    */
-  void loadChecks() {
-    EffectiveConfig effective = CliSupport.loadConfig(spec, options);
+  CheckRegistry loadChecks() {
+    EffectiveConfig effective = config();
     ExecutionSettings settings = CliSupport.orFail(ExecutionSettings.from(effective));
     CheckRegistry registry = CliSupport.checkRegistry(effective);
     Optional<CheckConfiguration> checkConfiguration =
@@ -121,5 +336,6 @@ final class ServeCommand implements Callable<Integer> {
         registry.digest().value(),
         settings.parallelism(),
         settings.timeout());
+    return registry;
   }
 }

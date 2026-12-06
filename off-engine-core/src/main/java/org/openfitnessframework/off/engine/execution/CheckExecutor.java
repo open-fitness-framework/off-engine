@@ -185,6 +185,18 @@ public final class CheckExecutor {
 
   // ---------------------------------------------------------------------------------- validation
 
+  /**
+   * Checks the statements without running anything: the same validation {@link #execute} does
+   * before any check runs.
+   *
+   * @param statements the statements
+   * @return the violations (JSON Pointers {@code /<index>/…} into the statement list), empty if the
+   *     statements can be executed
+   */
+  public List<Violation> validateStatements(List<CheckStatement> statements) {
+    return validate(List.copyOf(statements));
+  }
+
   private List<Violation> validate(List<CheckStatement> statements) {
     List<Violation> violations = new ArrayList<>();
     Set<String> ids = new HashSet<>();
@@ -272,8 +284,9 @@ public final class CheckExecutor {
     }
     CompletableFuture<@Nullable CheckResult> outcome = new CompletableFuture<>();
     CheckResult result;
+    Thread worker = null;
     try {
-      Thread worker =
+      worker =
           new Thread(
               () -> {
                 try {
@@ -302,6 +315,10 @@ public final class CheckExecutor {
       Throwable cause = e.getCause() == null ? e : e.getCause();
       return failed(index, check, statement, kind, output, cause.getClass().getName());
     } catch (InterruptedException e) {
+      // the assessment is cancelled (e.g. a job of the HTTP service): stop the check as well
+      if (worker != null) {
+        worker.interrupt();
+      }
       Thread.currentThread().interrupt();
       return failed(index, check, statement, kind, output, e.getClass().getName());
     } catch (RuntimeException | OutOfMemoryError e) {

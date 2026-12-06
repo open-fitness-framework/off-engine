@@ -193,5 +193,17 @@ public enum OfeCode {
    * Limitation code: no check is registered for the statement's definition; the record is {@code
    * earl:untested} or {@code executionStatus: notExecuted}.
    */
-  NO_CHECK
+  NO_CHECK,
+  /**
+   * {@code serve} (PROJ-13): checks would run in the check runner ({@code checks.runner=remote}),
+   * which does not exist yet (PROJ-14); {@code checks.runner=local} is the explicit opt-in.
+   */
+  RUNNER_NOT_AVAILABLE,
+  /**
+   * {@code serve} (PROJ-13): a non-loopback bind address without a gateway; without a gateway the
+   * job API is reachable from this host only.
+   */
+  BIND_NOT_ALLOWED,
+  /** {@code serve} (PROJ-13): the issuer's or the evidence path collides with an API path. */
+  PATH_COLLISION
 }
