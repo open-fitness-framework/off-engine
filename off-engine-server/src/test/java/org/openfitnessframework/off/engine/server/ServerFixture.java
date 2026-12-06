@@ -241,6 +241,21 @@ final class ServerFixture implements AutoCloseable {
     return JSON.readTree(response.body());
   }
 
+  /**
+   * Waits until held checks have counted at least {@code count} interrupts (at most 30 s). A check
+   * thread counts its interrupt on its own schedule, possibly after the cancel or shutdown that
+   * caused it has returned.
+   *
+   * @return the number of interrupts counted
+   */
+  int awaitInterrupted(int count) throws InterruptedException {
+    long end = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+    while (interrupted.get() < count && System.nanoTime() < end) {
+      Thread.sleep(20);
+    }
+    return interrupted.get();
+  }
+
   /** Polls a job until it has the status (at most 30 s). */
   JsonNode await(String id, String status, String... headers) throws InterruptedException {
     long end = System.nanoTime() + Duration.ofSeconds(30).toNanos();
