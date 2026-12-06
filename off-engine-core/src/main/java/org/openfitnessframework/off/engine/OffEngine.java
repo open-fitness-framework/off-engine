@@ -199,6 +199,57 @@ public final class OffEngine {
   }
 
   /**
+   * Assesses an order in a job directory the caller owns: see {@link #assess(Order, byte[])}.
+   *
+   * <p>Used by the HTTP service, which runs every job in its own directory and deletes it when the
+   * job ends or is cancelled. The directory is emptied and deleted at the end of the assessment as
+   * well; unlike {@link #assess(Order, byte[])}, no JVM shutdown cleanup is registered for it, so a
+   * service can let running jobs finish while it shuts down.
+   *
+   * @param order the order
+   * @param profileFile the bytes of a profile file, or {@code null}
+   * @param jobDirectory an existing, empty directory for this assessment
+   * @return the issued report, or the violations of the order
+   * @throws IllegalStateException if this engine was created without a setup, or if the report
+   *     cannot be built, validated, signed or verified
+   */
+  public EngineValidation<AssessmentResult> assess(
+      Order order, byte @Nullable [] profileFile, Path jobDirectory) {
+    Objects.requireNonNull(order, "order");
+    Objects.requireNonNull(jobDirectory, "jobDirectory");
+    return assessor().assess(order, profileFile, jobDirectory);
+  }
+
+  /**
+   * Checks an order without downloading data or running a check, so that a service can reject it
+   * synchronously: {@code corrects} ({@code INVALID_CORRECTS}), the profile (resolved from the
+   * artifact directories and checked by digest, e.g. {@code ARTIFACT_NOT_FOUND}, {@code
+   * DIGEST_MISMATCH}), the statements (e.g. {@code SCHEMA_VIOLATION}, {@code DUPLICATE_LOCAL_ID}),
+   * the location form ({@code KIND_MISMATCH}) and every URL under the network controls of PROJ-12
+   * ({@code DOWNLOAD_BLOCKED}; no name lookup). The same checks run again in {@link #assess}; an
+   * order that passes here can still be rejected there for what needs the data ({@code
+   * DOWNLOAD_FAILED}, {@code BINDING_MISMATCH}, …).
+   *
+   * @param order the order
+   * @return every violation found (the violation lists of {@link #assess}), empty if the order can
+   *     be assessed
+   * @throws IllegalStateException if this engine was created without a setup
+   * @see <a href="https://github.com/open-fitness-framework/off-specification">OFF 0.3 §5.2</a>
+   */
+  public List<EngineViolation> validate(Order order) {
+    Objects.requireNonNull(order, "order");
+    return assessor().validate(order);
+  }
+
+  private Assessor assessor() {
+    if (assessor == null) {
+      throw new IllegalStateException(
+          "this engine cannot assess; create it with OffEngine.create(AssessmentSetup)");
+    }
+    return assessor;
+  }
+
+  /**
    * Returns the manifest format v1 artifact (JSON Schema 2020-12) and its {@code ArtifactRef}.
    *
    * @return the artifact

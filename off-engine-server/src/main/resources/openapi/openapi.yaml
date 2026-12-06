@@ -1,19 +1,311 @@
 openapi: 3.1.0
 info:
   title: OFF Engine (OFE) HTTP API
-  version: 0.1.0
+  version: 0.2.0
   summary: Job API of the OFF Engine. Produces evidence only; never decides fitness.
   description: |
     Hand-written contract of the OFE's HTTP API. An endpoint that is not in this document does not
-    exist. This first version contains the operational endpoints only; the job API follows with
-    PROJ-13 and `/health` with PROJ-3.
+    exist; the server is tested against it in both directions.
+
+    **Authentication.** With a gateway configured (`gatewayIssuer`, `gatewayAudience`,
+    `gatewayJwksUrl`), every `/v1/jobs` request needs `Authorization: Bearer <token>`: a compact JWS
+    with `alg` ES256 or RS256, signed by a key of the gateway's JWKS, with valid `iss`, `aud`, `exp`
+    (required) and `nbf` (when present), each with 60 s tolerance, and a non-empty `sub`. Every
+    failure answers `401 UNAUTHORIZED` without saying which check failed. Submitting needs the
+    configured role claim (default: `roles` contains `ofe:submit`), else `403 FORBIDDEN`. Until the
+    gateway's JWKS has been fetched once, the job endpoints answer `503 GATEWAY_JWKS_UNAVAILABLE`.
+    Without a gateway the service binds to loopback only and every request runs as subject `local`
+    without a token.
+
+    **Ownership.** A job belongs to the `sub` of the token that created it. Other subjects get
+    `404 NOT_FOUND`, exactly as for a job that does not exist or an id that is not a UUID.
+
+    **Jobs** live in memory only: a finished job is forgotten after the retention (default 24 h)
+    and every job after a restart (then `404`); reports and evidence stay in the data directory.
+
+    **Limits.** Request body at most 1 MiB (`413 REQUEST_TOO_LARGE`); request headers at most
+    16 KiB (`431`, answered by the HTTP server); a connection without data for 30 s is closed;
+    at most 200 open connections (a further connection is closed at once); at most 100 queued jobs
+    (`503 QUEUE_FULL` with `Retry-After`), 2 running at a time, and at most 10 queued or running
+    jobs per subject (`429 TOO_MANY_JOBS`); all configurable except body, header, time and
+    connection limits.
+
+    **Every response** has `X-Content-Type-Options: nosniff`, no `Server` header and no CORS
+    headers. Unknown paths answer `404 NOT_FOUND`, a known path with another method
+    `405 METHOD_NOT_ALLOWED`, internal errors `500 INTERNAL_ERROR`; all errors are RFC 9457 problem
+    JSON (`application/problem+json`) with a stable `code`.
+
+    **URLs.** Every `Location` header and link is built from `publicBaseUrl` (HTTPS, required with a
+    gateway). The issuer's JWKS is also served at the issuer's path when the issuer URI lies below
+    `publicBaseUrl`; evidence files are served below the path of `evidenceBaseUrl` when it lies below
+    `publicBaseUrl` (`/evidence/` in this document, the usual layout).
   license:
     name: Apache License 2.0
     identifier: Apache-2.0
 tags:
+  - name: jobs
+    description: Assessment jobs of the caller.
+  - name: public
+    description: The issuer's JWKS and the evidence files, without a token.
   - name: operations
     description: Liveness, readiness and the API description.
 paths:
+  /v1/jobs:
+    post:
+      operationId: submitJob
+      tags: [jobs]
+      summary: Order an assessment
+      description: >-
+        Validates the order synchronously (order format v1, URL locations only, the URL rules of
+        the download controls, the profile resolvable by digest, the statements and the
+        configuration) and queues a job. Invalid orders create nothing.
+      security:
+        - gatewayToken: []
+      requestBody:
+        required: true
+        description: An order in format `https://open-fitness-framework.org/ofe/order/v1` whose data is at URLs; at most 1 MiB.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Order"
+      responses:
+        "202":
+          description: The job was accepted and queued.
+          headers:
+            Location:
+              $ref: "#/components/headers/JobLocation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "422":
+          $ref: "#/components/responses/InvalidOrder"
+        "429":
+          $ref: "#/components/responses/TooManyJobs"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    get:
+      operationId: listJobs
+      tags: [jobs]
+      summary: List the caller's jobs
+      description: The caller's jobs only, newest first, one page at a time.
+      security:
+        - gatewayToken: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Page size.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: cursor
+          in: query
+          required: false
+          description: The opaque `nextCursor` of the previous page.
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        "200":
+          description: One page of the caller's jobs.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobList"
+        "400":
+          $ref: "#/components/responses/InvalidParameter"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/jobs/{id}:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    get:
+      operationId: getJob
+      tags: [jobs]
+      summary: A job of the caller
+      security:
+        - gatewayToken: []
+      responses:
+        "200":
+          description: The job.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/JobNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    delete:
+      operationId: cancelJob
+      tags: [jobs]
+      summary: Cancel a queued or running job
+      description: >-
+        Stops its downloads and checks, deletes its job directory and marks it `cancelled`. A
+        report signed while the job was cancelled is never stored or shown.
+      security:
+        - gatewayToken: []
+      responses:
+        "200":
+          description: The cancelled job.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/JobNotFound"
+        "409":
+          description: The job has finished (`JOB_FINISHED`).
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/jobs/{id}/report:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    get:
+      operationId: getJobReport
+      tags: [jobs]
+      summary: The signed report of a succeeded job
+      security:
+        - gatewayToken: []
+      responses:
+        "200":
+          description: The signed fitness report as compact JWS.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/vc+jwt:
+              schema:
+                type: string
+                pattern: "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/JobNotFound"
+        "409":
+          description: The job has not succeeded (`JOB_NOT_SUCCEEDED`).
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /.well-known/jwks.json:
+    get:
+      operationId: getIssuerJwks
+      tags: [public]
+      summary: The issuer's JWKS
+      description: >-
+        The public keys of the OFE's issuer (current and previous), without a token. Also served
+        at the path of the issuer URI when it lies below `publicBaseUrl`. The JWKS tells where to
+        look up a key, it is not trust: policy owners check keys out of band.
+      responses:
+        "200":
+          description: The JWKS.
+          headers:
+            Cache-Control:
+              description: "`public, max-age=300`"
+              schema:
+                type: string
+          content:
+            application/jwk-set+json:
+              schema:
+                $ref: "#/components/schemas/Jwks"
+  /evidence/{sha256}:
+    get:
+      operationId: getEvidence
+      tags: [public]
+      summary: An evidence file
+      description: >-
+        The stored evidence file with this SHA-256, exactly the pinned bytes, without a token.
+        Served only when `evidenceBaseUrl` lies below `publicBaseUrl`; the path prefix follows
+        `evidenceBaseUrl`. Each file is hashed before it is sent; a file that no longer matches
+        its digest is never served (`500 EVIDENCE_STORE_CORRUPT`).
+      parameters:
+        - name: sha256
+          in: path
+          required: true
+          description: The SHA-256 of the file, lower-case hex.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The file, with the media type it was stored with.
+          headers:
+            ETag:
+              description: The digest in quotes.
+              schema:
+                type: string
+                pattern: '^"[0-9a-f]{64}"$'
+            Cache-Control:
+              description: "`public, max-age=31536000, immutable`"
+              schema:
+                type: string
+          content:
+            "*/*":
+              schema:
+                type: string
+                format: binary
+        "404":
+          description: No evidence file with this digest (`NOT_FOUND`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "500":
+          description: The stored file is damaged (`EVIDENCE_STORE_CORRUPT`) or another internal error.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
   /livez:
     get:
       operationId: getLivez
@@ -23,6 +315,9 @@ paths:
       responses:
         "200":
           description: The process is alive.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
           content:
             application/json:
               schema:
@@ -34,16 +329,23 @@ paths:
       summary: Readiness
       description: >-
         Answers 200 if the OFE can accept work: the data directory and the job directory are
-        writable. Answers 503 otherwise. The response never contains details.
+        writable. Answers 503 otherwise. The response never contains details. The gateway's JWKS
+        does not count.
       responses:
         "200":
           description: Ready.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Status"
         "503":
           description: Not ready.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
           content:
             application/json:
               schema:
@@ -57,12 +359,161 @@ paths:
       responses:
         "200":
           description: The OpenAPI document.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
           content:
             application/json:
               schema:
                 type: object
                 required: [openapi, info, paths]
 components:
+  securitySchemes:
+    gatewayToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        A token of the configured gateway (ES256 or RS256). Not needed when no gateway is
+        configured (loopback only, subject `local`).
+  parameters:
+    JobId:
+      name: id
+      in: path
+      required: true
+      description: The job id, a random UUIDv4. Any other text answers `404`.
+      schema:
+        type: string
+  headers:
+    NoStore:
+      description: "`no-store`: job resources and problems are never cached."
+      schema:
+        type: string
+        const: no-store
+    JobLocation:
+      description: "`<publicBaseUrl>v1/jobs/{id}`"
+      required: true
+      schema:
+        type: string
+        format: uri
+    RetryAfter:
+      description: Seconds after which to try again.
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    WwwAuthenticate:
+      description: "`Bearer`"
+      schema:
+        type: string
+  responses:
+    Unauthorized:
+      description: >-
+        No valid gateway token (`UNAUTHORIZED`); the answer never says which check failed.
+      headers:
+        WWW-Authenticate:
+          $ref: "#/components/headers/WwwAuthenticate"
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Forbidden:
+      description: The token lacks the role for submitting jobs (`FORBIDDEN`).
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    JobNotFound:
+      description: >-
+        No such job of the caller (`NOT_FOUND`): it does not exist, belongs to another subject,
+        has expired, existed before a restart, or the id is not a UUIDv4.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    TooLarge:
+      description: The request body is larger than 1 MiB (`REQUEST_TOO_LARGE`).
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    UnsupportedMediaType:
+      description: The body is not `application/json` (`UNSUPPORTED_MEDIA_TYPE`).
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    InvalidOrder:
+      description: >-
+        The order is invalid (`ORDER_INVALID`) or names a local path
+        (`LOCAL_PATH_NOT_ALLOWED`); `violations` lists every problem. No job was created.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    InvalidParameter:
+      description: "`limit` is not 1 to 100 or `cursor` is not a cursor of this service (`INVALID_PARAMETER`)."
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    TooManyJobs:
+      description: >-
+        The caller has the largest number of queued or running jobs (`TOO_MANY_JOBS`, default
+        10). Nothing was created.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unavailable:
+      description: >-
+        The queue is full (`QUEUE_FULL`, with `Retry-After`; nothing was created), the service is
+        shutting down (`SHUTTING_DOWN`), or the gateway's JWKS has not been fetched yet
+        (`GATEWAY_JWKS_UNAVAILABLE`, with `Retry-After`).
+      headers:
+        Retry-After:
+          description: Seconds after which to try again (with `QUEUE_FULL` and `GATEWAY_JWKS_UNAVAILABLE`).
+          schema:
+            type: integer
+            minimum: 1
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    InternalError:
+      description: An internal error (`INTERNAL_ERROR`); the cause is only in the log.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
   schemas:
     Status:
       type: object
@@ -72,3 +523,213 @@ components:
         status:
           type: string
           enum: [ok, unavailable]
+    Order:
+      type: object
+      description: >-
+        An assessment order, format v1 (`ofe order-format` prints its JSON Schema). The service
+        accepts only data at URLs: `snapshot.location` is `{"url": …}` or `{"files": [{"path",
+        "url"}, …]}` and `snapshot.manifest`, if given, `{"url": …}`. URLs must be `https`, without
+        user info, on port 443 unless the download allowlist covers them.
+      required: [format, snapshot]
+      properties:
+        format:
+          const: https://open-fitness-framework.org/ofe/order/v1
+        snapshot:
+          type: object
+        profile:
+          $ref: "#/components/schemas/ArtifactRef"
+        statements:
+          type: array
+          minItems: 1
+          items:
+            type: object
+        corrects:
+          type: string
+    Job:
+      type: object
+      additionalProperties: false
+      required: [id, status, createdAt, startedAt, finishedAt, links]
+      properties:
+        id:
+          type: string
+          format: uuid
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        status:
+          type: string
+          enum: [queued, running, succeeded, failed, cancelled]
+        createdAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: [string, "null"]
+          format: date-time
+        finishedAt:
+          type: [string, "null"]
+          format: date-time
+        links:
+          type: object
+          additionalProperties: false
+          required: [self]
+          properties:
+            self:
+              type: string
+              format: uri
+              description: "`<publicBaseUrl>v1/jobs/{id}`"
+            report:
+              type: string
+              format: uri
+              description: "`<publicBaseUrl>v1/jobs/{id}/report`, only for a succeeded job."
+        report:
+          description: Only for a succeeded job.
+          type: object
+          additionalProperties: false
+          required: [id, jws, href]
+          properties:
+            id:
+              type: string
+              description: The report id.
+            jws:
+              $ref: "#/components/schemas/ArtifactRef"
+            href:
+              type: string
+              format: uri
+        counts:
+          description: >-
+            Only for a succeeded job: the number of records per outcome of tests (`earl:passed`,
+            `earl:failed`, `earl:cantTell`, `earl:inapplicable`, `earl:untested`) and per execution
+            status of measurements (`completed`, `error`, `notExecuted`).
+          type: object
+          additionalProperties:
+            type: integer
+            minimum: 1
+        problem:
+          $ref: "#/components/schemas/JobProblem"
+    JobProblem:
+      description: Only for a failed job.
+      type: object
+      additionalProperties: false
+      required: [code, detail, violations]
+      properties:
+        code:
+          type: string
+          enum:
+            - ASSESSMENT_REJECTED
+            - REPORT_TOO_LARGE
+            - EVIDENCE_STORE_CORRUPT
+            - EVIDENCE_STORE_FAILED
+            - INTERNAL_ERROR
+          description: >-
+            `ASSESSMENT_REJECTED`: the order was rejected while it ran (downloads, binding
+            mismatch, …), see `violations`; the others: no report could be issued.
+        detail:
+          type: string
+        violations:
+          type: array
+          items:
+            $ref: "#/components/schemas/Violation"
+    JobList:
+      type: object
+      additionalProperties: false
+      required: [jobs, nextCursor]
+      properties:
+        jobs:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/Job"
+        nextCursor:
+          type: [string, "null"]
+          description: The cursor of the next page, `null` on the last page.
+    ArtifactRef:
+      type: object
+      required: [id, digest]
+      properties:
+        id:
+          type: string
+        digest:
+          type: object
+          additionalProperties: false
+          required: [algorithm, value]
+          properties:
+            algorithm:
+              const: sha-256
+            value:
+              type: string
+              pattern: "^[0-9a-f]{64}$"
+    Violation:
+      type: object
+      additionalProperties: false
+      required: [code, pointer, message]
+      properties:
+        code:
+          type: string
+          description: >-
+            A code of the engine (e.g. `MISSING_MEMBER`, `DOWNLOAD_BLOCKED`, `ARTIFACT_NOT_FOUND`,
+            `BINDING_MISMATCH`) or `LOCAL_PATH_NOT_ALLOWED`.
+        pointer:
+          type: string
+          description: JSON Pointer into the order (`""` for the whole order).
+        message:
+          type: string
+        input:
+          type: string
+          description: >-
+            For a violation in another document than the order: `profile`, `snapshot`,
+            `binding`, `manifest`, ….
+        location:
+          type: string
+          description: Where in that document, e.g. the path of a file of the snapshot.
+    Problem:
+      type: object
+      description: RFC 9457 problem details.
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+        code:
+          $ref: "#/components/schemas/ProblemCode"
+        detail:
+          type: string
+        violations:
+          type: array
+          items:
+            $ref: "#/components/schemas/Violation"
+    ProblemCode:
+      type: string
+      enum:
+        - UNAUTHORIZED
+        - FORBIDDEN
+        - NOT_FOUND
+        - METHOD_NOT_ALLOWED
+        - JOB_NOT_SUCCEEDED
+        - JOB_FINISHED
+        - REQUEST_TOO_LARGE
+        - UNSUPPORTED_MEDIA_TYPE
+        - INVALID_PARAMETER
+        - ORDER_INVALID
+        - LOCAL_PATH_NOT_ALLOWED
+        - TOO_MANY_JOBS
+        - QUEUE_FULL
+        - SHUTTING_DOWN
+        - GATEWAY_JWKS_UNAVAILABLE
+        - EVIDENCE_STORE_CORRUPT
+        - INTERNAL_ERROR
+    Jwks:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            type: object
+            required: [kty, kid]
+            not:
+              anyOf:
+                - required: [d]
+                - required: [p]
+                - required: [q]

@@ -129,6 +129,24 @@ public final class Assessor {
    * @throws UncheckedIOException if the job directory cannot be created
    */
   public EngineValidation<AssessmentResult> assess(Order order, byte @Nullable [] profileFile) {
+    return assess(order, profileFile, null);
+  }
+
+  /**
+   * Assesses an order, optionally in a job directory the caller owns.
+   *
+   * @param order the order
+   * @param profileFile the bytes of a profile file, or {@code null}
+   * @param jobDirectory an existing, empty directory for this assessment (downloads, check inputs
+   *     and outputs) that the caller owns, or {@code null} for a fresh directory below the setup's
+   *     work directory that is also deleted when the JVM shuts down; either is emptied and deleted
+   *     at the end of the assessment
+   * @return the issued report, or the violations of the order (then no check ran)
+   * @throws IllegalStateException if the report cannot be built, validated, signed or verified
+   * @throws UncheckedIOException if the job directory cannot be created
+   */
+  public EngineValidation<AssessmentResult> assess(
+      Order order, byte @Nullable [] profileFile, @Nullable Path jobDirectory) {
     LOG.info(
         "assess.started: {}",
         order.profile() == null
@@ -144,14 +162,18 @@ public final class Assessor {
       return rejected(plan.violations());
     }
     Path work;
-    try {
-      Files.createDirectories(setup.workDirectory());
-      work = Files.createTempDirectory(setup.workDirectory(), "ofe-assess-");
-    } catch (IOException e) {
-      throw new UncheckedIOException("cannot create the job directory of the assessment", e);
+    if (jobDirectory != null) {
+      work = jobDirectory;
+    } else {
+      try {
+        Files.createDirectories(setup.workDirectory());
+        work = Files.createTempDirectory(setup.workDirectory(), "ofe-assess-");
+      } catch (IOException e) {
+        throw new UncheckedIOException("cannot create the job directory of the assessment", e);
+      }
     }
     Thread cleanup = new Thread(() -> delete(work), "ofe-job-cleanup");
-    boolean hooked = addShutdownHook(cleanup);
+    boolean hooked = jobDirectory == null && addShutdownHook(cleanup);
     try {
       EngineValidation<SnapshotStage.Bound> bound = snapshots.prepare(order.snapshot(), work);
       if (!bound.isValid()) {
@@ -164,6 +186,37 @@ public final class Assessor {
         removeShutdownHook(cleanup);
       }
     }
+  }
+
+  /**
+   * Checks an order without downloading anything or running a check: {@code corrects}, the profile
+   * (resolved and checked by digest), the statements, the location form and the URLs (network
+   * controls without a name lookup). An order that passes can still be rejected by {@link #assess}
+   * for what needs the data (downloads, {@code BINDING_MISMATCH}).
+   *
+   * @param order the order
+   * @return every violation found, empty if the order can be assessed
+   */
+  public List<EngineViolation> validate(Order order) {
+    List<EngineViolation> corrects = checkCorrects(order.corrects(), null);
+    if (!corrects.isEmpty()) {
+      return corrects;
+    }
+    EngineValidation<Plan> plan = plan(order, null);
+    if (!plan.isValid()) {
+      return plan.violations();
+    }
+    CheckExecutor executor =
+        new CheckExecutor(
+            setup.registry(),
+            setup.execution(),
+            setup.clock(),
+            setup.artifactDirectories().artifactAccess());
+    List<Violation> statements = executor.validateStatements(plan.value().statements());
+    if (!statements.isEmpty()) {
+      return statementViolations(statements, plan.value());
+    }
+    return snapshots.check(order.snapshot());
   }
 
   private static boolean addShutdownHook(Thread hook) {
@@ -372,7 +425,8 @@ public final class Assessor {
 
   // ------------------------------------------------------------------------------------ corrects
 
-  private List<EngineViolation> checkCorrects(@Nullable String corrects, String reportId) {
+  private List<EngineViolation> checkCorrects(
+      @Nullable String corrects, @Nullable String reportId) {
     if (corrects == null) {
       return List.of();
     }
