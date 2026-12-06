@@ -1,7 +1,7 @@
 # QA Report: PROJ-14 Check Runner (`ofe runner`) (#55)
 
 **Spec:** [spec.md](spec.md) · **Design:** [design.md](design.md)
-**Tested on:** 2026-12-06 · **Commit:** `9d46005`
+**Tested on:** 2026-12-06 · **Commit:** `9d46005`, rework `da1f66d`
 
 ## Result
 **Production-ready:** Yes. One limit: the container test (AC-21) can only run in the pipeline's test environment, so its first real run is the PR's `delivery` run.
@@ -26,7 +26,7 @@
 - ✅ AC-14: when the runner dies, the job fails with `RUNNER_FAILED` and no report. Tests: `RunnerRoundTripTest.aRunnerThatDiesFailsTheJobAndARestartedRunnerIsUsedAgain`, `RunnerProcessIT` (kill).
 - ✅ AC-15: a crash, timeout or invalid output affects only that statement, and the job still gets a report. Tests: `ForgedRunnerTest.markersMapToTheFailureCodes`, `anInvalidResponseOrMissingEntryMakesOnlyThatRecordInconclusive`.
 - ✅ AC-16: if the runner sends no answer by the deadline plus the grace period, the job gets `RUNNER_FAILED`, the connection is closed (the job is dropped) and late results are ignored. Tests: `ForgedRunnerTest.noAnswerByTheDeadlineFailsTheJobAndDropsIt`.
-- ✅ AC-17: the OFE reconnects by itself and repeats `hello`. Tests: `RunnerRoundTripTest` (restart), `RunnerProcessIT` (kill and restart).
+- ✅ AC-17: the OFE reconnects by itself and repeats `hello`. A job that waited behind a job that failed with `RUNNER_FAILED` was never in the runner: it keeps waiting (AC-13) and is sent after the reconnect. Tests: `RunnerRoundTripTest` (restart, `aJobWaitingBehindAFailedJobWaitsForTheRestartedRunner`), `RunnerProcessIT` (kill and restart).
 - ✅ AC-18: a fair lock lets one job at a time through to the runner, while downloads go on. Tests: `RunnerRoundTripTest.theRunnerRunsOneJobAtATime`. In CI, `ContainerRunnerE2EIT` keeps job B in its download while job A runs.
 - ✅ AC-19: `--probe` reads the ready file (PID, heartbeat) and uses neither the network nor the socket. It is the compose health check. Tests: `RunnerProbeTest`, `RunnerCommandTest`, `RunnerProcessIT` (exit 0 while alive, 1 after a kill).
 - ✅ AC-20: the runner reads artifacts from its own read-only mount, and `run` carries no artifact contents. Tests: `RunnerMessagesTest.runRoundTripsAndCarriesNoArtifactContents`, `RunnerProcessIT` (an Appendix A schema read through the context in the runner). In CI, `ContainerRunnerE2EIT` tries a write to `/artifacts`.
@@ -52,6 +52,10 @@
 
 ## Bugs
 None open. Found and fixed during the build: `RunnerServer` now refuses to start without a job volume (CLI exit 3).
+
+Fixed after the acceptance (rework, 2026-12-06):
+- **F-1 (High):** when the runner died during a job, the job waiting next in line was handed the dead connection and also failed with `RUNNER_FAILED`. Now a link that closes is dropped from "ready" at once, so `/readyz` turns 503 right away; a job whose `run` cannot be sent waits for the reconnect like any job facing an unreachable runner; the wait time restarts when a job reaches the front of the line; and the `run` deadline is computed when the job is handed over, not when it starts queueing. The new test fails without the fix (the second job gets `ClosedChannelException`) and passes with it.
+- **Low:** in remote mode every job logged `assess.cleanup_failed: AccessDeniedException`, because the assessment deleted the job directory without first making the read-only snapshot writable. It now uses the same deletion as the job volume (`JobVolume.delete`).
 
 ## Security
 - Check code in `serve` runs only in the runner: no network, no secrets, read-only root filesystem, its own user, no capabilities.
