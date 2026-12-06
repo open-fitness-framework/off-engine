@@ -56,7 +56,7 @@ The `/health` response:
 - `checksRunner`: `remote` or `local`, so operators see the opt-in (EC-4)
 - `checks`: an object with one entry per configured component, each `status` (`up`/`down`),
   `critical`, and `latencyMs` when up or a short fixed `error` text when down (`timeout`,
-  `not connected`, `hello mismatch`, `ping not answered`, `key not loadable`, `kid not in JWKS`,
+  `not connected`, `hello mismatch`, `key not loadable`, `kid not in JWKS`,
   `data directory not writable`, `job directory not writable`, `refresh failed`). Error texts never
   contain paths, key material, tokens or exception messages.
 
@@ -122,7 +122,7 @@ Yes: new HTTP endpoints in the existing service; no database.
 
 ## Implementation
 - **Core:** `ConfigKey.HEALTH_TOKEN_FILE` (`HEALTH_TOKEN_FILE`, `health.tokenFile`, `--health-token-file`); the YAML loader reads one nested level (`health: {tokenFile: …}`) as dotted names, unknown nested names are refused like any unknown setting. `SecretFile` reads the token with the key file rules (the permission check of PROJ-5 now names the kind of file in its message). `RemoteChecks.probe` reports `READY`, `NOT_CONNECTED`, `HELLO_MISMATCH` or `PING_UNANSWERED`. New code `HEALTH_TOKEN_IN_ENVIRONMENT`.
-- **Server:** `HealthSetup` (public, token never in `toString`), `HealthToken`, `HealthComponent(s)`, `HealthChecks`, `HealthEndpoints`. `/readyz` now uses the same checks as `/health` (critical ones only), so it also covers the signing key and answers 503 when the runner stops answering pings. The runner probe waits 2.5 s for the ping answer, so a silent runner shows `ping not answered` rather than `timeout`. `/health` is reserved as an API path (an issuer or evidence path cannot collide with it). OpenAPI 0.4.0: `/health`, schemas `Health` and `HealthCheck`, security scheme `healthToken`.
+- **Server:** `HealthSetup` (public, token never in `toString`), `HealthToken`, `HealthComponent(s)`, `HealthChecks`, `HealthEndpoints`. `/readyz` now uses the same checks as `/health` (critical ones only), so it also covers the signing key and answers 503 when the runner stops answering pings. The runner probe waits 2.5 s for the ping answer; a silent runner is reported as `timeout` like any other component that does not respond (AC-9). `/health` is reserved as an API path (an issuer or evidence path cannot collide with it). OpenAPI 0.4.0: `/health`, schemas `Health` and `HealthCheck`, security scheme `healthToken`.
 - **CLI:** `ofe serve` refuses `HEALTH_TOKEN` before anything else is loaded, reads the token once after the signing key, and gives the server a signing-key probe that reloads the key through `KeyStore.load` (with PROJ-5's checks and test signature). Without `GIT_COMMIT`/`APP_VERSION` (outside the image) `/health` reports `unknown` and the JAR version or `dev`.
 - **Test environment:** `deploy/compose.test.yml` mounts `deploy/test-health-token` as the Compose secret `health_token`, copies it to `/tmp/health-token` (mode 0600) at start and sets `HEALTH_TOKEN_FILE`; the `ofe` service has a `/livez` healthcheck through Python; the host port is `${OFE_PORT:-8080}`.
 - **Deviation from the plan:** none.

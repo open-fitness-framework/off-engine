@@ -626,7 +626,7 @@ components:
           type: string
           description: >-
             Why the component is down, a short fixed text such as `timeout`, `not connected`,
-            `hello mismatch`, `ping not answered`, `key not loadable`, `kid not in JWKS`,
+            `hello mismatch`, `key not loadable`, `kid not in JWKS`,
             `data directory not writable`, `job directory not writable` or `refresh failed`.
       oneOf:
         - required: [latencyMs]

@@ -100,11 +100,19 @@ public final class HealthComponents {
   }
 
   static @Nullable String runner(RemoteChecks runner) throws InterruptedException {
-    return switch (runner.probe(PING_TIMEOUT)) {
+    return runnerError(runner.probe(PING_TIMEOUT));
+  }
+
+  /**
+   * The error text of a runner probe; a runner that does not answer the ping is reported like any
+   * other component that does not respond (PROJ-3 AC-9).
+   */
+  static @Nullable String runnerError(RemoteChecks.Probe probe) {
+    return switch (probe) {
       case READY -> null;
       case NOT_CONNECTED -> "not connected";
       case HELLO_MISMATCH -> "hello mismatch";
-      case PING_UNANSWERED -> "ping not answered";
+      case PING_UNANSWERED -> HealthChecks.TIMEOUT_ERROR;
     };
   }
 
