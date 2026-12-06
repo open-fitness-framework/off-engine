@@ -186,21 +186,27 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
       throw new IllegalStateException(
           "the work directory is not a job directory on the job volume");
     }
-    RunnerMessages.Run run = message(snapshot, tasks, job, jobId);
-    Link link = acquire(clock.instant().plus(wait), jobId);
-    try {
-      return send(link, run, tasks);
-    } finally {
-      jobs.unlock();
+    if (!snapshot.root().toAbsolutePath().normalize().startsWith(job.resolve(JobVolume.IN))) {
+      throw new IllegalStateException("the snapshot is not in the job directory");
+    }
+    while (true) {
+      Link link = acquire(jobId);
+      try {
+        // built only now: the deadline starts when the job is handed over, not while it queued
+        RunnerMessages.Run run = message(snapshot, tasks, jobId);
+        List<LaunchOutcome> outcomes = send(link, run, tasks);
+        if (outcomes != null) {
+          return outcomes;
+        }
+        // the job never reached the runner: it waits for the reconnect like any other (AC-13)
+      } finally {
+        jobs.unlock();
+      }
     }
   }
 
-  private RunnerMessages.Run message(
-      CheckSnapshot snapshot, List<CheckTask> tasks, Path job, String jobId) {
+  private RunnerMessages.Run message(CheckSnapshot snapshot, List<CheckTask> tasks, String jobId) {
     Path root = snapshot.root().toAbsolutePath().normalize();
-    if (!root.startsWith(job.resolve(JobVolume.IN))) {
-      throw new IllegalStateException("the snapshot is not in the job directory");
-    }
     List<RunnerMessages.RunStatement> statements = new ArrayList<>();
     for (CheckTask task : tasks) {
       CheckStatement s = task.statement();
@@ -221,12 +227,17 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
     return jobVolume.relativize(path.toAbsolutePath().normalize()).toString().replace('\\', '/');
   }
 
-  /** Waits for a ready runner and the job lock; returns holding the job lock. */
-  private Link acquire(Instant until, String jobId) {
+  /**
+   * Waits for a ready runner and the job lock; returns holding the job lock. The wait for a ready
+   * runner is limited to {@code wait} (AC-13); it starts again when the job reaches the front of
+   * the line and finds no runner, so time spent behind another job does not count.
+   */
+  private Link acquire(String jobId) {
     while (true) {
+      Instant until = clock.instant().plus(wait);
       state.lock();
       try {
-        while (ready == null) {
+        while (usable() == null) {
           Duration left = Duration.between(clock.instant(), until);
           if (closed || left.isNegative() || left.isZero()) {
             LOG.warn("runner.unavailable: jobId {}, code RUNNER_UNAVAILABLE", jobId);
@@ -252,8 +263,9 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
       }
       state.lock();
       try {
-        if (ready != null) {
-          return ready;
+        Link link = usable();
+        if (link != null) {
+          return link;
         }
       } finally {
         state.unlock();
@@ -262,15 +274,55 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
     }
   }
 
-  private List<LaunchOutcome> send(Link link, RunnerMessages.Run run, List<CheckTask> tasks) {
+  /** The ready link if it is still open; a closed one is dropped at once. Holds {@code state}. */
+  private @Nullable Link usable() {
+    Link link = ready;
+    if (link != null && !link.isOpen()) {
+      ready = null;
+      changed.signalAll();
+      return null;
+    }
+    return link;
+  }
+
+  /** Called when a link closes: a dead link is never handed to the next job (F-1). */
+  private void dropped(Link link) {
+    state.lock();
+    try {
+      if (ready == link) {
+        ready = null;
+        changed.signalAll();
+      }
+    } finally {
+      state.unlock();
+    }
+  }
+
+  /**
+   * Sends the job and waits for its result.
+   *
+   * @return the raw outcomes, or {@code null} if the job could not be sent (it never reached the
+   *     runner and may wait for the next one)
+   */
+  private @Nullable List<LaunchOutcome> send(
+      Link link, RunnerMessages.Run run, List<CheckTask> tasks) {
     String jobId = run.jobId();
-    JobVolume.openToRunner(jobVolume.resolve(jobId));
     CompletableFuture<RunnerMessages.Result> pending = link.expect(jobId);
+    if (pending.isDone()) {
+      link.expectNothing();
+      return null; // the link closed after it was handed out; nothing was sent
+    }
+    JobVolume.openToRunner(jobVolume.resolve(jobId));
     try {
       link.channel.send(RunnerMessages.run(run));
     } catch (IOException e) {
+      link.expectNothing();
       link.close();
-      throw failed(jobId, "the job could not be sent (" + e.getClass().getSimpleName() + ")");
+      LOG.warn(
+          "runner.not_sent: jobId {}, the job could not be sent ({}); it waits for the runner",
+          jobId,
+          e.getClass().getSimpleName());
+      return null;
     }
     LOG.info("runner.job_sent: jobId {}, {} statement(s)", jobId, tasks.size());
     Duration left = Duration.between(clock.instant(), run.deadline().plus(resultGrace));
@@ -444,7 +496,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
   }
 
   /** One connection and its reader. */
-  private static final class Link {
+  private final class Link {
 
     final MessageChannel channel;
     final CompletableFuture<RunnerHello> hello = new CompletableFuture<>();
@@ -546,6 +598,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
     void close() {
       open = false;
       channel.close();
+      dropped(this);
       lock.lock();
       try {
         CompletableFuture<RunnerMessages.Result> future = pending;
