@@ -22,7 +22,7 @@ Next free ID: PROJ-19
 | PROJ-14 | Check runner (`ofe runner`, Unix socket, job volume) | Product | Done | [PROJ-14-check-runner](PROJ-14-check-runner/) |
 | PROJ-15 | Application observability: JSON logs, `/metrics` | Product | Done | [PROJ-15-observability](PROJ-15-observability/) |
 | PROJ-16 | Release: Maven Central, runnable JAR, GHCR image | Product | Planned | [PROJ-16-release](PROJ-16-release/) |
-| PROJ-17 | Publishing to the OFC (`publish`): reports and evidence, from `ofe publish` and after every job of `serve` | Product | Planned | [PROJ-17-ofc-publishing](PROJ-17-ofc-publishing/) |
+| PROJ-17 | Publishing to the OFC (`publish`): reports and evidence, from `ofe publish` and after every job of `serve` | Product | Done | [PROJ-17-ofc-publishing](PROJ-17-ofc-publishing/) |
 | PROJ-18 | Publishing the OFE's own artifacts to the OFC (method document, manifest and order formats, definitions) | Product | Roadmap | |
 
 **Build order:**
