@@ -31,8 +31,10 @@ Follows off-core's API guide:
 - **Exit codes:**
   - `0` success, also when a report contains failed tests or errors in measurements;
   - `1` `verify-binding` found a mismatch (the output lists every changed, added or removed file);
+  - `1` `publish`: the OFC refused a part or the token lacks the publisher role (the OFC's code is printed, PROJ-17);
   - `2` usage error or invalid input (order, configuration, data);
   - `3` internal error.
+  - `4` `publish`: the OFC is still unavailable after `--retry-for` (PROJ-17).
 - No interactive prompts. Every option also has a configuration-file and environment-variable form for container use (`OFE_…`).
 
 ## HTTP API
