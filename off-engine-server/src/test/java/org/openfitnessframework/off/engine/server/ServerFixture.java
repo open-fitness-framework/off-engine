@@ -32,6 +32,8 @@ import org.openfitnessframework.off.engine.download.TestTls;
 import org.openfitnessframework.off.engine.keys.KeyStore;
 import org.openfitnessframework.off.engine.order.OrderFormat;
 import org.openfitnessframework.off.engine.report.AssessFixture;
+import org.openfitnessframework.off.engine.report.AssessmentSetup;
+import org.openfitnessframework.off.engine.runner.RemoteChecks;
 import org.openfitnessframework.off.engine.server.internal.EngineJobRunner;
 import org.openfitnessframework.off.engine.server.internal.GatewayJwks;
 import org.openfitnessframework.off.engine.server.internal.JobRunner;
@@ -144,6 +146,28 @@ final class ServerFixture implements AutoCloseable {
     ServiceSetup setup = setup(settings, paths);
     JobRunner runner = new EngineJobRunner(setup.engine());
     server = OfeServer.start(config(), setup, runner, ids, jwks);
+    return server;
+  }
+
+  /** The assessment setup of {@link #engine()} (registry, execution settings, …). */
+  AssessmentSetup assessmentSetup() {
+    return assess.setup(List.of(check()), downloadConfig());
+  }
+
+  /** Starts the service with checks in the check runner (PROJ-14) through {@code remote}. */
+  OfeServer startRemote(ServiceSettings settings, AssessmentSetup setup, RemoteChecks remote) {
+    ServiceSetup service =
+        new ServiceSetup(
+            settings,
+            OffEngine.create(setup, remote),
+            AssessFixture.ISSUER,
+            issuerJwks(),
+            new ServicePaths(null, null),
+            Clock.systemUTC(),
+            remote);
+    server =
+        OfeServer.start(
+            config(), service, new EngineJobRunner(service.engine()), UUID::randomUUID, null);
     return server;
   }
 

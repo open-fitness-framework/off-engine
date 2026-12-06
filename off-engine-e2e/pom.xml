@@ -143,6 +143,28 @@
               </systemPropertyVariables>
             </configuration>
           </execution>
+          <!--
+            The check runner end-to-end test (PROJ-14) starts `ofe serve` and `ofe runner` from the
+            runnable JAR as two processes sharing a job directory; it needs no BASE_URL.
+          -->
+          <execution>
+            <id>runner</id>
+            <goals>
+              <goal>integration-test</goal>
+              <goal>verify</goal>
+            </goals>
+            <configuration>
+              <includes>
+                <include>**/RunnerProcessIT.java</include>
+              </includes>
+              <failIfNoTests>true</failIfNoTests>
+              <reportsDirectory>${project.build.directory}/failsafe-reports-runner</reportsDirectory>
+              <summaryFile>${project.build.directory}/failsafe-reports-runner/failsafe-summary.xml</summaryFile>
+              <systemPropertyVariables>
+                <ofe.jar>${project.basedir}/../off-engine-cli/target/ofe.jar</ofe.jar>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
         </executions>
       </plugin>
     </plugins>
