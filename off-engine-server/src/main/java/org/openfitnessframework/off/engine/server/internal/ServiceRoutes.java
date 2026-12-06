@@ -59,7 +59,6 @@ public final class ServiceRoutes {
   private static final Pattern UUID_V4 =
       Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
   private static final String OK = "{\"status\":\"ok\"}";
-  private static final String UNAVAILABLE = "{\"status\":\"unavailable\"}";
 
   /** Authenticates job requests. */
   @FunctionalInterface
@@ -80,7 +79,7 @@ public final class ServiceRoutes {
   private final ServicePaths paths;
   private final byte[] issuerJwks;
   private final String openApi;
-  private final Supplier<Boolean> ready;
+  private final HealthEndpoints health;
   private final EvidenceFiles evidence;
   private final Path orderBase;
 
@@ -93,7 +92,7 @@ public final class ServiceRoutes {
    * @param paths the issuer and evidence paths
    * @param issuerJwks the issuer's JWKS
    * @param openApi the OpenAPI document as JSON
-   * @param ready whether the service is ready ({@code /readyz})
+   * @param health {@code /readyz} and {@code /health} (PROJ-3)
    * @param evidence the evidence files
    * @param orderBase the folder relative paths of orders resolve against (they are refused anyway)
    */
@@ -104,7 +103,7 @@ public final class ServiceRoutes {
       ServicePaths paths,
       byte[] issuerJwks,
       String openApi,
-      Supplier<Boolean> ready,
+      HealthEndpoints health,
       EvidenceFiles evidence,
       Path orderBase) {
     this.jobs = Objects.requireNonNull(jobs, "jobs");
@@ -113,7 +112,7 @@ public final class ServiceRoutes {
     this.paths = Objects.requireNonNull(paths, "paths");
     this.issuerJwks = issuerJwks.clone();
     this.openApi = Objects.requireNonNull(openApi, "openApi");
-    this.ready = Objects.requireNonNull(ready, "ready");
+    this.health = Objects.requireNonNull(health, "health");
     this.evidence = Objects.requireNonNull(evidence, "evidence");
     this.orderBase = Objects.requireNonNull(orderBase, "orderBase");
   }
@@ -129,12 +128,8 @@ public final class ServiceRoutes {
     cfg.routes.before(ctx -> ctx.header("X-Content-Type-Options", "nosniff"));
 
     cfg.routes.get("/livez", ctx -> status(ctx, HttpStatus.OK, OK));
-    cfg.routes.get(
-        "/readyz",
-        ctx -> {
-          boolean ok = ready.get();
-          status(ctx, ok ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE, ok ? OK : UNAVAILABLE);
-        });
+    cfg.routes.get("/readyz", health::readyz);
+    cfg.routes.get("/health", health::health);
     cfg.routes.get("/openapi.json", ctx -> status(ctx, HttpStatus.OK, openApi));
     cfg.routes.get(ServicePaths.WELL_KNOWN_JWKS, this::jwks);
     String issuerPath = paths.issuerPath();

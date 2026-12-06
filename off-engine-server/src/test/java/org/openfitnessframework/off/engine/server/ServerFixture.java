@@ -63,6 +63,9 @@ final class ServerFixture implements AutoCloseable {
   private volatile @Nullable CountDownLatch started;
   private @Nullable OfeServer server;
 
+  /** The health setup of the next start (PROJ-3); none means no token. */
+  @Nullable HealthSetup health;
+
   ServerFixture(Path root) throws IOException {
     this.root = root;
     this.assess = new AssessFixture(Files.createDirectories(root.resolve("fixture")));
@@ -120,6 +123,12 @@ final class ServerFixture implements AutoCloseable {
     return assess.engine(List.of(check()), downloadConfig());
   }
 
+  /** The {@code kid} of the fixture's signing key. */
+  String kid() {
+    IssuerConfig issuer = IssuerConfig.from(assess.config(Map.of())).value();
+    return KeyStore.create().load(issuer).value().current().kid();
+  }
+
   String issuerJwks() {
     IssuerConfig issuer = IssuerConfig.from(assess.config(Map.of())).value();
     return new String(KeyStore.create().load(issuer).value().jwksBytes(), UTF_8);
@@ -127,7 +136,14 @@ final class ServerFixture implements AutoCloseable {
 
   ServiceSetup setup(ServiceSettings settings, ServicePaths paths) {
     return new ServiceSetup(
-        settings, engine(), AssessFixture.ISSUER, issuerJwks(), paths, Clock.systemUTC());
+        settings,
+        engine(),
+        AssessFixture.ISSUER,
+        issuerJwks(),
+        paths,
+        Clock.systemUTC(),
+        null,
+        health == null ? HealthSetup.withoutToken() : health);
   }
 
   ServerConfig config() {
@@ -164,7 +180,8 @@ final class ServerFixture implements AutoCloseable {
             issuerJwks(),
             new ServicePaths(null, null),
             Clock.systemUTC(),
-            remote);
+            remote,
+            health == null ? HealthSetup.withoutToken() : health);
     server =
         OfeServer.start(
             config(), service, new EngineJobRunner(service.engine()), UUID::randomUUID, null);

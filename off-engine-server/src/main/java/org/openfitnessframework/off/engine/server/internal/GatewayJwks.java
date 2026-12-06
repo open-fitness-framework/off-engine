@@ -215,6 +215,35 @@ public final class GatewayJwks {
   }
 
   /**
+   * The health check of the gateway's JWKS (PROJ-3 AC-8): healthy with a copy younger than {@link
+   * #MAX_AGE}; otherwise the copy is refreshed now, unless a fetch was tried within {@link
+   * #RETRY_INTERVAL} (then that failed fetch counts), so health requests never hammer the gateway.
+   * The cached copy is kept either way, so tokens keep working with it.
+   *
+   * @return whether the copy is fresh or the refresh succeeded
+   */
+  public boolean checkHealth() {
+    if (isFresh()) {
+      return true;
+    }
+    Instant attempted = lastAttempt;
+    if (attempted != null && clock.instant().isBefore(attempted.plus(RETRY_INTERVAL))) {
+      return false;
+    }
+    refreshing.lock();
+    try {
+      return isFresh() || fetchNow();
+    } finally {
+      refreshing.unlock();
+    }
+  }
+
+  private boolean isFresh() {
+    Snapshot snapshot = current;
+    return snapshot != null && clock.instant().isBefore(snapshot.fetchedAt().plus(MAX_AGE));
+  }
+
+  /**
    * When the JWKS was last fetched successfully.
    *
    * @return the time, or {@code null}

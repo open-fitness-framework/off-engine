@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: OFF Engine (OFE) HTTP API
-  version: 0.3.0
+  version: 0.4.0
   summary: Job API of the OFF Engine. Produces evidence only; never decides fitness.
   description: |
     Hand-written contract of the OFE's HTTP API. An endpoint that is not in this document does not
@@ -328,11 +328,13 @@ paths:
       tags: [operations]
       summary: Readiness
       description: >-
-        Answers 200 if the OFE can accept work: the data directory and the job directory are
-        writable and, with `checks.runner=remote` (the default), the check runner is connected
-        and its `hello` matches the OFE's protocol, registry and check configuration. Answers 503
-        otherwise; jobs are still accepted then and wait for the runner. The response never contains details. The gateway's JWKS
-        does not count.
+        Answers 200 if every critical health component is up (see `/health`): the signing key
+        loads and is published, the data directory and the job directory are writable and, with
+        `checks.runner=remote` (the default), the check runner is connected, its `hello` matches
+        the OFE's protocol, registry and check configuration, and it answers a `ping`. Answers 503
+        otherwise; jobs are still accepted then and wait for the runner. A component that does not
+        answer within 3 s counts as down; results are reused for 2 s. The response never contains
+        details. The gateway's JWKS does not count.
       responses:
         "200":
           description: Ready.
@@ -352,6 +354,54 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Status"
+  /health:
+    get:
+      operationId: getHealth
+      tags: [operations]
+      summary: Health of every component
+      description: >-
+        The state of every configured health component, only with the health token
+        (`Authorization: Bearer <token>`, the content of the file named by `HEALTH_TOKEN_FILE` or
+        `health.tokenFile`). Components that are not configured are left out: `runner` only with
+        `checks.runner=remote`, `gateway-jwks` only with a gateway. Each component counts as
+        `down` with `error: "timeout"` when it does not answer within 3 s; results are reused for
+        2 s, and a running check is shared by concurrent requests. `status` is `down` (HTTP 503)
+        when a critical component is down, `degraded` (HTTP 200) when only non-critical ones are,
+        and `up` otherwise.
+      security:
+        - healthToken: []
+      responses:
+        "200":
+          description: Every critical component is up.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        "401":
+          description: >-
+            No `Authorization` header, another scheme, a wrong token, or no health token is
+            configured (`UNAUTHORIZED`); the answer has no details.
+          headers:
+            WWW-Authenticate:
+              $ref: "#/components/headers/WwwAuthenticate"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: A critical component is down (`status` is `down`).
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
   /openapi.json:
     get:
       operationId: getOpenApi
@@ -378,6 +428,12 @@ components:
       description: >-
         A token of the configured gateway (ES256 or RS256). Not needed when no gateway is
         configured (loopback only, subject `local`).
+    healthToken:
+      type: http
+      scheme: bearer
+      description: >-
+        The health token of `/health`: the content of the file named by `HEALTH_TOKEN_FILE` (or
+        `health.tokenFile`), surrounding whitespace removed. Never an environment variable.
   parameters:
     JobId:
       name: id
@@ -525,6 +581,56 @@ components:
         status:
           type: string
           enum: [ok, unavailable]
+    Health:
+      type: object
+      additionalProperties: false
+      required: [status, version, commit, checksRunner, checks]
+      properties:
+        status:
+          type: string
+          enum: [up, degraded, down]
+        version:
+          type: string
+          description: The `APP_VERSION` the image was built with.
+        commit:
+          type: string
+          description: The `GIT_COMMIT` the image was built from.
+        checksRunner:
+          type: string
+          enum: [remote, local]
+          description: >-
+            Where checks run; with `local` there is no `runner` component (explicit opt-in).
+        checks:
+          type: object
+          description: One entry per configured component.
+          propertyNames:
+            enum: [signing-key, storage, runner, gateway-jwks, ofc]
+          additionalProperties:
+            $ref: "#/components/schemas/HealthCheck"
+    HealthCheck:
+      type: object
+      additionalProperties: false
+      required: [status, critical]
+      properties:
+        status:
+          type: string
+          enum: [up, down]
+        critical:
+          type: boolean
+          description: A critical component that is down makes `/readyz` and `/health` answer 503.
+        latencyMs:
+          type: integer
+          minimum: 0
+          description: How long the check took (when up).
+        error:
+          type: string
+          description: >-
+            Why the component is down, a short fixed text such as `timeout`, `not connected`,
+            `hello mismatch`, `ping not answered`, `key not loadable`, `kid not in JWKS`,
+            `data directory not writable`, `job directory not writable` or `refresh failed`.
+      oneOf:
+        - required: [latencyMs]
+        - required: [error]
     Order:
       type: object
       description: >-

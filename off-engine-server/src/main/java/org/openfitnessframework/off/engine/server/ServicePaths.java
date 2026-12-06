@@ -25,7 +25,7 @@ public record ServicePaths(@Nullable String issuerPath, @Nullable String evidenc
 
   /** The paths of the API; the issuer and evidence paths must not collide with them. */
   public static final List<String> API_PATHS =
-      List.of("/v1", "/livez", "/readyz", "/openapi.json", WELL_KNOWN_JWKS);
+      List.of("/v1", "/livez", "/readyz", "/health", "/openapi.json", WELL_KNOWN_JWKS);
 
   /**
    * Works out the paths.

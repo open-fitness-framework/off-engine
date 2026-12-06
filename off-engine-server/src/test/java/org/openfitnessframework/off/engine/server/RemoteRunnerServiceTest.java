@@ -134,6 +134,46 @@ class RemoteRunnerServiceTest {
   }
 
   @Test
+  void theRunnerComponentFollowsTheRunnerConnection() throws Exception {
+    String kid = fixture.kid();
+    fixture.health = new HealthSetup("test-health-token", "1.2.3", "abc", () -> kid);
+    AssessmentSetup setup = start(Duration.ofSeconds(30));
+    awaitReady(false);
+
+    JsonNode down = health(503);
+    assertThat(down.path("status").asString()).isEqualTo("down");
+    assertThat(down.path("checksRunner").asString()).isEqualTo("remote");
+    assertThat(down.path("checks").path("runner").path("critical").asBoolean()).isTrue();
+    assertThat(down.path("checks").path("runner").path("error").asString())
+        .isEqualTo("not connected");
+
+    startRunner(setup);
+    awaitReady(true);
+    JsonNode up = health(200);
+    assertThat(up.path("status").asString()).isEqualTo("up");
+    assertThat(up.path("checks").propertyNames())
+        .containsExactlyInAnyOrder("signing-key", "storage", "runner");
+    assertThat(up.path("checks").path("runner").path("status").asString()).isEqualTo("up");
+
+    runner.close();
+    runner = null;
+    awaitReady(false);
+    assertThat(health(503).path("checks").path("runner").path("status").asString())
+        .isEqualTo("down");
+  }
+
+  private JsonNode health(int status) throws InterruptedException {
+    long until = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+    var response = fixture.get("/health", "Authorization", "Bearer test-health-token");
+    while (response.statusCode() != status && System.nanoTime() < until) {
+      Thread.sleep(100);
+      response = fixture.get("/health", "Authorization", "Bearer test-health-token");
+    }
+    assertThat(response.statusCode()).isEqualTo(status);
+    return ServerFixture.json(response);
+  }
+
+  @Test
   void leftoverJobDirectoriesAreDeletedAtStartup() throws Exception {
     Path leftover =
         Files.createDirectories(root.resolve("jobs/0b0e6a51-4b8a-4d37-9a54-6c1b2f0f9c11/in"));
