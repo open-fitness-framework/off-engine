@@ -29,7 +29,8 @@ LABEL org.opencontainers.image.title="off-engine" \
       org.opencontainers.image.revision="${GIT_COMMIT}" \
       org.opencontainers.image.version="${APP_VERSION}"
 
-# python3 runs external checks (reference check: Python >= 3.12, the noble package is 3.12).
+# python3 runs external checks (reference check: Python >= 3.12, the noble package is 3.12);
+# setsid and prlimit (util-linux, part of the base image) apply their process controls.
 # Not pinned to a package version: Ubuntu removes superseded versions, which would break the build;
 # the base image tag is kept current by Dependabot and the image is scanned in CI.
 # hadolint ignore=DL3008
@@ -43,6 +44,12 @@ RUN groupadd --system --gid 10001 ofe \
     && chown -R ofe:ofe /var/lib/ofe
 
 COPY --from=build /src/off-engine-cli/target/ofe.jar /opt/ofe/ofe.jar
+
+# Reference external check (PROJ-11): shipped, but not registered by default. Enable it with
+# OFE_EXTERNAL_CHECKS_DIR=/opt/ofe/checks and the Java check in OFE_CHECKS_DISABLE.
+COPY checks/python-attribute-completeness/check.json /opt/ofe/checks/python-attribute-completeness/check.json
+COPY checks/python-attribute-completeness/definitions/ /opt/ofe/checks/python-attribute-completeness/definitions/
+COPY --chmod=0755 checks/python-attribute-completeness/check.py /opt/ofe/checks/python-attribute-completeness/check.py
 COPY --chmod=0755 <<'SCRIPT' /usr/local/bin/ofe
 #!/bin/sh
 # shellcheck disable=SC2086

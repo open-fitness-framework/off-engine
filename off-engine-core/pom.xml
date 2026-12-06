@@ -64,6 +64,12 @@
       <artifactId>json-schema-validator</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- PROJ-11 AC-6: the stderr of external checks is asserted in the log -->
+    <dependency>
+      <groupId>ch.qos.logback</groupId>
+      <artifactId>logback-classic</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>
@@ -79,6 +85,19 @@
       </resource>
     </resources>
     <plugins>
+      <!--
+        PROJ-11 AC-13: a secret in the OFE's environment that no external check may see (a fixed
+        test marker, not a credential)
+      -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <environmentVariables>
+            <OFE_TEST_SECRET>ofe-test-marker-not-visible-to-checks</OFE_TEST_SECRET>
+          </environmentVariables>
+        </configuration>
+      </plugin>
       <!--
         Test JAR for the CLI tests: binding test data (PROJ-4) and the check fixtures (test
         definitions, misbehaving checks, plug-in JAR builder; PROJ-6), with their resources

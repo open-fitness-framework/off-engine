@@ -142,4 +142,75 @@ class ChecksCommandTest {
         .contains("checkTimeout = PT1M")
         .contains("checkParallelism = (not set)");
   }
+
+  // ------------------------------------------------------------------- external checks (PROJ-11)
+
+  /** The reference external check of the repository. */
+  private static final Path REFERENCE_CHECKS = Path.of("..", "checks").toAbsolutePath().normalize();
+
+  private static final String PYTHON_ID =
+      "https://open-fitness-framework.org/ofe/checks/python-attribute-completeness";
+  private static final String JAVA_COMPLETENESS =
+      "https://open-fitness-framework.org/ofe/checks/attribute-completeness";
+
+  @Test
+  void theReferenceCheckCollidesWithTheJavaCheckUnlessItIsDisabled() {
+    assertThat(run("checks", "list", "--external-checks-dir", REFERENCE_CHECKS.toString()))
+        .isEqualTo(2);
+    assertThat(err.toString()).contains("DUPLICATE_CHECK").contains(PYTHON_ID);
+  }
+
+  @Test
+  void listsExternalChecksWithTheirDirectory() {
+    assertThat(
+            run(
+                "checks",
+                "list",
+                "--external-checks-dir",
+                REFERENCE_CHECKS.toString(),
+                "--checks-disable",
+                JAVA_COMPLETENESS))
+        .isZero();
+    assertThat(out.toString())
+        .contains("2 check(s)")
+        .contains(
+            PYTHON_ID
+                + " 1.0.0  [external: "
+                + REFERENCE_CHECKS.resolve("python-attribute-completeness")
+                + "]")
+        .doesNotContain(JAVA_COMPLETENESS + " ");
+  }
+
+  @Test
+  void listsExternalChecksAsJson() {
+    env.put("OFE_EXTERNAL_CHECKS_DIR", REFERENCE_CHECKS.toString());
+    env.put("OFE_CHECKS_DISABLE", JAVA_COMPLETENESS);
+    assertThat(run("checks", "list", "--json")).isZero();
+    assertThat(out.toString())
+        .contains(
+            "{\"definitions\":[{\"digest\":{\"algorithm\":\"sha-256\",\"value\":\""
+                + OfeDefinitions.ATTRIBUTE_COMPLETENESS.digest().value()
+                + "\"},\"id\":\"https://open-fitness-framework.org/defs/attribute-completeness/1.0\"}],"
+                + "\"directory\":\""
+                + REFERENCE_CHECKS.resolve("python-attribute-completeness")
+                + "\",\"id\":\""
+                + PYTHON_ID
+                + "\",\"source\":\"external\",\"version\":\"1.0.0\"}");
+  }
+
+  @Test
+  void anUnknownDisabledCheckFailsStartup() {
+    assertThat(run("checks", "list", "--checks-disable", "https://example.org/checks/none"))
+        .isEqualTo(2);
+    assertThat(err.toString()).contains("UNKNOWN_CHECK_IN_CONFIGURATION");
+  }
+
+  @Test
+  void anInvalidDeclarationFailsStartupNamingTheDirectory() throws IOException {
+    Path broken = Files.createDirectories(temp.resolve("ext/broken"));
+    Files.writeString(broken.resolve("check.json"), "{}");
+    assertThat(run("checks", "list", "--external-checks-dir", temp.resolve("ext").toString()))
+        .isEqualTo(2);
+    assertThat(err.toString()).contains("INVALID_DECLARATION").contains(broken.toString());
+  }
 }

@@ -21,6 +21,7 @@ import org.openfitnessframework.off.core.model.AssetBinding;
 import org.openfitnessframework.off.core.model.DigestKind;
 import org.openfitnessframework.off.engine.binding.BindingTestData;
 import org.openfitnessframework.off.engine.binding.ManifestFormat;
+import org.openfitnessframework.off.engine.runner.CheckProtocol;
 import picocli.CommandLine;
 
 class BindingCommandsTest {
@@ -105,6 +106,24 @@ class BindingCommandsTest {
     assertThat(run("manifest-format", "--out", file.toString())).isZero();
     assertThat(Files.readAllBytes(file)).isEqualTo(ManifestFormat.v1().bytes());
     assertThat(stdout()).isEmpty();
+  }
+
+  // ---------------------------------------------------------------- check-protocol (PROJ-11)
+
+  @Test
+  void checkProtocolPrintsTheExactSchemaBytesAndItsRef() throws IOException {
+    assertThat(run("check-protocol")).isZero();
+    assertThat(out.toByteArray()).isEqualTo(CheckProtocol.v1().bytes());
+    out.reset();
+    String expected =
+        "{\"digest\":{\"algorithm\":\"sha-256\",\"value\":\""
+            + Digests.sha256(CheckProtocol.v1().bytes()).value()
+            + "\"},\"id\":\"https://open-fitness-framework.org/ofe/check-protocol/v1\"}";
+    assertThat(run("check-protocol", "--ref")).isZero();
+    assertThat(stdout()).isEqualTo(expected);
+    Path file = tmp.resolve("protocol.json");
+    assertThat(run("check-protocol", "--out", file.toString())).isZero();
+    assertThat(Files.readAllBytes(file)).isEqualTo(CheckProtocol.v1().bytes());
   }
 
   // ---------------------------------------------------------------- bind
