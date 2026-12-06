@@ -3,11 +3,8 @@ package org.openfitnessframework.off.engine.report.internal;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.security.interfaces.ECPublicKey;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -83,6 +80,7 @@ import org.openfitnessframework.off.engine.report.AssessmentSetup;
 import org.openfitnessframework.off.engine.report.CheckConfiguration;
 import org.openfitnessframework.off.engine.report.MethodDocument;
 import org.openfitnessframework.off.engine.report.ReportSigning;
+import org.openfitnessframework.off.engine.runner.JobVolume;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -804,27 +802,8 @@ public final class Assessor {
     return EngineValidation.invalid(violations);
   }
 
+  /** Deletes the job directory, including the read-only snapshot below {@code in/}. */
   private static void delete(Path dir) {
-    try {
-      Files.walkFileTree(
-          dir,
-          new SimpleFileVisitor<>() {
-            @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs)
-                throws IOException {
-              Files.deleteIfExists(file);
-              return FileVisitResult.CONTINUE;
-            }
-
-            @Override
-            public FileVisitResult postVisitDirectory(Path d, @Nullable IOException e)
-                throws IOException {
-              Files.deleteIfExists(d);
-              return FileVisitResult.CONTINUE;
-            }
-          });
-    } catch (IOException e) {
-      LOG.warn("assess.cleanup_failed: {}", e.getClass().getSimpleName());
-    }
+    JobVolume.delete(dir);
   }
 }
