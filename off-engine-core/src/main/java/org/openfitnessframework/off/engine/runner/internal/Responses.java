@@ -1,0 +1,260 @@
+package org.openfitnessframework.off.engine.runner.internal;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
+import org.openfitnessframework.off.core.Validation;
+import org.openfitnessframework.off.core.ViolationCode;
+import org.openfitnessframework.off.core.json.JsonArray;
+import org.openfitnessframework.off.core.json.JsonLimits;
+import org.openfitnessframework.off.core.json.JsonObject;
+import org.openfitnessframework.off.core.json.JsonString;
+import org.openfitnessframework.off.core.json.JsonValue;
+import org.openfitnessframework.off.core.json.OffJson;
+import org.openfitnessframework.off.core.model.EvidenceRole;
+import org.openfitnessframework.off.core.model.ExecutionStatus;
+import org.openfitnessframework.off.core.model.Outcome;
+import org.openfitnessframework.off.core.model.ResultReason;
+import org.openfitnessframework.off.core.value.TypedValue;
+import org.openfitnessframework.off.core.value.TypedValues;
+import org.openfitnessframework.off.engine.runner.CheckProtocol;
+import org.openfitnessframework.off.engine.runner.LaunchOutcome;
+import org.openfitnessframework.off.engine.spi.CheckResult;
+import org.openfitnessframework.off.engine.spi.EvidenceFile;
+
+/**
+ * Reads a protocol v1 response (stdout of an external check) strictly, as {@code #/$defs/response}
+ * of the protocol schema defines it, and maps it to the check result model (PROJ-11 AC-3, AC-5).
+ */
+public final class Responses {
+
+  /** The largest response: 1 MiB. */
+  public static final int MAX_BYTES = 1 << 20;
+
+  private static final Set<String> ROOT =
+      Set.of("protocol", "result", "details", "evidence", "limitations");
+  private static final Set<String> TEST = Set.of("kind", "outcome", "reason");
+  private static final Set<String> MEASUREMENT = Set.of("kind", "executionStatus", "value");
+  private static final Set<String> VALUE = Set.of("type", "value", "unit");
+  private static final Set<String> EVIDENCE = Set.of("path", "mediaType", "role", "description");
+  private static final Pattern MEDIA_TYPE =
+      Pattern.compile("^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$");
+
+  private Responses() {}
+
+  /**
+   * Reads a response.
+   *
+   * @param bytes the bytes on stdout
+   * @return {@link LaunchOutcome.Completed} or {@link LaunchOutcome.OutputInvalid} with the
+   *     violation codes
+   */
+  public static LaunchOutcome read(byte[] bytes) {
+    if (bytes.length > MAX_BYTES) {
+      return invalid(List.of(ViolationCode.RESOURCE_LIMIT.name()));
+    }
+    if (bytes.length == 0) {
+      return invalid(List.of(ViolationCode.JSON_SYNTAX.name()));
+    }
+    Validation<JsonValue> json =
+        OffJson.parse(bytes, JsonLimits.DEFAULTS.withMaxDocumentBytes(MAX_BYTES));
+    if (!json.isValid()) {
+      return invalid(json.violations().stream().map(v -> v.code().name()).toList());
+    }
+    List<JsonShapes.Problem> problems = new ArrayList<>();
+    CheckResult result = new Reader(new JsonShapes(problems)).response(json.value());
+    if (result == null || !problems.isEmpty()) {
+      List<String> codes = problems.stream().map(p -> p.code().name()).toList();
+      return invalid(codes.isEmpty() ? List.of(ViolationCode.INVALID_VALUE.name()) : codes);
+    }
+    return new LaunchOutcome.Completed(result);
+  }
+
+  private static LaunchOutcome invalid(List<String> codes) {
+    return new LaunchOutcome.OutputInvalid(List.copyOf(new TreeSet<>(codes)));
+  }
+
+  private record Reader(JsonShapes shapes) {
+
+    @Nullable CheckResult response(JsonValue json) {
+      JsonObject root = shapes.object(json, "");
+      if (root == null || !shapes.members(root, "", Set.of("protocol", "result"), ROOT)) {
+        return null;
+      }
+      String protocol = shapes.string(root.members().get("protocol"), "/protocol");
+      if (protocol != null && !protocol.equals(CheckProtocol.ID)) {
+        shapes.add(ViolationCode.INVALID_VALUE, "/protocol", "another protocol");
+      }
+      JsonObject details = null;
+      JsonValue detailsJson = root.members().get("details");
+      if (detailsJson != null) {
+        details = shapes.object(detailsJson, "/details");
+      }
+      List<EvidenceFile> evidence = evidence(root.members().get("evidence"));
+      List<String> limitations = limitations(root.members().get("limitations"));
+      JsonObject result = shapes.object(root.members().get("result"), "/result");
+      if (result == null) {
+        return null;
+      }
+      JsonValue kindJson = result.members().get("kind");
+      String kind = kindJson == null ? null : shapes.string(kindJson, "/result/kind");
+      if (kindJson == null) {
+        shapes.add(ViolationCode.MISSING_MEMBER, "/result", "missing member kind");
+        return null;
+      }
+      if ("test".equals(kind)) {
+        return test(result, details, evidence, limitations);
+      }
+      if ("measurement".equals(kind)) {
+        return measurement(result, details, evidence, limitations);
+      }
+      if (kind != null) {
+        shapes.add(ViolationCode.INVALID_ENUM_VALUE, "/result/kind", "must be test or measurement");
+      }
+      return null;
+    }
+
+    private @Nullable CheckResult test(
+        JsonObject result,
+        @Nullable JsonObject details,
+        List<EvidenceFile> evidence,
+        List<String> limitations) {
+      if (!shapes.members(result, "/result", Set.of("kind", "outcome"), TEST)) {
+        return null;
+      }
+      String outcomeText = shapes.string(result.members().get("outcome"), "/result/outcome");
+      Outcome outcome = outcomeText == null ? null : Outcome.fromSpecName(outcomeText).orElse(null);
+      if (outcomeText != null && outcome == null) {
+        shapes.add(ViolationCode.INVALID_ENUM_VALUE, "/result/outcome", "unknown outcome");
+      }
+      ResultReason reason = null;
+      JsonValue reasonJson = result.members().get("reason");
+      if (reasonJson != null) {
+        String text = shapes.string(reasonJson, "/result/reason");
+        reason = text == null ? null : ResultReason.fromSpecName(text).orElse(null);
+        if (text != null && reason == null) {
+          shapes.add(ViolationCode.INVALID_ENUM_VALUE, "/result/reason", "unknown reason");
+        }
+      }
+      return outcome == null
+          ? null
+          : new CheckResult.Test(outcome, reason, details, evidence, limitations);
+    }
+
+    private @Nullable CheckResult measurement(
+        JsonObject result,
+        @Nullable JsonObject details,
+        List<EvidenceFile> evidence,
+        List<String> limitations) {
+      if (!shapes.members(result, "/result", Set.of("kind", "executionStatus"), MEASUREMENT)) {
+        return null;
+      }
+      String statusText =
+          shapes.string(result.members().get("executionStatus"), "/result/executionStatus");
+      ExecutionStatus status =
+          statusText == null ? null : ExecutionStatus.fromSpecName(statusText).orElse(null);
+      if (statusText != null && status == null) {
+        shapes.add(
+            ViolationCode.INVALID_ENUM_VALUE,
+            "/result/executionStatus",
+            "unknown execution status");
+      }
+      TypedValue value = null;
+      JsonValue valueJson = result.members().get("value");
+      if (valueJson != null) {
+        value = value(valueJson);
+      }
+      return status == null
+          ? null
+          : new CheckResult.Measurement(status, value, details, evidence, limitations);
+    }
+
+    private @Nullable TypedValue value(JsonValue json) {
+      JsonObject object = shapes.object(json, "/result/value");
+      if (object == null
+          || !shapes.members(object, "/result/value", Set.of("type", "value"), VALUE)) {
+        return null;
+      }
+      JsonValue unit = object.members().get("unit");
+      if (unit != null) {
+        String text = shapes.string(unit, "/result/value/unit");
+        if (text != null && !JsonShapes.ABSOLUTE_URI.matcher(text).matches()) {
+          shapes.add(ViolationCode.INVALID_URI, "/result/value/unit", "must be an absolute URI");
+        }
+      }
+      Validation<TypedValue> parsed = TypedValues.parse(object, "/result/value");
+      if (!parsed.isValid()) {
+        parsed.violations().forEach(v -> shapes.add(v.code(), v.pointer(), v.message()));
+        return null;
+      }
+      return parsed.value();
+    }
+
+    private List<EvidenceFile> evidence(@Nullable JsonValue json) {
+      if (json == null) {
+        return List.of();
+      }
+      JsonArray array = shapes.array(json, "/evidence");
+      if (array == null) {
+        return List.of();
+      }
+      List<EvidenceFile> files = new ArrayList<>();
+      for (int i = 0; i < array.elements().size(); i++) {
+        String pointer = "/evidence/" + i;
+        JsonObject item = shapes.object(array.elements().get(i), pointer);
+        if (item == null
+            || !shapes.members(item, pointer, Set.of("path", "mediaType", "role"), EVIDENCE)) {
+          continue;
+        }
+        String path = shapes.string(item.members().get("path"), pointer + "/path");
+        if (path != null && path.isEmpty()) {
+          shapes.add(ViolationCode.INVALID_PATH, pointer + "/path", "must not be empty");
+          path = null;
+        }
+        String mediaType = shapes.string(item.members().get("mediaType"), pointer + "/mediaType");
+        if (mediaType != null && !MEDIA_TYPE.matcher(mediaType).matches()) {
+          shapes.add(ViolationCode.INVALID_MEDIA_TYPE, pointer + "/mediaType", "not type/subtype");
+          mediaType = null;
+        }
+        String roleText = shapes.string(item.members().get("role"), pointer + "/role");
+        EvidenceRole role =
+            roleText == null ? null : EvidenceRole.fromSpecName(roleText).orElse(null);
+        if (roleText != null && role == null) {
+          shapes.add(ViolationCode.INVALID_ENUM_VALUE, pointer + "/role", "unknown role");
+        }
+        String description = null;
+        JsonValue descriptionJson = item.members().get("description");
+        if (descriptionJson != null) {
+          description = shapes.string(descriptionJson, pointer + "/description");
+        }
+        if (path != null && mediaType != null && role != null) {
+          files.add(new EvidenceFile(path, mediaType, role, description));
+        }
+      }
+      return files;
+    }
+
+    private List<String> limitations(@Nullable JsonValue json) {
+      if (json == null) {
+        return List.of();
+      }
+      JsonArray array = shapes.array(json, "/limitations");
+      if (array == null) {
+        return List.of();
+      }
+      List<String> lines = new ArrayList<>();
+      for (int i = 0; i < array.elements().size(); i++) {
+        JsonValue item = array.elements().get(i);
+        if (item instanceof JsonString line) {
+          lines.add(line.value());
+        } else {
+          shapes.add(ViolationCode.WRONG_JSON_TYPE, "/limitations/" + i, "must be a string");
+        }
+      }
+      return lines;
+    }
+  }
+}

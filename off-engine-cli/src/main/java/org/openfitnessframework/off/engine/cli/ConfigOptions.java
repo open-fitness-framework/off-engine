@@ -73,6 +73,38 @@ final class ConfigOptions {
   @Nullable String pluginDirectory;
 
   @Option(
+      names = "--external-checks-dir",
+      paramLabel = "<dir>",
+      description =
+          "Directory with external checks, one per subdirectory with a check.json (file:"
+              + " externalChecksDirectory, environment: OFE_EXTERNAL_CHECKS_DIR).")
+  @Nullable String externalChecksDirectory;
+
+  @Option(
+      names = "--checks-disable",
+      paramLabel = "<check id>",
+      description =
+          "Id of a check that is not registered; repeatable (file: checksDisable, environment:"
+              + " OFE_CHECKS_DISABLE, separated by commas).")
+  List<String> checksDisable = new ArrayList<>();
+
+  @Option(
+      names = "--external-check-max-memory-bytes",
+      paramLabel = "<bytes>",
+      description =
+          "Address space limit of an external check process on Linux, default 2147483648 (file:"
+              + " externalCheckMaxMemoryBytes, environment: OFE_EXTERNAL_CHECK_MAX_MEMORY_BYTES).")
+  @Nullable String externalCheckMaxMemoryBytes;
+
+  @Option(
+      names = "--external-check-max-processes",
+      paramLabel = "<n>",
+      description =
+          "Number of processes an external check may start on Linux, default 64 (file:"
+              + " externalCheckMaxProcesses, environment: OFE_EXTERNAL_CHECK_MAX_PROCESSES).")
+  @Nullable String externalCheckMaxProcesses;
+
+  @Option(
       names = "--check-parallelism",
       paramLabel = "<n>",
       description =
@@ -220,6 +252,15 @@ final class ConfigOptions {
     put(values, ConfigKey.SIGNING_KEY, signingKey);
     put(values, ConfigKey.KEY_HISTORY, keyHistory);
     put(values, ConfigKey.PLUGIN_DIRECTORY, pluginDirectory);
+    put(values, ConfigKey.EXTERNAL_CHECKS_DIRECTORY, externalChecksDirectory);
+    if (!checksDisable.isEmpty()) {
+      put(
+          values,
+          ConfigKey.CHECKS_DISABLE,
+          String.join(ConfigKey.CHECKS_DISABLE.listSeparator(), checksDisable));
+    }
+    put(values, ConfigKey.EXTERNAL_CHECK_MAX_MEMORY_BYTES, externalCheckMaxMemoryBytes);
+    put(values, ConfigKey.EXTERNAL_CHECK_MAX_PROCESSES, externalCheckMaxProcesses);
     put(values, ConfigKey.CHECK_PARALLELISM, checkParallelism);
     put(values, ConfigKey.CHECK_TIMEOUT, checkTimeout);
     if (!artifactDirectories.isEmpty()) {

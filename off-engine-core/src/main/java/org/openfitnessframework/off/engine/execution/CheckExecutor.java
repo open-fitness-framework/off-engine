@@ -5,6 +5,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -37,6 +38,8 @@ import org.openfitnessframework.off.engine.execution.internal.GenericChecks;
 import org.openfitnessframework.off.engine.execution.internal.Limitations;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
 import org.openfitnessframework.off.engine.registry.RegisteredCheck;
+import org.openfitnessframework.off.engine.runner.ExternalCheck;
+import org.openfitnessframework.off.engine.runner.LaunchOutcome;
 import org.openfitnessframework.off.engine.spi.ArtifactAccess;
 import org.openfitnessframework.off.engine.spi.CheckContext;
 import org.openfitnessframework.off.engine.spi.CheckResult;
@@ -65,6 +68,13 @@ import org.slf4j.LoggerFactory;
  * earl:untested} or {@code executionStatus: notExecuted} with {@code NO_CHECK}. {@code earl:failed}
  * is never produced in place of a result. The log records the cause (exception class, violation
  * codes), never record contents or messages.
+ *
+ * <p>An external check (PROJ-11) runs as a separate process through its launcher instead of a
+ * thread; its deadline is the smaller of its declared {@code timeoutSeconds} and the configured
+ * timeout. The launcher kills the process tree at the deadline ({@code CHECK_TIMEOUT}); another
+ * exit code than 0 is {@code CHECK_FAILED}; an empty, non-JSON or invalid response is {@code
+ * CHECK_OUTPUT_INVALID}; a valid response is validated like the result of a Java check. The private
+ * directory of the process is {@code <work directory>/external-<i>}.
  *
  * <p>The records never depend on the parallelism. A check that ignores its deadline keeps running
  * on its abandoned daemon thread; it no longer counts against the limit.
@@ -240,7 +250,11 @@ public final class CheckExecutor {
     } catch (IOException e) {
       throw new UncheckedIOException("cannot create the output directory of statement " + index, e);
     }
-    Instant deadline = clock.instant().plus(settings.timeout());
+    Duration timeout =
+        check.check() instanceof ExternalCheck external
+            ? external.effectiveTimeout(settings.timeout())
+            : settings.timeout();
+    Instant deadline = clock.instant().plus(timeout);
     CheckContext context =
         new CheckContext(
             snapshot.root(),
@@ -252,6 +266,10 @@ public final class CheckExecutor {
             output,
             deadline,
             artifacts);
+    if (check.check() instanceof ExternalCheck external) {
+      return runExternal(
+          index, check, external, statement, definition, context, timeout, workDirectory);
+    }
     CompletableFuture<@Nullable CheckResult> outcome = new CompletableFuture<>();
     CheckResult result;
     try {
@@ -268,7 +286,7 @@ public final class CheckExecutor {
       worker.setDaemon(true);
       worker.start();
       try {
-        result = outcome.get(settings.timeout().toNanos(), TimeUnit.NANOSECONDS);
+        result = outcome.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
       } catch (TimeoutException e) {
         worker.interrupt();
         LOG.warn(
@@ -276,7 +294,7 @@ public final class CheckExecutor {
             index,
             check.id(),
             ref.id(),
-            settings.timeout());
+            timeout);
         EvidenceFiles.cleanUp(output, Set.of());
         return replaced(statement, kind, OfeCode.CHECK_TIMEOUT, List.of());
       }
@@ -294,6 +312,48 @@ public final class CheckExecutor {
       return failed(index, check, statement, kind, output, "no result");
     }
     return accept(index, check, statement, definition, output, result);
+  }
+
+  /** An external check: the launcher owns the deadline and kills the process tree (PROJ-11). */
+  private StatementResult runExternal(
+      int index,
+      RegisteredCheck check,
+      ExternalCheck external,
+      CheckStatement statement,
+      AssertionDefinition definition,
+      CheckContext context,
+      Duration timeout,
+      Path workDirectory) {
+    Path output = context.outputDirectory();
+    LaunchOutcome outcome =
+        external.launch(context, timeout, workDirectory.resolve("external-" + index));
+    return switch (outcome) {
+      case LaunchOutcome.Completed completed ->
+          accept(index, check, statement, definition, output, completed.result());
+      case LaunchOutcome.Failed failed ->
+          failed(index, check, statement, definition.kind(), output, failed.cause());
+      case LaunchOutcome.TimedOut timedOut -> {
+        LOG.warn(
+            "check.timeout: statement {}, check {}, definition {}, timeout {}",
+            index,
+            check.id(),
+            statement.definition().id(),
+            timeout);
+        EvidenceFiles.cleanUp(output, Set.of());
+        yield replaced(statement, definition.kind(), OfeCode.CHECK_TIMEOUT, List.of());
+      }
+      case LaunchOutcome.OutputInvalid invalid -> {
+        LOG.warn(
+            "check.output_invalid: statement {}, check {}, definition {}, violations {}",
+            index,
+            check.id(),
+            statement.definition().id(),
+            invalid.violationCodes());
+        EvidenceFiles.cleanUp(output, Set.of());
+        yield replaced(
+            statement, definition.kind(), OfeCode.CHECK_OUTPUT_INVALID, invalid.violationCodes());
+      }
+    };
   }
 
   private StatementResult failed(

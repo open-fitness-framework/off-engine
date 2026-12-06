@@ -25,6 +25,7 @@ import picocli.CommandLine.Command;
       BindCommand.class,
       VerifyBindingCommand.class,
       ManifestFormatCommand.class,
+      CheckProtocolCommand.class,
       AssessCommand.class,
       OrderFormatCommand.class,
       MethodCommand.class,

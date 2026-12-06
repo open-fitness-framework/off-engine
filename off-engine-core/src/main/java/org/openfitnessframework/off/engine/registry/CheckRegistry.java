@@ -5,7 +5,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -38,12 +40,22 @@ import org.openfitnessframework.off.core.value.Uris;
 import org.openfitnessframework.off.engine.Checked;
 import org.openfitnessframework.off.engine.OfeCode;
 import org.openfitnessframework.off.engine.Problem;
+import org.openfitnessframework.off.engine.config.ConfigKey;
+import org.openfitnessframework.off.engine.config.ConfigLoader;
+import org.openfitnessframework.off.engine.config.EffectiveConfig;
+import org.openfitnessframework.off.engine.config.Setting;
 import org.openfitnessframework.off.engine.registry.internal.PluginJars;
+import org.openfitnessframework.off.engine.runner.ExternalCheck;
+import org.openfitnessframework.off.engine.runner.ExternalChecks;
+import org.openfitnessframework.off.engine.runner.LaunchSettings;
 import org.openfitnessframework.off.engine.spi.Check;
 
 /**
- * The checks the engine can run: every built-in check and every check found in the JARs of the
- * configured plug-in directory through {@link ServiceLoader}; no other source of code is used.
+ * The checks the engine can run: every built-in check, every check found in the JARs of the
+ * configured plug-in directory through {@link ServiceLoader}, and every external check of the
+ * configured external-checks directory (PROJ-11); no other source of code is used. Checks whose id
+ * is listed in {@code checksDisable} are not registered; a listed id that matches no check is
+ * refused ({@link OfeCode#UNKNOWN_CHECK_IN_CONFIGURATION}).
  *
  * <p>Loading collects every problem and refuses the whole registry if there is one: a definition
  * document that is missing ({@link OfeCode#DEFINITION_NOT_FOUND}), does not match its digest
@@ -127,6 +139,82 @@ public final class CheckRegistry {
    * @return the registry, or every problem
    */
   public static Checked<CheckRegistry> load(List<Check> builtIn, @Nullable Path pluginDirectory) {
+    return load(builtIn, pluginDirectory, List.of(), Set.of());
+  }
+
+  /**
+   * Loads the registry from the configuration: the built-in checks, the plug-in directory ({@code
+   * pluginDirectory}), the external checks ({@code externalChecksDirectory}, PROJ-11, with the
+   * process limits of {@link LaunchSettings#from(EffectiveConfig)}) and {@code checksDisable}.
+   *
+   * @param config the merged configuration
+   * @return the registry, or every problem
+   */
+  public static Checked<CheckRegistry> fromConfig(EffectiveConfig config) {
+    Checked<List<Check>> builtIn = builtInChecks();
+    if (!builtIn.isOk()) {
+      return Checked.failed(builtIn.problems());
+    }
+    return fromConfig(builtIn.value(), config);
+  }
+
+  /**
+   * Loads the registry from the configuration with the given built-in checks: see {@link
+   * #fromConfig(EffectiveConfig)}.
+   *
+   * @param builtIn the built-in checks
+   * @param config the merged configuration
+   * @return the registry, or every problem
+   */
+  public static Checked<CheckRegistry> fromConfig(List<Check> builtIn, EffectiveConfig config) {
+    List<Problem> problems = new ArrayList<>();
+    Setting plugins = config.get(ConfigKey.PLUGIN_DIRECTORY);
+    Setting externalSetting = config.get(ConfigKey.EXTERNAL_CHECKS_DIRECTORY);
+    List<ExternalCheck> external = List.of();
+    if (externalSetting != null) {
+      Checked<LaunchSettings> settings = LaunchSettings.from(config);
+      if (settings.isOk()) {
+        Checked<List<ExternalCheck>> loaded =
+            ExternalChecks.load(Path.of(externalSetting.value()), settings.value());
+        problems.addAll(loaded.problems());
+        if (loaded.isOk()) {
+          external = loaded.value();
+        }
+      } else {
+        problems.addAll(settings.problems());
+      }
+    }
+    Setting disable = config.get(ConfigKey.CHECKS_DISABLE);
+    Set<String> disabled = new LinkedHashSet<>();
+    if (disable != null) {
+      disabled.addAll(
+          ConfigLoader.split(disable.value(), ConfigKey.CHECKS_DISABLE.listSeparator()));
+    }
+    Checked<CheckRegistry> registry =
+        load(builtIn, plugins == null ? null : Path.of(plugins.value()), external, disabled);
+    if (!problems.isEmpty()) {
+      problems.addAll(registry.problems());
+      return Checked.failed(problems);
+    }
+    return registry;
+  }
+
+  /**
+   * Loads the registry with the given built-in checks, the checks of the plug-in directory and the
+   * external checks, without the disabled ones (PROJ-11 AC-12).
+   *
+   * @param builtIn the built-in checks
+   * @param pluginDirectory the configured plug-in directory, or {@code null} for none
+   * @param external the external checks read from the external-checks directory
+   * @param disabled the ids of checks that are not registered ({@code checksDisable}); an id that
+   *     matches no check is a problem ({@link OfeCode#UNKNOWN_CHECK_IN_CONFIGURATION})
+   * @return the registry, or every problem
+   */
+  public static Checked<CheckRegistry> load(
+      List<Check> builtIn,
+      @Nullable Path pluginDirectory,
+      List<ExternalCheck> external,
+      Set<String> disabled) {
     Map<Check, CheckSource> candidates = new LinkedHashMap<>();
     List<Problem> problems = new ArrayList<>();
     builtIn.forEach(check -> candidates.put(check, CheckSource.BUILT_IN));
@@ -139,7 +227,40 @@ public final class CheckRegistry {
           .forEach(
               loaded -> candidates.put(loaded.check(), CheckSource.plugin(loaded.jarFileName())));
     }
+    external.forEach(
+        check -> candidates.put(check, CheckSource.external(check.directory().toString())));
+    if (!disabled.isEmpty()) {
+      Set<String> used = new HashSet<>();
+      candidates
+          .entrySet()
+          .removeIf(entry -> {
+            String id = safeId(entry.getKey());
+            if (id != null && disabled.contains(id)) {
+              used.add(id);
+              return true;
+            }
+            return false;
+          });
+      for (String id : disabled) {
+        if (!used.contains(id)) {
+          problems.add(
+              new Problem(
+                  OfeCode.UNKNOWN_CHECK_IN_CONFIGURATION,
+                  "configuration (" + ConfigKey.CHECKS_DISABLE.fileName() + ")",
+                  "the check id \"" + printable(id) + "\" matches no check"));
+        }
+      }
+    }
     return build(candidates, problems);
+  }
+
+  private static @Nullable String safeId(Check check) {
+    try {
+      String id = check.id();
+      return id == null ? null : id.strip();
+    } catch (RuntimeException | LinkageError e) {
+      return null;
+    }
   }
 
   private static Checked<CheckRegistry> build(
@@ -154,6 +275,30 @@ public final class CheckRegistry {
       if (candidate == null) {
         return;
       }
+      registerOne(candidate, registered, genericEntries, pluginEntries, byRef, byId, problems);
+    });
+    if (!problems.isEmpty()) {
+      return Checked.failed(problems);
+    }
+    registered.sort(
+        Comparator.comparing(RegisteredCheck::id).thenComparing(c -> c.source().toString()));
+    // every entry was valid on its own and no ref is duplicated, so both sets build
+    return Checked.ok(
+        new CheckRegistry(
+            registered,
+            SupportedDefinitions.build(genericEntries).value(),
+            SupportedDefinitions.build(pluginEntries).value()));
+  }
+
+  private static void registerOne(
+      RegisteredCheck candidate,
+      List<RegisteredCheck> registered,
+      List<DefinitionEntry> genericEntries,
+      List<DefinitionEntry> pluginEntries,
+      Map<ArtifactRef, RegisteredCheck> byRef,
+      Map<String, RegisteredCheck> byId,
+      List<Problem> problems) {
+    {
       boolean ok = true;
       RegisteredCheck sameId = byId.putIfAbsent(candidate.id(), candidate);
       if (sameId != null) {
@@ -200,18 +345,7 @@ public final class CheckRegistry {
       if (ok) {
         registered.add(candidate);
       }
-    });
-    if (!problems.isEmpty()) {
-      return Checked.failed(problems);
     }
-    registered.sort(
-        Comparator.comparing(RegisteredCheck::id).thenComparing(c -> c.source().toString()));
-    // every entry was valid on its own and no ref is duplicated, so both sets build
-    return Checked.ok(
-        new CheckRegistry(
-            registered,
-            SupportedDefinitions.build(genericEntries).value(),
-            SupportedDefinitions.build(pluginEntries).value()));
   }
 
   /** Marker for a {@code definitionPlugin} call that failed (the problem is already recorded). */
@@ -234,7 +368,10 @@ public final class CheckRegistry {
   /** Asks the check for id, version and definitions once; {@code null} after a problem. */
   private static @Nullable RegisteredCheck describe(
       Check check, CheckSource source, List<Problem> problems) {
-    String where = "check " + check.getClass().getName() + " (" + source + ")";
+    String where =
+        source.isExternal()
+            ? "external check (" + source + ")"
+            : "check " + check.getClass().getName() + " (" + source + ")";
     String id;
     String version;
     Set<ArtifactRef> definitions;

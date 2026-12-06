@@ -1,0 +1,15 @@
+{
+  "id": "https://open-fitness-framework.org/ofe/checks/python-attribute-completeness",
+  "version": "1.0.0",
+  "protocol": "https://open-fitness-framework.org/ofe/check-protocol/v1",
+  "definitions": [
+    {
+      "id": "https://open-fitness-framework.org/defs/attribute-completeness/1.0",
+      "digest": {
+        "algorithm": "sha-256",
+        "value": "9e7cf7fe3bb8bc75386792a6a24b3ec1fcd91796af3c1828219dda427edf59ce"
+      }
+    }
+  ],
+  "command": ["./check.py"]
+}

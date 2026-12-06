@@ -10,6 +10,7 @@ import org.openfitnessframework.off.core.json.JsonArray;
 import org.openfitnessframework.off.core.json.JsonValue;
 import org.openfitnessframework.off.core.model.ArtifactRef;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
+import org.openfitnessframework.off.engine.registry.CheckSource;
 import org.openfitnessframework.off.engine.registry.RegisteredCheck;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Mixin;
@@ -26,14 +27,16 @@ final class ChecksCommand {
 
   /**
    * {@code ofe checks list}: every registered check with id, version, implemented definitions and
-   * source, plus the registry digest. A registry problem (missing plug-in directory, unreadable
-   * JAR, definition digest mismatch, duplicate check, …) exits 2 with every problem on stderr.
+   * source (built-in, plug-in JAR, or {@code external: <directory>} for an external check), plus
+   * the registry digest. A registry problem (missing plug-in directory, unreadable JAR, definition
+   * digest mismatch, duplicate check, …) exits 2 with every problem on stderr.
    */
   @Command(
       name = "list",
       description = {
         "List every registered check with id, version, definitions (id and digest) and source",
-        "(built-in or plug-in JAR file name), plus the registry digest."
+        "(built-in, plug-in JAR file name, or external: <check directory>), plus the registry",
+        "digest."
       })
   static final class ListChecks implements Callable<Integer> {
 
@@ -75,11 +78,18 @@ final class ChecksCommand {
         Map<String, JsonValue> members = new LinkedHashMap<>();
         members.put("id", CliSupport.string(check.id()));
         members.put("version", CliSupport.string(check.version()));
+        CheckSource source = check.source();
         members.put(
-            "source", CliSupport.string(check.source().isBuiltIn() ? "built-in" : "plug-in"));
-        String jar = check.source().jarFileName();
+            "source",
+            CliSupport.string(
+                source.isBuiltIn() ? "built-in" : source.isExternal() ? "external" : "plug-in"));
+        String jar = source.jarFileName();
         if (jar != null) {
           members.put("jar", CliSupport.string(jar));
+        }
+        String directory = source.externalDirectory();
+        if (directory != null) {
+          members.put("directory", CliSupport.string(directory));
         }
         members.put(
             "definitions",

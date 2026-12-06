@@ -19,6 +19,29 @@ public enum ConfigKey {
   KEY_HISTORY("keyHistory", "OFE_KEY_HISTORY_FILE", "--key-history", true),
   /** The directory with third-party check JARs (PROJ-6); none by default. */
   PLUGIN_DIRECTORY("pluginDirectory", "OFE_PLUGIN_DIR", "--plugin-dir", true),
+  /**
+   * The directory with external checks (PROJ-11): one check per subdirectory with a {@code
+   * check.json}; none by default.
+   */
+  EXTERNAL_CHECKS_DIRECTORY(
+      "externalChecksDirectory", "OFE_EXTERNAL_CHECKS_DIR", "--external-checks-dir", true),
+  /**
+   * The ids of checks that are not registered (PROJ-11, {@code checks.disable}); none by default.
+   * Several ids are separated by {@code ,}; in the YAML file a list or one string.
+   */
+  CHECKS_DISABLE("checksDisable", "OFE_CHECKS_DISABLE", "--checks-disable", false),
+  /** The address space limit of an external check process on Linux in bytes; default 2 GiB. */
+  EXTERNAL_CHECK_MAX_MEMORY_BYTES(
+      "externalCheckMaxMemoryBytes",
+      "OFE_EXTERNAL_CHECK_MAX_MEMORY_BYTES",
+      "--external-check-max-memory-bytes",
+      false),
+  /** The number of processes an external check may start on Linux; default 64. */
+  EXTERNAL_CHECK_MAX_PROCESSES(
+      "externalCheckMaxProcesses",
+      "OFE_EXTERNAL_CHECK_MAX_PROCESSES",
+      "--external-check-max-processes",
+      false),
   /** The largest number of checks running at the same time; default the number of CPU cores. */
   CHECK_PARALLELISM("checkParallelism", "OFE_CHECK_PARALLELISM", "--check-parallelism", false),
   /** The deadline of one check, an ISO 8601 duration; default 10 minutes. */
@@ -136,7 +159,8 @@ public enum ConfigKey {
    * folder).
    *
    * @return {@code true} for {@link #SIGNING_KEY}, {@link #KEY_HISTORY}, {@link #PLUGIN_DIRECTORY},
-   *     {@link #ARTIFACT_DIRECTORIES}, {@link #CHECK_CONFIGURATION} and {@link #DOWNLOAD_CA_FILE}
+   *     {@link #EXTERNAL_CHECKS_DIRECTORY}, {@link #ARTIFACT_DIRECTORIES}, {@link
+   *     #CHECK_CONFIGURATION} and {@link #DOWNLOAD_CA_FILE}
    */
   public boolean isPath() {
     return path;
@@ -146,10 +170,11 @@ public enum ConfigKey {
    * Whether the value is a list, separated by {@link #listSeparator()} (in the YAML file also a
    * list).
    *
-   * @return {@code true} for {@link #ARTIFACT_DIRECTORIES} and {@link #DOWNLOAD_ALLOWLIST}
+   * @return {@code true} for {@link #ARTIFACT_DIRECTORIES}, {@link #DOWNLOAD_ALLOWLIST} and {@link
+   *     #CHECKS_DISABLE}
    */
   public boolean isList() {
-    return this == ARTIFACT_DIRECTORIES || this == DOWNLOAD_ALLOWLIST;
+    return this == ARTIFACT_DIRECTORIES || this == DOWNLOAD_ALLOWLIST || this == CHECKS_DISABLE;
   }
 
   /**
