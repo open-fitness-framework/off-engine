@@ -6,18 +6,18 @@ Next free ID: PROJ-18
 
 | ID | Feature | Type | Status | Folder |
 |----|---------|------|--------|--------|
-| PROJ-1 | Conventions check | Platform | Approved | [PROJ-1-conventions-check](PROJ-1-conventions-check/) |
-| PROJ-2 | CI and test environment (Java 21/25, image, OFE + runner in compose, minimal `serve`) | Platform | Approved | [PROJ-2-ci-test](PROJ-2-ci-test/) |
+| PROJ-1 | Conventions check | Platform | Done | [PROJ-1-conventions-check](PROJ-1-conventions-check/) |
+| PROJ-2 | CI and test environment (Java 21/25, image, OFE + runner in compose, minimal `serve`) | Platform | Done | [PROJ-2-ci-test](PROJ-2-ci-test/) |
 | PROJ-3 | Health check (`signing-key`, `storage`, `runner`, `gateway-jwks`, `ofc`) | Platform | Planned | [PROJ-3-health-check](PROJ-3-health-check/) |
-| PROJ-4 | Snapshot binding: manifest format v1, `bind`, `verify-binding` (incl. `--from-report`, `--from-request`, `--decision`) | Product | Approved | [PROJ-4-snapshot-binding](PROJ-4-snapshot-binding/) |
+| PROJ-4 | Snapshot binding: manifest format v1, `bind`, `verify-binding` (incl. `--from-report`, `--from-request`, `--decision`) | Product | Done | [PROJ-4-snapshot-binding](PROJ-4-snapshot-binding/) |
 | PROJ-5 | Issuer configuration, software keys, JWKS export and rotation (`keys`) | Product | Approved | [PROJ-5-issuer-keys-jwks](PROJ-5-issuer-keys-jwks/) |
-| PROJ-6 | Check SPI, definition registry, in-process plug-ins, result validation, crashes and unexecuted statements | Product | Approved | [PROJ-6-check-spi-registry](PROJ-6-check-spi-registry/) |
-| PROJ-7 | Assessment orders (incl. profiles), report building and signing (`assess`) | Product | Approved | [PROJ-7-orders-reports-assess](PROJ-7-orders-reports-assess/) |
-| PROJ-8 | Evidence: evidence items, evidence store, size limits | Product | Approved | [PROJ-8-evidence](PROJ-8-evidence/) |
-| PROJ-9 | Schema conformity and attribute completeness checks with definitions, hardened parsers, forbidden-apis | Product | Approved | [PROJ-9-first-checks](PROJ-9-first-checks/) |
-| PROJ-10 | Spec example end to end (Appendix A, evaluator FIT / NOT_FIT) and off-conformance issuer adapter | Product | Approved | [PROJ-10-appendix-a-e2e-conformance](PROJ-10-appendix-a-e2e-conformance/) |
-| PROJ-11 | External check protocol v1 and Python reference check | Product | Approved | [PROJ-11-external-check-protocol](PROJ-11-external-check-protocol/) |
-| PROJ-12 | Snapshot downloads: HTTPS file list, SSRF controls, private-host allowlist, binding check | Product | Approved | [PROJ-12-snapshot-downloads](PROJ-12-snapshot-downloads/) |
+| PROJ-6 | Check SPI, definition registry, in-process plug-ins, result validation, crashes and unexecuted statements | Product | Done | [PROJ-6-check-spi-registry](PROJ-6-check-spi-registry/) |
+| PROJ-7 | Assessment orders (incl. profiles), report building and signing (`assess`) | Product | Done | [PROJ-7-orders-reports-assess](PROJ-7-orders-reports-assess/) |
+| PROJ-8 | Evidence: evidence items, evidence store, size limits | Product | Done | [PROJ-8-evidence](PROJ-8-evidence/) |
+| PROJ-9 | Schema conformity and attribute completeness checks with definitions, hardened parsers, forbidden-apis | Product | Done | [PROJ-9-first-checks](PROJ-9-first-checks/) |
+| PROJ-10 | Spec example end to end (Appendix A, evaluator FIT / NOT_FIT) and off-conformance issuer adapter | Product | Done | [PROJ-10-appendix-a-e2e-conformance](PROJ-10-appendix-a-e2e-conformance/) |
+| PROJ-11 | External check protocol v1 and Python reference check | Product | Done | [PROJ-11-external-check-protocol](PROJ-11-external-check-protocol/) |
+| PROJ-12 | Snapshot downloads: HTTPS file list, SSRF controls, private-host allowlist, binding check | Product | Done | [PROJ-12-snapshot-downloads](PROJ-12-snapshot-downloads/) |
 | PROJ-13 | HTTP service: job API, OpenAPI 3.1, gateway JWT, JWKS and evidence endpoints | Product | Planned | [PROJ-13-http-service](PROJ-13-http-service/) |
 | PROJ-14 | Check runner (`ofe runner`, Unix socket, job volume) | Product | Planned | [PROJ-14-check-runner](PROJ-14-check-runner/) |
 | PROJ-15 | Application observability: JSON logs, `/metrics` | Product | Planned | [PROJ-15-observability](PROJ-15-observability/) |
