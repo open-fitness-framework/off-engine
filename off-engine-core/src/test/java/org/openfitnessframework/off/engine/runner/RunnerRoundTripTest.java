@@ -341,6 +341,34 @@ class RunnerRoundTripTest {
   }
 
   @Test
+  void theRunnerDropsTheJobWhenTheOfeGoesAway() throws Exception {
+    fixture.server();
+    RemoteChecks remote = readyRemote();
+    Path job = fixture.job();
+    Thread closer =
+        Thread.ofVirtual()
+            .start(() -> {
+              try {
+                if (blocked.await(10, TimeUnit.SECONDS)) {
+                  remote.close(); // EC-4: the OFE restarts while the runner executes a job
+                }
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+            });
+    assertThatThrownBy(() -> fixture.run(remote, job, statement("b", T3)))
+        .isInstanceOf(AssessmentFailedException.class);
+    closer.join();
+    RunnerFixture.await(() -> logged("runner.job_dropped"), Duration.ofSeconds(10));
+    RunnerFixture.await(() -> "yes".equals(seen.get("interrupted")), Duration.ofSeconds(10));
+
+    RemoteChecks next = fixture.remote(); // the restarted OFE is served again
+    RunnerFixture.await(next::isReady, Duration.ofSeconds(10));
+    List<StatementResult> results = fixture.run(next, fixture.job(), statement("a", T1));
+    assertThat(results.get(0).record().result().outcome()).isEqualTo(Outcome.PASSED);
+  }
+
+  @Test
   void aClientOfAnotherUserIsRefused() throws Exception {
     RunnerServer server = fixture.server("someone-else");
     RemoteChecks remote = fixture.remote();
