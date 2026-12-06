@@ -20,7 +20,7 @@
 - ✅ AC-4: `status`, `version`, `commit`, `checks` with exactly the configured components (`signing-key`, `storage`, `runner` with remote, `gateway-jwks` with a gateway), each `status`, `critical`, `latencyMs` or `error`; validated against `openapi.yaml` (`HealthE2EIT`, `HealthEndpointTest`).
 - ✅ AC-5: critical down → `down`/503 (signing key, storage, runner); only gateway down → `degraded`/200.
 - ✅ AC-6: a kid that is not published → "kid not in JWKS"; a key that no longer loads → "key not loadable"; the real probe reloads the key through PROJ-5's `KeyStore.load` (`ServeCommandTest`); no `"d"` in responses.
-- ✅ AC-7: `RemoteChecks.probe`: no runner → not connected, mismatching hello → hello mismatch, runner that stops answering pings → ping not answered within the timeout, matching runner → up (`RunnerHealthProbeTest`, `RemoteRunnerServiceTest`).
+- ✅ AC-7: `RemoteChecks.probe`: no runner → not connected, mismatching hello → hello mismatch, runner that stops answering pings → `timeout` within the timeout (AC-9, `HealthComponentsTest`), matching runner → up (`RunnerHealthProbeTest`, `RemoteRunnerServiceTest`).
 - ✅ AC-8: `GatewayJwks.checkHealth`: fresh copy up without fetch, stale copy refreshed, failed refresh down while the cached copy keeps working, at most one attempt per 10 s; never critical, `/readyz` stays 200 (`GatewayJwksTest`, `HealthEndpointTest`).
 - ✅ AC-9: a hanging component is `down` with `timeout` after the timeout, the call returns well within the limit, and the hanging check is not started again (`HealthChecksTest`; production values 3 s timeout, 2 s cache).
 - ✅ AC-10: `commit`/`version` are exactly `GIT_COMMIT`/`APP_VERSION` (`ServeCommandTest`, manual run; `HealthE2EIT` compares with `GITHUB_SHA` in CI).
@@ -39,7 +39,7 @@
 - ✅ EC-5: whitespace-only token file → no token, warning `health.empty_token` at startup.
 
 ## Bugs
-- none
+- Fixed after acceptance round 1 (F-1): a runner that does not answer the ping was reported as `ping not answered` instead of `timeout` (AC-9). It is now `timeout`; `HealthComponentsTest.anUnansweredRunnerPingIsReportedAsTimeout` covers it.
 
 ## Security
 - `/health` checks the token before running any check, so unauthenticated requests cause no work or outbound requests; `/readyz` is public but cached for 2 s, so it cannot be used to amplify checks.
