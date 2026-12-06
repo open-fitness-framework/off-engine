@@ -87,7 +87,7 @@
     <plugins>
       <!--
         PROJ-11 AC-13: a secret in the OFE's environment that no external check may see (a fixed
-        test marker, not a credential)
+        test marker, not a credential); AC-6: the launcher's log is asserted
       -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
@@ -96,6 +96,13 @@
           <environmentVariables>
             <OFE_TEST_SECRET>ofe-test-marker-not-visible-to-checks</OFE_TEST_SECRET>
           </environmentVariables>
+          <!--
+            Test logging of this module only (WARN, the launcher at INFO); kept off the class path so
+            that it never configures the tests of modules that use this module's test classes
+          -->
+          <systemPropertyVariables>
+            <logback.configurationFile>${project.basedir}/src/test/logback/logback-test.xml</logback.configurationFile>
+          </systemPropertyVariables>
         </configuration>
       </plugin>
       <!--
@@ -111,12 +118,6 @@
             <goals>
               <goal>test-jar</goal>
             </goals>
-            <configuration>
-              <!-- the logging setup of this module's tests must not configure other modules' tests -->
-              <excludes>
-                <exclude>logback-test.xml</exclude>
-              </excludes>
-            </configuration>
           </execution>
         </executions>
       </plugin>
