@@ -145,7 +145,13 @@ public enum ConfigKey {
    * 30 seconds.
    */
   SHUTDOWN_GRACE_PERIOD(
-      "shutdownGracePeriod", "OFE_SHUTDOWN_GRACE_PERIOD", "--shutdown-grace-period", false);
+      "shutdownGracePeriod", "OFE_SHUTDOWN_GRACE_PERIOD", "--shutdown-grace-period", false),
+  /**
+   * The file with the token for {@code /health} (PROJ-3), read once at startup; none by default
+   * (then {@code /health} always answers 401). In the YAML file {@code health.tokenFile}, also as a
+   * nested {@code health:} mapping. The token itself is never read from an environment variable.
+   */
+  HEALTH_TOKEN_FILE("health.tokenFile", "HEALTH_TOKEN_FILE", "--health-token-file", true);
 
   /** The separator of several paths in one value: the platform path separator. */
   public static final String PATH_LIST_SEPARATOR = java.io.File.pathSeparator;
@@ -204,7 +210,7 @@ public enum ConfigKey {
    *
    * @return {@code true} for {@link #SIGNING_KEY}, {@link #KEY_HISTORY}, {@link #PLUGIN_DIRECTORY},
    *     {@link #EXTERNAL_CHECKS_DIRECTORY}, {@link #ARTIFACT_DIRECTORIES}, {@link
-   *     #CHECK_CONFIGURATION} and {@link #DOWNLOAD_CA_FILE}
+   *     #CHECK_CONFIGURATION}, {@link #DOWNLOAD_CA_FILE} and {@link #HEALTH_TOKEN_FILE}
    */
   public boolean isPath() {
     return path;

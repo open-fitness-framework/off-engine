@@ -131,7 +131,7 @@ public final class ConfigLoader {
       return;
     }
     Path folder = file.toAbsolutePath().getParent();
-    for (Map.Entry<String, JsonNode> member : root.properties()) {
+    for (Map.Entry<String, JsonNode> member : members(root)) {
       ConfigKey key = byFileName(member.getKey());
       String memberSource = source + ": " + member.getKey();
       if (key == null) {
@@ -221,6 +221,25 @@ public final class ConfigLoader {
       }
     }
     return parts;
+  }
+
+  /**
+   * The members of the file; a mapping that is the value of a member (e.g. {@code health:
+   * {tokenFile: …}}) contributes its members as {@code health.tokenFile}. Values of settings are
+   * never mappings, so this cannot hide a wrong value.
+   */
+  private static List<Map.Entry<String, JsonNode>> members(JsonNode root) {
+    List<Map.Entry<String, JsonNode>> members = new ArrayList<>();
+    for (Map.Entry<String, JsonNode> member : root.properties()) {
+      if (member.getValue().isObject() && !member.getValue().isEmpty()) {
+        for (Map.Entry<String, JsonNode> nested : member.getValue().properties()) {
+          members.add(Map.entry(member.getKey() + "." + nested.getKey(), nested.getValue()));
+        }
+      } else {
+        members.add(member);
+      }
+    }
+    return members;
   }
 
   private static String location(JacksonException e) {

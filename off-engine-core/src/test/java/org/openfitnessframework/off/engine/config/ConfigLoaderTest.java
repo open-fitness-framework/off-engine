@@ -77,6 +77,37 @@ class ConfigLoaderTest {
   }
 
   @Test
+  void theHealthTokenFileIsReadNestedDottedOrFromTheEnvironment() throws IOException {
+    Path nested = yaml("health:\n  tokenFile: secrets/health-token\n");
+    assertThat(
+            setting(
+                    ConfigLoader.load(Map.of(), nested.toString(), Map.of()).value(),
+                    ConfigKey.HEALTH_TOKEN_FILE)
+                .value())
+        .isEqualTo(dir.toAbsolutePath().resolve("secrets/health-token").toString());
+
+    Path dotted = yaml("health.tokenFile: /run/secrets/health-token\n");
+    Setting setting =
+        setting(
+            ConfigLoader.load(Map.of(), dotted.toString(), Map.of()).value(),
+            ConfigKey.HEALTH_TOKEN_FILE);
+    assertThat(setting.value()).isEqualTo("/run/secrets/health-token");
+    assertThat(setting.source()).endsWith(": health.tokenFile");
+
+    EffectiveConfig env =
+        ConfigLoader.load(Map.of("HEALTH_TOKEN_FILE", "/run/secrets/t"), null, Map.of()).value();
+    assertThat(setting(env, ConfigKey.HEALTH_TOKEN_FILE).value()).isEqualTo("/run/secrets/t");
+  }
+
+  @Test
+  void anUnknownNestedSettingIsRefused() throws IOException {
+    Path file = yaml("health:\n  token: abc\n");
+    Checked<EffectiveConfig> loaded = ConfigLoader.load(Map.of(), file.toString(), Map.of());
+    assertThat(loaded.isOk()).isFalse();
+    assertThat(loaded.problems().get(0).message()).contains("unknown setting \"health.token\"");
+  }
+
+  @Test
   void blankValuesCountAsNotSet() throws IOException {
     Path file = yaml("issuer: '  '\n");
     EffectiveConfig config =

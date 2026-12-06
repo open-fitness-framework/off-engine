@@ -221,5 +221,12 @@ public enum OfeCode {
    */
   BIND_NOT_ALLOWED,
   /** {@code serve} (PROJ-13): the issuer's or the evidence path collides with an API path. */
-  PATH_COLLISION
+  PATH_COLLISION,
+  /**
+   * {@code serve} (PROJ-3): the environment variable {@code HEALTH_TOKEN} is set; the health token
+   * is read only from the file named by {@code HEALTH_TOKEN_FILE}, because environment variables
+   * leak through {@code docker inspect}, {@code /proc} and child processes. The service does not
+   * start.
+   */
+  HEALTH_TOKEN_IN_ENVIRONMENT
 }

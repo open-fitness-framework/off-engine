@@ -95,6 +95,19 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
   private final Thread linker;
   private @Nullable Link ready;
   private volatile boolean closed;
+  private volatile boolean mismatched;
+
+  /** The state of the runner connection as seen by {@link #probe(Duration)} (PROJ-3 AC-7). */
+  public enum Probe {
+    /** Connected, the last {@code hello} matched, and a {@code ping} sent now was answered. */
+    READY,
+    /** No connection, or the runner did not answer {@code hello}. */
+    NOT_CONNECTED,
+    /** The runner's last {@code hello} differs from the OFE's ({@code RUNNER_MISMATCH}). */
+    HELLO_MISMATCH,
+    /** Connected and matching, but the {@code ping} sent for the probe got no answer in time. */
+    PING_UNANSWERED
+  }
 
   private RemoteChecks(
       Path jobVolume,
@@ -160,6 +173,29 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
     } finally {
       state.unlock();
     }
+  }
+
+  /**
+   * Checks the runner now (the health check, PROJ-3 AC-7): it must be connected with a matching
+   * {@code hello}, and a {@code ping} sent now must be answered within {@code timeout}. The
+   * background pings go on unchanged.
+   *
+   * @param timeout how long to wait for the answer to the {@code ping}
+   * @return the state
+   * @throws InterruptedException if interrupted while waiting
+   */
+  public Probe probe(Duration timeout) throws InterruptedException {
+    Link link;
+    state.lock();
+    try {
+      link = ready;
+    } finally {
+      state.unlock();
+    }
+    if (link == null || !link.isOpen()) {
+      return mismatched ? Probe.HELLO_MISMATCH : Probe.NOT_CONNECTED;
+    }
+    return link.ping(timeout) ? Probe.READY : Probe.PING_UNANSWERED;
   }
 
   /** {@code <work directory>/out/<recordId>}. */
@@ -423,6 +459,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
       return;
     }
     if (!theirs.equals(hello)) {
+      mismatched = true;
       LOG.warn(
           "runner.mismatch: code RUNNER_MISMATCH, the check runner differs (protocol {}, registry"
               + " {}, check configuration {}); no job is sent",
@@ -437,6 +474,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
       pause(MISMATCH_RETRY_INTERVAL);
       return;
     }
+    mismatched = false;
     LOG.info("runner.ready: hello matches (registry {})", hello.registryDigest());
     setReady(link);
     while (!closed && link.isOpen()) {
@@ -502,6 +540,8 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
     final CompletableFuture<RunnerHello> hello = new CompletableFuture<>();
     volatile long lastHeard = System.nanoTime();
     private final ReentrantLock lock = new ReentrantLock();
+    private final Object pongs = new Object();
+    private long pongCount;
     private @Nullable String expectedJob;
     private @Nullable CompletableFuture<RunnerMessages.Result> pending;
     private volatile boolean open = true;
@@ -512,6 +552,37 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
 
     boolean isOpen() {
       return open;
+    }
+
+    /** Sends a {@code ping} and waits for a {@code ping} that arrives after it. */
+    boolean ping(Duration timeout) throws InterruptedException {
+      long before;
+      synchronized (pongs) {
+        before = pongCount;
+      }
+      try {
+        channel.send(RunnerMessages.ping());
+      } catch (IOException e) {
+        return false;
+      }
+      long deadline = System.nanoTime() + timeout.toNanos();
+      synchronized (pongs) {
+        while (pongCount == before && open) {
+          long left = deadline - System.nanoTime();
+          if (left <= 0) {
+            return false;
+          }
+          TimeUnit.NANOSECONDS.timedWait(pongs, left);
+        }
+        return pongCount != before;
+      }
+    }
+
+    private void pong() {
+      synchronized (pongs) {
+        pongCount++;
+        pongs.notifyAll();
+      }
     }
 
     void startReading() {
@@ -554,7 +625,10 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
                 throw new MessageChannel.ProtocolException("a second hello");
               }
             }
-            case RunnerProtocol.PING -> RunnerMessages.readPing(message);
+            case RunnerProtocol.PING -> {
+              RunnerMessages.readPing(message);
+              pong();
+            }
             case RunnerProtocol.RESULT -> deliver(RunnerMessages.readResult(message));
             default -> throw new MessageChannel.ProtocolException("unexpected message type");
           }
@@ -597,6 +671,9 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
 
     void close() {
       open = false;
+      synchronized (pongs) {
+        pongs.notifyAll();
+      }
       channel.close();
       dropped(this);
       lock.lock();
