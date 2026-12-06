@@ -23,6 +23,7 @@ import org.openfitnessframework.off.core.model.RecordKind;
 import org.openfitnessframework.off.core.model.ResultReason;
 import org.openfitnessframework.off.core.model.TestResult;
 import org.openfitnessframework.off.engine.OfeCode;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 import org.openfitnessframework.off.engine.execution.internal.EvidenceFiles;
 import org.openfitnessframework.off.engine.execution.internal.GenericChecks;
 import org.openfitnessframework.off.engine.execution.internal.Limitations;
@@ -30,10 +31,9 @@ import org.openfitnessframework.off.engine.registry.CheckRegistry;
 import org.openfitnessframework.off.engine.registry.RegisteredCheck;
 import org.openfitnessframework.off.engine.runner.ExternalCheck;
 import org.openfitnessframework.off.engine.runner.LaunchOutcome;
+import org.openfitnessframework.off.engine.runner.TimedOutcome;
 import org.openfitnessframework.off.engine.spi.ArtifactAccess;
 import org.openfitnessframework.off.engine.spi.CheckResult;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * The execution API: turns statements into validated records, one per statement, in statement order
@@ -71,8 +71,6 @@ import org.slf4j.LoggerFactory;
  * @see <a href="https://github.com/open-fitness-framework/off-specification">OFF 0.3 §6.3, §6.4</a>
  */
 public final class CheckExecutor {
-
-  private static final Logger LOG = LoggerFactory.getLogger(CheckExecutor.class);
 
   private final CheckRegistry registry;
   private final CheckRunner runner;
@@ -146,7 +144,11 @@ public final class CheckExecutor {
       CheckStatement statement = copy.get(i);
       results.add(null);
       if (registry.find(statement.definition()).isEmpty()) {
-        LOG.info("check.missing: statement {}, definition {}", i, statement.definition().id());
+        OfeEvent.CHECK_MISSING
+            .line()
+            .with("statement", i)
+            .with("definition", statement.definition().id())
+            .log();
         results.set(i, replaced(statement, statement.kind(), OfeCode.NO_CHECK, List.of()));
         continue;
       }
@@ -159,13 +161,16 @@ public final class CheckExecutor {
       tasks.add(new CheckTask(i, statement, output));
     }
     if (!tasks.isEmpty()) {
-      List<LaunchOutcome> outcomes = runner.run(snapshot, tasks, workDirectory);
+      List<TimedOutcome> outcomes = runner.run(snapshot, tasks, workDirectory);
       if (outcomes.size() != tasks.size()) {
         throw new IllegalStateException("the check runner returned a wrong number of outcomes");
       }
       for (int t = 0; t < tasks.size(); t++) {
         CheckTask task = tasks.get(t);
-        results.set(task.index(), judge(task, outcomes.get(t)));
+        TimedOutcome timed = outcomes.get(t);
+        Judged judged = judge(task, timed.outcome());
+        results.set(task.index(), judged.result());
+        finished(task, judged, timed.runTime());
       }
     }
     List<StatementResult> done = new ArrayList<>();
@@ -236,10 +241,53 @@ public final class CheckExecutor {
         .orElse(statement.kind());
   }
 
+  // ---------------------------------------------------------------------------------- events
+
+  /**
+   * {@code check.finished} (PROJ-15): the statement's check, the record's result, whether it was
+   * replaced and the check's run time when known.
+   */
+  private void finished(CheckTask task, Judged judged, @Nullable Duration runTime) {
+    RegisteredCheck check = registry.find(task.statement().definition()).orElseThrow();
+    AssertionRecord record = judged.result().record();
+    String outcome =
+        record.result() != null
+            ? record.result().outcome().specName()
+            : Objects.requireNonNull(record.executionStatus()).specName();
+    OfeEvent.CHECK_FINISHED
+        .line()
+        .with("statement", task.index())
+        .with("check", check.id())
+        .with("result", outcome)
+        .with("replaced", judged.replaced())
+        .withNumber("durationMs", runTime == null ? null : runTime.toMillis())
+        .log();
+  }
+
+  /** {@code replaced} of a record that is the check's own result. */
+  public static final String NOT_REPLACED = "none";
+
+  /**
+   * A judged statement.
+   *
+   * @param result the statement's record
+   * @param replaced the code of the replacement ({@code CHECK_FAILED}, …) or {@value #NOT_REPLACED}
+   */
+  private record Judged(StatementResult result, String replaced) {
+
+    static Judged accepted(StatementResult result) {
+      return new Judged(result, NOT_REPLACED);
+    }
+
+    static Judged replacedBy(OfeCode code, StatementResult result) {
+      return new Judged(result, code.name());
+    }
+  }
+
   // ---------------------------------------------------------------------------------- judging
 
   /** Turns a raw outcome into the statement's record (PROJ-6 failure mapping, AC-8 of PROJ-14). */
-  private StatementResult judge(CheckTask task, LaunchOutcome outcome) {
+  private Judged judge(CheckTask task, LaunchOutcome outcome) {
     int index = task.index();
     CheckStatement statement = task.statement();
     RegisteredCheck check = registry.find(statement.definition()).orElseThrow();
@@ -251,49 +299,63 @@ public final class CheckExecutor {
       case LaunchOutcome.Failed failed ->
           failed(index, check, statement, definition.kind(), output, failed.cause());
       case LaunchOutcome.TimedOut timedOut -> {
-        LOG.warn(
-            "check.timeout: statement {}, check {}, definition {}, timeout {}",
-            index,
-            check.id(),
-            statement.definition().id(),
-            check.check() instanceof ExternalCheck external
-                ? external.effectiveTimeout(timeout)
-                : timeout);
+        OfeEvent.CHECK_TIMEOUT
+            .line()
+            .with("statement", index)
+            .with("check", check.id())
+            .with("definition", statement.definition().id())
+            .with(
+                "timeoutSeconds",
+                (check.check() instanceof ExternalCheck external
+                        ? external.effectiveTimeout(timeout)
+                        : timeout)
+                    .toSeconds())
+            .log();
         EvidenceFiles.cleanUp(output, Set.of());
-        yield replaced(statement, definition.kind(), OfeCode.CHECK_TIMEOUT, List.of());
+        yield Judged.replacedBy(
+            OfeCode.CHECK_TIMEOUT,
+            replaced(statement, definition.kind(), OfeCode.CHECK_TIMEOUT, List.of()));
       }
       case LaunchOutcome.OutputInvalid invalid -> {
-        LOG.warn(
-            "check.output_invalid: statement {}, check {}, definition {}, violations {}",
-            index,
-            check.id(),
-            statement.definition().id(),
-            invalid.violationCodes());
+        OfeEvent.CHECK_OUTPUT_INVALID
+            .line()
+            .with("statement", index)
+            .with("check", check.id())
+            .with("definition", statement.definition().id())
+            .with("violations", invalid.violationCodes())
+            .log();
         EvidenceFiles.cleanUp(output, Set.of());
-        yield replaced(
-            statement, definition.kind(), OfeCode.CHECK_OUTPUT_INVALID, invalid.violationCodes());
+        yield Judged.replacedBy(
+            OfeCode.CHECK_OUTPUT_INVALID,
+            replaced(
+                statement,
+                definition.kind(),
+                OfeCode.CHECK_OUTPUT_INVALID,
+                invalid.violationCodes()));
       }
     };
   }
 
-  private StatementResult failed(
+  private Judged failed(
       int index,
       RegisteredCheck check,
       CheckStatement statement,
       RecordKind kind,
       Path output,
       String cause) {
-    LOG.warn(
-        "check.failed: statement {}, check {}, definition {}, cause {}",
-        index,
-        check.id(),
-        statement.definition().id(),
-        cause);
+    OfeEvent.CHECK_FAILED
+        .line()
+        .with("statement", index)
+        .with("check", check.id())
+        .with("definition", statement.definition().id())
+        .with("cause", cause)
+        .log();
     EvidenceFiles.cleanUp(output, Set.of());
-    return replaced(statement, kind, OfeCode.CHECK_FAILED, List.of());
+    return Judged.replacedBy(
+        OfeCode.CHECK_FAILED, replaced(statement, kind, OfeCode.CHECK_FAILED, List.of()));
   }
 
-  private StatementResult accept(
+  private Judged accept(
       int index,
       RegisteredCheck check,
       CheckStatement statement,
@@ -321,19 +383,22 @@ public final class CheckExecutor {
     }
     if (record == null || !problems.isEmpty()) {
       List<String> codes = problems.stream().map(v -> v.code().name()).distinct().sorted().toList();
-      LOG.warn(
-          "check.output_invalid: statement {}, check {}, definition {}, violations {}",
-          index,
-          check.id(),
-          statement.definition().id(),
-          codes);
+      OfeEvent.CHECK_OUTPUT_INVALID
+          .line()
+          .with("statement", index)
+          .with("check", check.id())
+          .with("definition", statement.definition().id())
+          .with("violations", codes)
+          .log();
       EvidenceFiles.cleanUp(output, Set.of());
-      return replaced(statement, definition.kind(), OfeCode.CHECK_OUTPUT_INVALID, codes);
+      return Judged.replacedBy(
+          OfeCode.CHECK_OUTPUT_INVALID,
+          replaced(statement, definition.kind(), OfeCode.CHECK_OUTPUT_INVALID, codes));
     }
     Set<Path> keep = new HashSet<>();
     evidence.forEach(e -> keep.add(e.file()));
     EvidenceFiles.cleanUp(output, keep);
-    return new StatementResult(record, evidence);
+    return Judged.accepted(new StatementResult(record, evidence));
   }
 
   private static Validation<AssertionRecord> toRecord(

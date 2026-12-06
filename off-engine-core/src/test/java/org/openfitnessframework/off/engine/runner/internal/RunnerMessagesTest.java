@@ -24,7 +24,10 @@ import org.openfitnessframework.off.engine.spi.CheckResult;
 import org.openfitnessframework.off.engine.spi.EvidenceFile;
 import org.openfitnessframework.off.engine.testchecks.TestDefinitions;
 
-/** The four messages of runner protocol v1 (PROJ-14 AC-4, AC-6, AC-7) and the response writer. */
+/**
+ * The four messages of runner protocol v2 (PROJ-14 AC-4, AC-6, AC-7; PROJ-15 AC-14) and the
+ * response writer.
+ */
 class RunnerMessagesTest {
 
   private static final String JOB = "0b0e6a51-4b8a-4d37-9a54-6c1b2f0f9c11";
@@ -61,6 +64,7 @@ class RunnerMessagesTest {
     RunnerMessages.Run run =
         new RunnerMessages.Run(
             JOB,
+            "req-1.a_B",
             Instant.parse("2026-12-06T12:00:00Z"),
             JOB + "/in",
             List.of("a.csv", "docs/b.txt"),
@@ -73,7 +77,8 @@ class RunnerMessagesTest {
                     JOB + "/out/r1")));
     JsonObject message = RunnerMessages.run(run);
     assertThat(message.members().keySet())
-        .containsExactly("protocol", "type", "jobId", "deadline", "snapshot", "statements");
+        .containsExactly(
+            "protocol", "type", "jobId", "requestId", "deadline", "snapshot", "statements");
     assertThat(RunnerMessages.readRun(message)).isEqualTo(run);
   }
 
@@ -82,16 +87,20 @@ class RunnerMessagesTest {
     String base =
         "{\"protocol\":\""
             + P
-            + "\",\"type\":\"run\",\"jobId\":\"%s\",\"deadline\":\"%s\","
+            + "\",\"type\":\"run\",\"jobId\":\"%s\",\"requestId\":\"%s\",\"deadline\":\"%s\","
             + "\"snapshot\":{\"root\":\"x\",\"files\":[]},\"statements\":%s%s}";
+    String ok = "r-1";
     for (String bad :
         List.of(
-            base.formatted("not-a-uuid", "2026-12-06T12:00:00Z", "[]", ""),
-            base.formatted(JOB, "tomorrow", "[]", ""),
-            base.formatted(JOB, "2026-12-06T12:00:00Z", "[1]", ""),
-            base.formatted(JOB, "2026-12-06T12:00:00Z", "[]", ",\"extra\":1"),
+            base.formatted("not-a-uuid", ok, "2026-12-06T12:00:00Z", "[]", ""),
+            base.formatted(JOB, ok, "tomorrow", "[]", ""),
+            base.formatted(JOB, ok, "2026-12-06T12:00:00Z", "[1]", ""),
+            base.formatted(JOB, ok, "2026-12-06T12:00:00Z", "[]", ",\"extra\":1"),
+            base.formatted(JOB, "bad id", "2026-12-06T12:00:00Z", "[]", ""),
+            base.formatted(JOB, "x".repeat(129), "2026-12-06T12:00:00Z", "[]", ""),
             base.formatted(
                 JOB,
+                ok,
                 "2026-12-06T12:00:00Z",
                 "[{\"id\":\"a\",\"definition\":{},\"parameters\":{},\"outputDir\":\"o\"}]",
                 ""))) {
@@ -134,6 +143,35 @@ class RunnerMessagesTest {
                         + JOB
                         + "\",\"statements\":[\"a\"]}")))
         .isInstanceOf(ProtocolException.class);
+  }
+
+  @Test
+  void runTimesAreReadWhenPlausibleAndIgnoredOtherwise() throws Exception {
+    JsonObject message =
+        json(
+            "{\"protocol\":\""
+                + P
+                + "\",\"type\":\"result\",\"jobId\":\""
+                + JOB
+                + "\",\"statements\":["
+                + "{\"id\":\"a\",\"response\":{\"x\":1},\"runTimeMs\":12},"
+                + "{\"id\":\"b\",\"status\":\"timedOut\",\"runTimeMs\":0},"
+                + "{\"id\":\"c\",\"status\":\"crashed\",\"runTimeMs\":-1},"
+                + "{\"id\":\"d\",\"status\":\"noResult\",\"runTimeMs\":1.5},"
+                + "{\"id\":\"e\",\"status\":\"noResult\",\"runTimeMs\":\"7\"},"
+                + "{\"id\":\"f\",\"status\":\"noResult\",\"runTimeMs\":1e300},"
+                + "{\"id\":\"g\",\"status\":\"crashed\"},"
+                + "{\"id\":\"h\",\"status\":\"crashed\",\"runTimeMs\":3,\"x\":1}]}");
+    RunnerMessages.Result result = RunnerMessages.readResult(message);
+    assertThat(result.statements())
+        .extracting(RunnerMessages.ResultEntry::runTimeMs)
+        .containsExactly(12L, 0L, null, null, null, null, null, 3L);
+    assertThat(result.statements())
+        .extracting(RunnerMessages.ResultEntry::status)
+        .containsExactly(
+            null, "timedOut", "crashed", "noResult", "noResult", "noResult", "crashed", "noResult");
+    JsonObject written = RunnerMessages.result(result);
+    assertThat(RunnerMessages.readResult(written)).isEqualTo(result);
   }
 
   @Test

@@ -13,10 +13,12 @@ import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.Validation;
 import org.openfitnessframework.off.core.json.JsonArray;
+import org.openfitnessframework.off.core.json.JsonNumber;
 import org.openfitnessframework.off.core.json.JsonObject;
 import org.openfitnessframework.off.core.json.JsonString;
 import org.openfitnessframework.off.core.json.JsonValue;
 import org.openfitnessframework.off.core.model.ArtifactRef;
+import org.openfitnessframework.off.engine.events.LogContext;
 import org.openfitnessframework.off.engine.runner.RunnerHello;
 import org.openfitnessframework.off.engine.runner.RunnerProtocol;
 import org.openfitnessframework.off.engine.runner.internal.MessageChannel.ProtocolException;
@@ -32,13 +34,16 @@ public final class RunnerMessages {
       Set.of("protocol", "type", "registryDigest", "checkConfigurationDigest");
   private static final Set<String> PING = Set.of("protocol", "type");
   private static final Set<String> RUN =
-      Set.of("protocol", "type", "jobId", "deadline", "snapshot", "statements");
+      Set.of("protocol", "type", "jobId", "requestId", "deadline", "snapshot", "statements");
   private static final Set<String> SNAPSHOT = Set.of("root", "files");
   private static final Set<String> STATEMENT =
       Set.of("id", "definition", "parameters", "configuration", "outputDir");
   private static final Set<String> RESULT = Set.of("protocol", "type", "jobId", "statements");
   private static final Set<String> STATUSES =
       Set.of(RunnerProtocol.CRASHED, RunnerProtocol.TIMED_OUT, RunnerProtocol.NO_RESULT);
+
+  /** The member of a {@code result} entry with the statement's run time (v2). */
+  public static final String RUN_TIME = "runTimeMs";
 
   private RunnerMessages() {}
 
@@ -62,6 +67,7 @@ public final class RunnerMessages {
    * A {@code run} message: one job.
    *
    * @param jobId the job id
+   * @param requestId the request id of the job (PROJ-15 AC-5), for the runner's log lines
    * @param deadline the job's deadline
    * @param snapshotRoot the snapshot root, relative to the job volume
    * @param files the snapshot's files (empty for a single file)
@@ -69,6 +75,7 @@ public final class RunnerMessages {
    */
   public record Run(
       String jobId,
+      String requestId,
       Instant deadline,
       String snapshotRoot,
       List<String> files,
@@ -82,13 +89,20 @@ public final class RunnerMessages {
   }
 
   /**
-   * One statement of a {@code result}: exactly one of {@code response} and {@code status}.
+   * One statement of a {@code result}: exactly one of {@code response} and {@code status}, and the
+   * statement's run time (v2).
    *
    * @param id the record id
    * @param response the raw check result, or {@code null}
    * @param status {@code crashed}, {@code timedOut} or {@code noResult}, or {@code null}
+   * @param runTimeMs the run time in milliseconds as the runner reported it; {@code null} when it
+   *     is missing or not a whole number from 0 to {@value #MAX_RUN_TIME_MS}
    */
-  public record ResultEntry(String id, @Nullable JsonValue response, @Nullable String status) {}
+  public record ResultEntry(
+      String id, @Nullable JsonValue response, @Nullable String status, @Nullable Long runTimeMs) {}
+
+  /** The largest run time read from a {@code result} entry: about 31 years in milliseconds. */
+  public static final long MAX_RUN_TIME_MS = 1L << 50;
 
   /**
    * A {@code result} message.
@@ -137,6 +151,7 @@ public final class RunnerMessages {
   public static JsonObject run(Run run) {
     Map<String, JsonValue> m = header(RunnerProtocol.RUN, RunnerProtocol.ID);
     m.put("jobId", new JsonString(run.jobId()));
+    m.put("requestId", new JsonString(run.requestId()));
     m.put("deadline", new JsonString(DateTimeFormatter.ISO_INSTANT.format(run.deadline())));
     Map<String, JsonValue> snapshot = new LinkedHashMap<>();
     snapshot.put("root", new JsonString(run.snapshotRoot()));
@@ -178,6 +193,10 @@ public final class RunnerMessages {
         st.put("response", response);
       } else {
         st.put("status", new JsonString(Objects.requireNonNull(status, "status")));
+      }
+      Long runTime = e.runTimeMs();
+      if (runTime != null) {
+        st.put(RUN_TIME, new JsonNumber(Long.toString(runTime)));
       }
       statements.add(new JsonObject(st));
     }
@@ -254,6 +273,10 @@ public final class RunnerMessages {
   public static Run readRun(JsonObject message) throws ProtocolException {
     expect(message, RunnerProtocol.RUN, RUN);
     String jobId = jobId(message);
+    String requestId = string(message, "requestId");
+    if (!LogContext.isValidRequestId(requestId)) {
+      throw new ProtocolException("requestId is not a valid request id");
+    }
     Instant deadline;
     try {
       deadline = Instant.parse(string(message, "deadline"));
@@ -290,13 +313,15 @@ public final class RunnerMessages {
               (JsonObject) configuration,
               string(st, "outputDir")));
     }
-    return new Run(jobId, deadline, root, files, statements);
+    return new Run(jobId, requestId, deadline, root, files, statements);
   }
 
   /**
    * Reads a {@code result}. Only the message's frame is checked strictly; an entry that has neither
-   * or both of {@code response} and {@code status}, or an unknown status, comes back as status
-   * {@code noResult}, so the statement is judged like a check without a result.
+   * or both of {@code response} and {@code status}, an unknown status or an unknown member comes
+   * back as status {@code noResult}, so the statement is judged like a check without a result. A
+   * {@code runTimeMs} that is missing or not a whole number from 0 to {@value #MAX_RUN_TIME_MS}
+   * comes back as {@code null} (PROJ-15 EC-5); the entry is read as before.
    *
    * @param message the message
    * @return the raw results
@@ -315,16 +340,31 @@ public final class RunnerMessages {
       JsonValue status = st.members().get("status");
       String known =
           status instanceof JsonString s && STATUSES.contains(s.value()) ? s.value() : null;
-      boolean wellFormed = st.members().size() == 2 && (response != null || known != null);
+      boolean hasRunTime = st.members().containsKey(RUN_TIME);
+      Long runTime = runTime(st.members().get(RUN_TIME));
+      int size = st.members().size() - (hasRunTime ? 1 : 0);
+      boolean wellFormed = size == 2 && (response != null || known != null);
       if (!wellFormed) {
-        entries.add(new ResultEntry(id, null, RunnerProtocol.NO_RESULT));
+        entries.add(new ResultEntry(id, null, RunnerProtocol.NO_RESULT, runTime));
       } else if (response != null) {
-        entries.add(new ResultEntry(id, response, null));
+        entries.add(new ResultEntry(id, response, null, runTime));
       } else {
-        entries.add(new ResultEntry(id, null, known));
+        entries.add(new ResultEntry(id, null, known, runTime));
       }
     }
     return new Result(jobId, entries);
+  }
+
+  /** The run time of an entry, or {@code null} if it is missing or not plausible (EC-5). */
+  private static @Nullable Long runTime(@Nullable JsonValue value) {
+    if (!(value instanceof JsonNumber number) || !number.isPlainInteger()) {
+      return null;
+    }
+    java.math.BigInteger ms = number.bigDecimalValue().toBigIntegerExact();
+    if (ms.signum() < 0 || ms.compareTo(java.math.BigInteger.valueOf(MAX_RUN_TIME_MS)) > 0) {
+      return null;
+    }
+    return ms.longValueExact();
   }
 
   private static void expect(JsonObject message, String type, Set<String> allowed)

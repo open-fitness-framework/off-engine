@@ -134,7 +134,7 @@ class ConfigLoaderTest {
 
   @Test
   void unknownNamesAndNonTextValuesAreAllReported() throws IOException {
-    Path file = yaml("issuer: [a]\nsigningkey: x\nvalidFor: 3\n");
+    Path file = yaml("issuer: [a]\nsigningkey: x\nvalidFor: 3.5\n");
     Checked<EffectiveConfig> loaded = ConfigLoader.load(Map.of(), file.toString(), Map.of());
     assertThat(loaded.isOk()).isFalse();
     assertThat(loaded.problems())
@@ -253,6 +253,22 @@ class ConfigLoaderTest {
           .singleElement()
           .satisfies(p -> assertThat(p.code()).isEqualTo(OfeCode.INVALID_CONFIG));
     }
+  }
+
+  @Test
+  void booleansAndWholeNumbersAreReadAsTextAndNestedMappingsAsDottedNames() throws IOException {
+    Path file = yaml("metrics:\n  enabled: true\n  port: 9500\nlog:\n  level: DEBUG\n");
+    EffectiveConfig config =
+        ConfigLoader.load(java.util.Map.of(), file.toString(), java.util.Map.of()).value();
+    assertThat(setting(config, ConfigKey.METRICS_ENABLED).value()).isEqualTo("true");
+    assertThat(setting(config, ConfigKey.METRICS_PORT).value()).isEqualTo("9500");
+    assertThat(setting(config, ConfigKey.LOG_LEVEL).value()).isEqualTo("DEBUG");
+    Path fraction = yaml("metrics:\n  port: 1.5\n");
+    assertThat(
+            ConfigLoader.load(java.util.Map.of(), fraction.toString(), java.util.Map.of())
+                .problems())
+        .singleElement()
+        .satisfies(p -> assertThat(p.code()).isEqualTo(OfeCode.INVALID_CONFIG));
   }
 
   @Test

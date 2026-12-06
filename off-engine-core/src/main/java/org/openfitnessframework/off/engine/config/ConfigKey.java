@@ -151,7 +151,20 @@ public enum ConfigKey {
    * (then {@code /health} always answers 401). In the YAML file {@code health.tokenFile}, also as a
    * nested {@code health:} mapping. The token itself is never read from an environment variable.
    */
-  HEALTH_TOKEN_FILE("health.tokenFile", "HEALTH_TOKEN_FILE", "--health-token-file", true);
+  HEALTH_TOKEN_FILE("health.tokenFile", "HEALTH_TOKEN_FILE", "--health-token-file", true),
+  /**
+   * The log level (PROJ-15): {@code ERROR}, {@code WARN}, {@code INFO} (the default) or {@code
+   * DEBUG}; lines below it are not written. In the YAML file {@code log.level}, also as a nested
+   * {@code log:} mapping. Taken by every command, the check runner included.
+   */
+  LOG_LEVEL("log.level", "OFE_LOG_LEVEL", "--log-level", false),
+  /**
+   * Whether {@code serve} serves Prometheus metrics at {@code /metrics} on the management port
+   * (PROJ-15): {@code true} or {@code false} (the default).
+   */
+  METRICS_ENABLED("metrics.enabled", "OFE_METRICS_ENABLED", "--metrics-enabled", false),
+  /** The management port of {@code serve} (PROJ-15); default 9464. */
+  METRICS_PORT("metrics.port", "OFE_METRICS_PORT", "--metrics-port", false);
 
   /** The separator of several paths in one value: the platform path separator. */
   public static final String PATH_LIST_SEPARATOR = java.io.File.pathSeparator;

@@ -106,7 +106,7 @@ class ForgedRunnerTest {
     return run -> {
       List<RunnerMessages.ResultEntry> entries = new ArrayList<>();
       for (RunnerMessages.RunStatement s : run.statements()) {
-        entries.add(new RunnerMessages.ResultEntry(s.id(), response, null));
+        entries.add(new RunnerMessages.ResultEntry(s.id(), response, null, 1L));
       }
       return json(RunnerMessages.result(new RunnerMessages.Result(run.jobId(), entries)));
     };
@@ -176,8 +176,8 @@ class ForgedRunnerTest {
                         run.jobId(),
                         List.of(
                             new RunnerMessages.ResultEntry(
-                                "a", TestDefinitions.json("{\"protocol\":\"other\"}"), null),
-                            new RunnerMessages.ResultEntry("unknown", null, "crashed"))))));
+                                "a", TestDefinitions.json("{\"protocol\":\"other\"}"), null, 1L),
+                            new RunnerMessages.ResultEntry("unknown", null, "crashed", null))))));
     List<StatementResult> results =
         fixture.run(remote, fixture.job(), statement("a", T1), statement("m", M1));
     assertThat(results.get(0).record().limitations().get(0)).startsWith("CHECK_OUTPUT_INVALID");
@@ -195,9 +195,9 @@ class ForgedRunnerTest {
                     new RunnerMessages.Result(
                         run.jobId(),
                         List.of(
-                            new RunnerMessages.ResultEntry("a", null, "crashed"),
-                            new RunnerMessages.ResultEntry("b", null, "timedOut"),
-                            new RunnerMessages.ResultEntry("c", null, "noResult"))))));
+                            new RunnerMessages.ResultEntry("a", null, "crashed", null),
+                            new RunnerMessages.ResultEntry("b", null, "timedOut", null),
+                            new RunnerMessages.ResultEntry("c", null, "noResult", null))))));
     List<StatementResult> results =
         fixture.run(
             remote, fixture.job(), statement("a", T1), statement("b", T1), statement("c", T1));

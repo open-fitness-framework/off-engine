@@ -26,6 +26,8 @@ import org.openfitnessframework.off.core.canon.Jcs;
 import org.openfitnessframework.off.core.json.JsonObject;
 import org.openfitnessframework.off.engine.AssessmentFailedException;
 import org.openfitnessframework.off.engine.OfeCode;
+import org.openfitnessframework.off.engine.events.LogContext;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 import org.openfitnessframework.off.engine.execution.CheckRunner;
 import org.openfitnessframework.off.engine.execution.CheckSnapshot;
 import org.openfitnessframework.off.engine.execution.CheckStatement;
@@ -34,8 +36,6 @@ import org.openfitnessframework.off.engine.execution.ExecutionSettings;
 import org.openfitnessframework.off.engine.runner.internal.MessageChannel;
 import org.openfitnessframework.off.engine.runner.internal.Responses;
 import org.openfitnessframework.off.engine.runner.internal.RunnerMessages;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * The OFE's end of the runner protocol (PROJ-14): a {@link CheckRunner} that hands each job to the
@@ -58,8 +58,6 @@ import org.slf4j.LoggerFactory;
  * validates it like the result of a local check (AC-8).
  */
 public final class RemoteChecks implements CheckRunner, AutoCloseable {
-
-  private static final Logger LOG = LoggerFactory.getLogger(RemoteChecks.class);
 
   /** How often the connection is pinged. */
   public static final Duration PING_INTERVAL = Duration.ofSeconds(5);
@@ -210,12 +208,11 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
    * @param snapshot the snapshot, below {@code <work directory>/in}
    * @param tasks the statements with a registered check
    * @param workDirectory the job directory {@code <job volume>/<jobId>}
-   * @return one raw outcome per task
+   * @return one raw outcome per task, with the run time the runner reported when it is plausible
    * @throws AssessmentFailedException with {@code RUNNER_UNAVAILABLE} or {@code RUNNER_FAILED}
    */
   @Override
-  public List<LaunchOutcome> run(
-      CheckSnapshot snapshot, List<CheckTask> tasks, Path workDirectory) {
+  public List<TimedOutcome> run(CheckSnapshot snapshot, List<CheckTask> tasks, Path workDirectory) {
     Path job = workDirectory.toAbsolutePath().normalize();
     String jobId = String.valueOf(job.getFileName());
     if (!jobVolume.equals(job.getParent()) || !JOB_ID.matcher(jobId).matches()) {
@@ -225,12 +222,14 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
     if (!snapshot.root().toAbsolutePath().normalize().startsWith(job.resolve(JobVolume.IN))) {
       throw new IllegalStateException("the snapshot is not in the job directory");
     }
+    String current = LogContext.requestId();
+    String requestId = current == null ? LogContext.newRequestId() : current;
     while (true) {
-      Link link = acquire(jobId);
+      Link link = acquire();
       try {
         // built only now: the deadline starts when the job is handed over, not while it queued
-        RunnerMessages.Run run = message(snapshot, tasks, jobId);
-        List<LaunchOutcome> outcomes = send(link, run, tasks);
+        RunnerMessages.Run run = message(snapshot, tasks, jobId, requestId);
+        List<TimedOutcome> outcomes = send(link, run, tasks);
         if (outcomes != null) {
           return outcomes;
         }
@@ -241,7 +240,8 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
     }
   }
 
-  private RunnerMessages.Run message(CheckSnapshot snapshot, List<CheckTask> tasks, String jobId) {
+  private RunnerMessages.Run message(
+      CheckSnapshot snapshot, List<CheckTask> tasks, String jobId, String requestId) {
     Path root = snapshot.root().toAbsolutePath().normalize();
     List<RunnerMessages.RunStatement> statements = new ArrayList<>();
     for (CheckTask task : tasks) {
@@ -256,7 +256,8 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
     }
     int rounds = (tasks.size() + settings.parallelism() - 1) / settings.parallelism();
     Instant deadline = clock.instant().plus(settings.timeout().multipliedBy(Math.max(1, rounds)));
-    return new RunnerMessages.Run(jobId, deadline, relative(root), snapshot.files(), statements);
+    return new RunnerMessages.Run(
+        jobId, requestId, deadline, relative(root), snapshot.files(), statements);
   }
 
   private String relative(Path path) {
@@ -268,7 +269,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
    * runner is limited to {@code wait} (AC-13); it starts again when the job reaches the front of
    * the line and finds no runner, so time spent behind another job does not count.
    */
-  private Link acquire(String jobId) {
+  private Link acquire() {
     while (true) {
       Instant until = clock.instant().plus(wait);
       state.lock();
@@ -276,7 +277,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
         while (usable() == null) {
           Duration left = Duration.between(clock.instant(), until);
           if (closed || left.isNegative() || left.isZero()) {
-            LOG.warn("runner.unavailable: jobId {}, code RUNNER_UNAVAILABLE", jobId);
+            OfeEvent.RUNNER_UNAVAILABLE.log();
             throw new AssessmentFailedException(
                 OfeCode.RUNNER_UNAVAILABLE,
                 "no ready check runner within " + wait + "; nothing was signed");
@@ -340,7 +341,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
    * @return the raw outcomes, or {@code null} if the job could not be sent (it never reached the
    *     runner and may wait for the next one)
    */
-  private @Nullable List<LaunchOutcome> send(
+  private @Nullable List<TimedOutcome> send(
       Link link, RunnerMessages.Run run, List<CheckTask> tasks) {
     String jobId = run.jobId();
     CompletableFuture<RunnerMessages.Result> pending = link.expect(jobId);
@@ -349,27 +350,25 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
       return null; // the link closed after it was handed out; nothing was sent
     }
     JobVolume.openToRunner(jobVolume.resolve(jobId));
+    long sent = System.nanoTime();
     try {
       link.channel.send(RunnerMessages.run(run));
     } catch (IOException e) {
       link.expectNothing();
       link.close();
-      LOG.warn(
-          "runner.not_sent: jobId {}, the job could not be sent ({}); it waits for the runner",
-          jobId,
-          e.getClass().getSimpleName());
+      OfeEvent.RUNNER_NOT_SENT.line().exception(e).log();
       return null;
     }
-    LOG.info("runner.job_sent: jobId {}, {} statement(s)", jobId, tasks.size());
+    OfeEvent.RUNNER_JOB_SENT.line().with("statements", tasks.size()).log();
     Duration left = Duration.between(clock.instant(), run.deadline().plus(resultGrace));
     RunnerMessages.Result result;
     try {
       result = pending.get(Math.max(1, left.toNanos()), TimeUnit.NANOSECONDS);
     } catch (TimeoutException e) {
       link.close(); // tells the runner to drop the job; a late result is never read
-      throw failed(jobId, "no result by the job's deadline plus 30 s");
+      throw failed("no result by the job's deadline plus 30 s");
     } catch (ExecutionException e) {
-      throw failed(jobId, "the connection to the check runner was lost");
+      throw failed("the connection to the check runner was lost");
     } catch (InterruptedException e) {
       link.close(); // the job is cancelled: the runner drops it
       Thread.currentThread().interrupt();
@@ -377,30 +376,52 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
     } finally {
       link.expectNothing();
     }
-    LOG.info("runner.job_result: jobId {}", jobId);
-    return outcomes(result, tasks);
+    Duration waited = Duration.ofNanos(Math.max(0, System.nanoTime() - sent));
+    List<TimedOutcome> outcomes = outcomes(result, tasks, waited);
+    long ignored = outcomes.stream().filter(o -> o.runTime() == null).count();
+    OfeEvent.RUNNER_JOB_RESULT.line().with("runTimesIgnored", ignored).log();
+    return outcomes;
   }
 
-  private static AssessmentFailedException failed(String jobId, String why) {
-    LOG.warn("runner.failed: jobId {}, code RUNNER_FAILED, {}", jobId, why);
+  private static AssessmentFailedException failed(String why) {
+    OfeEvent.RUNNER_FAILED.line().with("reason", why).log();
     return new AssessmentFailedException(OfeCode.RUNNER_FAILED, why + "; nothing was signed");
   }
 
-  /** Maps each task to its raw outcome; missing entries are {@code noResult} (AC-8). */
-  static List<LaunchOutcome> outcomes(RunnerMessages.Result result, List<CheckTask> tasks) {
+  /**
+   * Maps each task to its raw outcome; missing entries are {@code noResult} (AC-8). A reported run
+   * time is kept only if it is present, not negative and not longer than the time the OFE waited
+   * for the result (PROJ-15 EC-5).
+   *
+   * @param result the runner's result
+   * @param tasks the tasks sent
+   * @param waited the time between sending {@code run} and receiving {@code result}
+   * @return one timed outcome per task
+   */
+  static List<TimedOutcome> outcomes(
+      RunnerMessages.Result result, List<CheckTask> tasks, Duration waited) {
     Map<String, RunnerMessages.ResultEntry> byId = new HashMap<>();
     for (RunnerMessages.ResultEntry entry : result.statements()) {
       byId.putIfAbsent(entry.id(), entry);
     }
-    List<LaunchOutcome> outcomes = new ArrayList<>();
+    List<TimedOutcome> outcomes = new ArrayList<>();
     for (CheckTask task : tasks) {
       RunnerMessages.ResultEntry entry = byId.get(task.statement().recordId());
       outcomes.add(
           entry == null
-              ? new LaunchOutcome.OutputInvalid(List.of(NO_RESULT_CODE))
-              : outcome(entry));
+              ? TimedOutcome.untimed(new LaunchOutcome.OutputInvalid(List.of(NO_RESULT_CODE)))
+              : new TimedOutcome(outcome(entry), plausible(entry.runTimeMs(), waited)));
     }
     return outcomes;
+  }
+
+  /** A reported run time, or {@code null} if it is missing, negative or too long (EC-5). */
+  static @Nullable Duration plausible(@Nullable Long runTimeMs, Duration waited) {
+    if (runTimeMs == null || runTimeMs < 0) {
+      return null;
+    }
+    Duration runTime = Duration.ofMillis(runTimeMs);
+    return runTime.compareTo(waited) > 0 ? null : runTime;
   }
 
   private static LaunchOutcome outcome(RunnerMessages.ResultEntry entry) {
@@ -451,7 +472,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
       link.channel.send(RunnerMessages.hello(hello));
       theirs = link.hello.get(HELLO_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
     } catch (IOException | ExecutionException | TimeoutException e) {
-      LOG.info("runner.not_connected: no hello from the check runner");
+      OfeEvent.RUNNER_NOT_CONNECTED.log();
       pause(RETRY_INTERVAL);
       return;
     } catch (InterruptedException e) {
@@ -460,36 +481,51 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
     }
     if (!theirs.equals(hello)) {
       mismatched = true;
-      LOG.warn(
-          "runner.mismatch: code RUNNER_MISMATCH, the check runner differs (protocol {}, registry"
-              + " {}, check configuration {}); no job is sent",
-          theirs.protocol().equals(hello.protocol()) ? "equal" : theirs.protocol(),
-          theirs.registryDigest().equals(hello.registryDigest())
-              ? "equal"
-              : theirs.registryDigest(),
-          theirs.checkConfigurationDigest().equals(hello.checkConfigurationDigest())
-              ? "equal"
-              : theirs.checkConfigurationDigest());
+      mismatch("runner", theirs, hello);
       link.close();
       pause(MISMATCH_RETRY_INTERVAL);
       return;
     }
     mismatched = false;
-    LOG.info("runner.ready: hello matches (registry {})", hello.registryDigest());
+    OfeEvent.RUNNER_CONNECTED.line().with("registryDigest", hello.registryDigest()).log();
     setReady(link);
     while (!closed && link.isOpen()) {
       pause(PING_INTERVAL);
       if (Duration.ofNanos(System.nanoTime() - link.lastHeard).compareTo(SILENCE_LIMIT) > 0) {
-        LOG.warn("runner.silent: the check runner stopped answering");
+        OfeEvent.RUNNER_LOST.line().with("reason", "silent").log();
         return;
       }
       try {
         link.channel.send(RunnerMessages.ping());
       } catch (IOException e) {
+        OfeEvent.RUNNER_LOST.line().with("reason", "disconnected").log();
         return;
       }
     }
-    LOG.warn("runner.disconnected");
+    if (!closed) {
+      OfeEvent.RUNNER_LOST.line().with("reason", "disconnected").log();
+    }
+  }
+
+  /**
+   * {@code runner.mismatch}: which parts of the other side's hello differ ({@code
+   * RUNNER_MISMATCH}).
+   *
+   * @param peer the other side: {@code runner} or {@code ofe}
+   * @param theirs the other side's hello
+   * @param ours this side's hello
+   */
+  public static void mismatch(String peer, RunnerHello theirs, RunnerHello ours) {
+    OfeEvent.RUNNER_MISMATCH
+        .line()
+        .with("peer", peer)
+        .with("protocol", theirs.protocol())
+        .with("protocolMatches", theirs.protocol().equals(ours.protocol()))
+        .with("registryMatches", theirs.registryDigest().equals(ours.registryDigest()))
+        .with(
+            "checkConfigurationMatches",
+            theirs.checkConfigurationDigest().equals(ours.checkConfigurationDigest()))
+        .log();
   }
 
   private void setReady(@Nullable Link link) {
@@ -634,7 +670,11 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
           }
         }
       } catch (MessageChannel.ProtocolException e) {
-        LOG.warn("runner.protocol_error: {}", e.getMessage());
+        OfeEvent.RUNNER_PROTOCOL_ERROR
+            .line()
+            .with("peer", "runner")
+            .with("reason", String.valueOf(e.getMessage()))
+            .log();
         fail(e);
       } catch (IOException e) {
         fail(e);
@@ -648,7 +688,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
         if (future != null && result.jobId().equals(expectedJob)) {
           future.complete(result);
         } else {
-          LOG.warn("runner.result_ignored: jobId {} is not the job in progress", result.jobId());
+          OfeEvent.RUNNER_RESULT_IGNORED.line().with("resultJobId", result.jobId()).log();
         }
       } finally {
         lock.unlock();

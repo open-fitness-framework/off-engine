@@ -4,8 +4,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 
 /**
- * The runner protocol {@value #ID} (PROJ-14) between the OFE and its check runner ({@code ofe
- * runner}).
+ * The runner protocol {@value #ID} (PROJ-14, v2 by PROJ-15) between the OFE and its check runner
+ * ({@code ofe runner}).
  *
  * <p>One JSON object per line (UTF-8, at most {@value #MAX_MESSAGE_BYTES} bytes per line) over the
  * Unix socket {@code run/runner.sock} on the job volume. Every message has the members {@code
@@ -16,13 +16,16 @@ import java.time.Duration;
  *       checkConfigurationDigest}; the OFE sends no job unless all three values match its own;
  *   <li>{@value #PING} (OFE to runner, every few seconds): the runner answers each ping with a
  *       ping;
- *   <li>{@value #RUN} (OFE to runner): one job, with {@code jobId}, {@code deadline}, {@code
- *       snapshot} ({@code root} and {@code files}) and {@code statements} (each {@code id}, {@code
- *       definition}, {@code parameters}, optional {@code configuration} and {@code outputDir});
- *       paths are relative to the job volume;
+ *   <li>{@value #RUN} (OFE to runner): one job, with {@code jobId}, {@code requestId} (v2, the
+ *       request id of the job, 1 to 128 characters of {@code [A-Za-z0-9._-]}), {@code deadline},
+ *       {@code snapshot} ({@code root} and {@code files}) and {@code statements} (each {@code id},
+ *       {@code definition}, {@code parameters}, optional {@code configuration} and {@code
+ *       outputDir}); paths are relative to the job volume;
  *   <li>{@value #RESULT} (runner to OFE): {@code jobId} and {@code statements}, each {@code id} and
  *       either {@code response} (the check's raw result as an external check protocol v1 response)
- *       or {@code status} ({@value #CRASHED}, {@value #TIMED_OUT} or {@value #NO_RESULT}).
+ *       or {@code status} ({@value #CRASHED}, {@value #TIMED_OUT} or {@value #NO_RESULT}), and (v2)
+ *       {@code runTimeMs}, the statement's run time in whole milliseconds measured by the runner,
+ *       for markers as well.
  * </ul>
  *
  * <p>The OFE tells the runner to drop a job by closing the connection.
@@ -30,7 +33,7 @@ import java.time.Duration;
 public final class RunnerProtocol {
 
   /** The protocol id and version. */
-  public static final String ID = "https://open-fitness-framework.org/ofe/runner-protocol/v1";
+  public static final String ID = "https://open-fitness-framework.org/ofe/runner-protocol/v2";
 
   /** Directory of the socket on the job volume. */
   public static final String SOCKET_DIRECTORY = "run";

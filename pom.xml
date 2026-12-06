@@ -67,6 +67,7 @@
     <jackson.version>3.3.0</jackson.version>
     <jspecify.version>1.0.1</jspecify.version>
     <javalin.version>7.3.0</javalin.version>
+    <prometheus-metrics.version>1.10.0</prometheus-metrics.version>
     <picocli.version>4.7.7</picocli.version>
     <fastcsv.version>4.4.1</fastcsv.version>
     <sqlite-jdbc.version>3.54.1.0</sqlite-jdbc.version>
@@ -142,6 +143,21 @@
         <groupId>io.javalin</groupId>
         <artifactId>javalin</artifactId>
         <version>${javalin.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.prometheus</groupId>
+        <artifactId>prometheus-metrics-core</artifactId>
+        <version>${prometheus-metrics.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.prometheus</groupId>
+        <artifactId>prometheus-metrics-exposition-textformats</artifactId>
+        <version>${prometheus-metrics.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.prometheus</groupId>
+        <artifactId>prometheus-metrics-instrumentation-jvm</artifactId>
+        <version>${prometheus-metrics.version}</version>
       </dependency>
       <dependency>
         <!-- Javalin's Jetty brings 2.1.1 and, through jakarta.interceptor-api, 2.1.0: converge on the newer -->

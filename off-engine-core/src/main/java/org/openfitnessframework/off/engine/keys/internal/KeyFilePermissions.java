@@ -11,8 +11,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.engine.OfeCode;
 import org.openfitnessframework.off.engine.Problem;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 
 /**
  * Checks that a private key file is accessible by its owner only. Symbolic links (typical for
@@ -20,8 +19,6 @@ import org.slf4j.LoggerFactory;
  * (Windows), the check is skipped with a warning.
  */
 public final class KeyFilePermissions {
-
-  private static final Logger LOG = LoggerFactory.getLogger(KeyFilePermissions.class);
 
   private static final Set<PosixFilePermission> NOT_ALLOWED =
       EnumSet.of(
@@ -58,11 +55,11 @@ public final class KeyFilePermissions {
   public static @Nullable Problem check(Path file, String what) throws IOException {
     PosixFileAttributeView view = Files.getFileAttributeView(file, PosixFileAttributeView.class);
     if (view == null) {
-      LOG.warn(
-          "keys.permissions.unchecked: the file system has no POSIX permissions; the permissions"
-              + " of the {} {} are not checked",
-          what,
-          file);
+      OfeEvent.KEYS_PERMISSIONS_UNCHECKED
+          .line()
+          .with("what", what)
+          .with("file", file.toString())
+          .log();
       return null;
     }
     Set<PosixFilePermission> permissions = view.readAttributes().permissions();

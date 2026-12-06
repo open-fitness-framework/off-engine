@@ -23,11 +23,12 @@ import tools.jackson.dataformat.yaml.YAMLMapper;
  * serve}.
  *
  * <p>The YAML file is a mapping with the names of {@link ConfigKey#fileName()}; unknown names,
- * duplicate names and values that are not plain text are refused ({@link OfeCode#INVALID_CONFIG}).
- * Relative paths in the file are resolved against the file's folder. Empty environment variables
- * and options count as not set. A list setting ({@link ConfigKey#isList()}) is a YAML list or one
- * string in the file and a value separated by {@link ConfigKey#listSeparator()} elsewhere; its
- * setting holds the values joined with that separator.
+ * duplicate names and values that are not plain text are refused ({@link OfeCode#INVALID_CONFIG});
+ * {@code true}, {@code false} and whole numbers count as plain text. Relative paths in the file are
+ * resolved against the file's folder. Empty environment variables and options count as not set. A
+ * list setting ({@link ConfigKey#isList()}) is a YAML list or one string in the file and a value
+ * separated by {@link ConfigKey#listSeparator()} elsewhere; its setting holds the values joined
+ * with that separator.
  */
 public final class ConfigLoader {
 
@@ -167,7 +168,7 @@ public final class ConfigLoader {
                   "the value must be plain text or a list of plain text"));
           continue;
         }
-      } else if (node.isString()) {
+      } else if (node.isString() || (!key.isList() && isPlainScalar(node))) {
         String item = text(node.asString());
         if (item != null) {
           values.addAll(key.isList() ? split(item, key.listSeparator()) : List.of(item));
@@ -240,6 +241,11 @@ public final class ConfigLoader {
       }
     }
     return members;
+  }
+
+  /** {@code true}, {@code false} and whole numbers are read as their text (e.g. {@code 9464}). */
+  private static boolean isPlainScalar(JsonNode node) {
+    return node.isBoolean() || node.isIntegralNumber();
   }
 
   private static String location(JacksonException e) {

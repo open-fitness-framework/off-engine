@@ -17,10 +17,12 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.model.AssertionDefinition;
+import org.openfitnessframework.off.engine.events.LogContext;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
 import org.openfitnessframework.off.engine.registry.RegisteredCheck;
 import org.openfitnessframework.off.engine.runner.ExternalCheck;
 import org.openfitnessframework.off.engine.runner.LaunchOutcome;
+import org.openfitnessframework.off.engine.runner.TimedOutcome;
 import org.openfitnessframework.off.engine.spi.ArtifactAccess;
 import org.openfitnessframework.off.engine.spi.CheckContext;
 import org.openfitnessframework.off.engine.spi.CheckResult;
@@ -69,8 +71,7 @@ public final class LocalChecks implements CheckRunner {
 
   /** The private directory of an external check is {@code <work directory>/external-<index>}. */
   @Override
-  public List<LaunchOutcome> run(
-      CheckSnapshot snapshot, List<CheckTask> tasks, Path workDirectory) {
+  public List<TimedOutcome> run(CheckSnapshot snapshot, List<CheckTask> tasks, Path workDirectory) {
     return run(snapshot, tasks, workDirectory, null);
   }
 
@@ -84,9 +85,9 @@ public final class LocalChecks implements CheckRunner {
    * @param deadline the deadline of the whole call, or {@code null} for none; a statement that
    *     would run past it gets it as its own deadline, and one that has not started by then times
    *     out
-   * @return one raw outcome per task, in task order
+   * @return one raw outcome per task with its measured run time, in task order
    */
-  public List<LaunchOutcome> run(
+  public List<TimedOutcome> run(
       CheckSnapshot snapshot, List<CheckTask> tasks, Path privateRoot, @Nullable Instant deadline) {
     Objects.requireNonNull(snapshot, "snapshot");
     Objects.requireNonNull(privateRoot, "privateRoot");
@@ -106,12 +107,14 @@ public final class LocalChecks implements CheckRunner {
               return thread;
             });
     try {
-      List<Future<LaunchOutcome>> futures = new ArrayList<>();
+      List<Future<TimedOutcome>> futures = new ArrayList<>();
       for (CheckTask task : copy) {
-        futures.add(supervisors.submit(() -> run(task, snapshot, privateRoot, deadline)));
+        futures.add(
+            supervisors.submit(
+                LogContext.wrap(() -> timed(task, snapshot, privateRoot, deadline))));
       }
-      List<LaunchOutcome> outcomes = new ArrayList<>();
-      for (Future<LaunchOutcome> future : futures) {
+      List<TimedOutcome> outcomes = new ArrayList<>();
+      for (Future<TimedOutcome> future : futures) {
         outcomes.add(await(future));
       }
       return outcomes;
@@ -120,7 +123,7 @@ public final class LocalChecks implements CheckRunner {
     }
   }
 
-  private static LaunchOutcome await(Future<LaunchOutcome> future) {
+  private static TimedOutcome await(Future<TimedOutcome> future) {
     try {
       return future.get();
     } catch (InterruptedException e) {
@@ -142,6 +145,14 @@ public final class LocalChecks implements CheckRunner {
     return check.check() instanceof ExternalCheck external
         ? external.effectiveTimeout(settings.timeout())
         : settings.timeout();
+  }
+
+  /** Runs one statement and measures how long it took, on a monotonic clock. */
+  private TimedOutcome timed(
+      CheckTask task, CheckSnapshot snapshot, Path privateRoot, @Nullable Instant callDeadline) {
+    long start = System.nanoTime();
+    LaunchOutcome outcome = run(task, snapshot, privateRoot, callDeadline);
+    return new TimedOutcome(outcome, Duration.ofNanos(Math.max(0, System.nanoTime() - start)));
   }
 
   private LaunchOutcome run(
@@ -181,13 +192,13 @@ public final class LocalChecks implements CheckRunner {
     try {
       worker =
           new Thread(
-              () -> {
+              LogContext.wrap(() -> {
                 try {
                   outcome.complete(check.check().execute(context));
                 } catch (Throwable t) {
                   outcome.completeExceptionally(t);
                 }
-              },
+              }),
               "ofe-check-" + task.index());
       worker.setDaemon(true);
       worker.start();
