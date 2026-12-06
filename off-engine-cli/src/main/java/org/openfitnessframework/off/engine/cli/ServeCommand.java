@@ -1,6 +1,7 @@
 package org.openfitnessframework.off.engine.cli;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.EnumSet;
 import java.util.Optional;
 import java.util.Set;
@@ -13,10 +14,13 @@ import org.openfitnessframework.off.engine.OffEngine;
 import org.openfitnessframework.off.engine.config.ConfigKey;
 import org.openfitnessframework.off.engine.config.EffectiveConfig;
 import org.openfitnessframework.off.engine.config.IssuerConfig;
+import org.openfitnessframework.off.engine.config.Setting;
 import org.openfitnessframework.off.engine.config.UuidV7Generator;
 import org.openfitnessframework.off.engine.evidence.EvidenceStore;
 import org.openfitnessframework.off.engine.execution.ExecutionSettings;
+import org.openfitnessframework.off.engine.keys.KeyStore;
 import org.openfitnessframework.off.engine.keys.LoadedKeys;
+import org.openfitnessframework.off.engine.keys.SecretFile;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
 import org.openfitnessframework.off.engine.report.ArtifactDirectories;
 import org.openfitnessframework.off.engine.report.AssessmentSetup;
@@ -24,6 +28,7 @@ import org.openfitnessframework.off.engine.report.CheckConfiguration;
 import org.openfitnessframework.off.engine.runner.RemoteChecks;
 import org.openfitnessframework.off.engine.runner.RunnerHello;
 import org.openfitnessframework.off.engine.runner.RunnerProtocol;
+import org.openfitnessframework.off.engine.server.HealthSetup;
 import org.openfitnessframework.off.engine.server.OfeServer;
 import org.openfitnessframework.off.engine.server.ServerConfig;
 import org.openfitnessframework.off.engine.server.ServicePaths;
@@ -56,7 +61,8 @@ import picocli.CommandLine.Spec;
       "Needs the issuer configuration with a signing key. Checks run in the check runner"
           + " (ofe runner, checks.runner=remote, the default) or, as an explicit opt-in, in this"
           + " process (checks.runner=local). Without a gateway it binds to 127.0.0.1 only.",
-      "Environment: PORT, OFE_DATA_DIR, OFE_JOB_DIR and the OFE_… configuration."
+      "Environment: PORT, OFE_DATA_DIR, OFE_JOB_DIR, HEALTH_TOKEN_FILE and the OFE_…"
+          + " configuration."
     })
 final class ServeCommand implements Callable<Integer> {
 
@@ -145,6 +151,15 @@ final class ServeCommand implements Callable<Integer> {
   @Nullable String runnerWait;
 
   @Option(
+      names = "--health-token-file",
+      paramLabel = "<file>",
+      description =
+          "File with the token for /health, mode 0600; without one /health always answers 401"
+              + " (file: health.tokenFile, environment: HEALTH_TOKEN_FILE). A HEALTH_TOKEN"
+              + " environment variable is refused.")
+  @Nullable String healthTokenFile;
+
+  @Option(
       names = "--job-queue-size",
       paramLabel = "<n>",
       description = "Largest number of queued jobs, default 100 (OFE_JOB_QUEUE_SIZE).")
@@ -203,6 +218,7 @@ final class ServeCommand implements Callable<Integer> {
    * 2 before anything listens.
    */
   Prepared prepare() {
+    refuseHealthTokenVariable();
     checkIssuerConfiguration();
     CheckRegistry registry = loadChecks();
     EffectiveConfig effective = config();
@@ -221,6 +237,7 @@ final class ServeCommand implements Callable<Integer> {
                   + " OFE_SIGNING_KEY_FILE)"));
     }
     LoadedKeys keys = CliSupport.orFail(CliSupport.keyStore(spec).load(issuer));
+    String healthToken = healthToken(effective);
     AssessmentSetup setup =
         CliSupport.orFail(
             AssessmentSetup.load(
@@ -250,6 +267,16 @@ final class ServeCommand implements Callable<Integer> {
     } else {
       engine = OffEngine.create(setup);
     }
+    KeyStore keyStore = CliSupport.keyStore(spec);
+    HealthSetup health =
+        new HealthSetup(
+            healthToken,
+            HealthSetup.version(root.environment()),
+            HealthSetup.commit(root.environment()),
+            () -> {
+              Checked<LoadedKeys> loaded = keyStore.load(issuer);
+              return loaded.isOk() ? loaded.value().current().kid() : null;
+            });
     return new Prepared(
         config,
         new ServiceSetup(
@@ -259,7 +286,48 @@ final class ServeCommand implements Callable<Integer> {
             new String(keys.jwksBytes(), StandardCharsets.UTF_8),
             paths,
             root.clock(),
-            runner));
+            runner,
+            health));
+  }
+
+  /** A set {@code HEALTH_TOKEN} variable ends {@code serve} with exit code 2 (PROJ-3 AC-15). */
+  private void refuseHealthTokenVariable() {
+    String value = CliSupport.root(spec).environment().get(HealthSetup.ENV_TOKEN);
+    if (value != null) {
+      CliSupport.orFail(
+          Checked.failed(
+              OfeCode.HEALTH_TOKEN_IN_ENVIRONMENT,
+              "environment " + HealthSetup.ENV_TOKEN,
+              "the health token is never read from an environment variable: remove "
+                  + HealthSetup.ENV_TOKEN
+                  + " and put the token into a file (mode 0600) named by "
+                  + HealthSetup.ENV_TOKEN_FILE
+                  + " (or health.tokenFile)"));
+    }
+  }
+
+  /**
+   * Reads the health token once (PROJ-3 AC-14): {@code null} without a configured file or with an
+   * empty one (EC-2, EC-5); an unsafe or unreadable file ends {@code serve} with exit code 2.
+   */
+  private static @Nullable String healthToken(EffectiveConfig effective) {
+    Setting setting = effective.get(ConfigKey.HEALTH_TOKEN_FILE);
+    if (setting == null || setting.value().isBlank()) {
+      LOG.info(
+          "health.no_token: no health token file is configured (HEALTH_TOKEN_FILE,"
+              + " health.tokenFile), so /health answers 401 to every request");
+      return null;
+    }
+    Optional<String> token =
+        CliSupport.orFail(SecretFile.read(Path.of(setting.value()), "health token file"));
+    if (token.isEmpty()) {
+      LOG.warn(
+          "health.empty_token: the health token file is empty, so /health answers 401 to every"
+              + " request");
+      return null;
+    }
+    LOG.info("health.token_loaded: /health accepts the token from the health token file");
+    return token.get();
   }
 
   private static void logDecisions(
@@ -317,6 +385,7 @@ final class ServeCommand implements Callable<Integer> {
     put(ConfigKey.JOBS_PER_SUBJECT, jobsPerSubject);
     put(ConfigKey.JOB_RETENTION, jobRetention);
     put(ConfigKey.SHUTDOWN_GRACE_PERIOD, shutdownGracePeriod);
+    put(ConfigKey.HEALTH_TOKEN_FILE, healthTokenFile);
     return CliSupport.loadConfig(spec, options);
   }
 

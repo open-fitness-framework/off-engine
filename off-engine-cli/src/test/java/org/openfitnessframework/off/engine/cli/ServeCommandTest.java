@@ -114,6 +114,80 @@ class ServeCommandTest {
     assertThat(logged("checks.local")).isTrue();
   }
 
+  private Path tokenFile(String content, String mode) throws java.io.IOException {
+    Path file = dir.resolve("health-token");
+    java.nio.file.Files.writeString(file, content);
+    java.nio.file.Files.setPosixFilePermissions(
+        file, java.nio.file.attribute.PosixFilePermissions.fromString(mode));
+    return file;
+  }
+
+  @Test
+  void aHealthTokenVariableStopsTheStart() {
+    key();
+    env.put("HEALTH_TOKEN", "test-health-token");
+    assertThat(run("serve", "--checks-runner", "local")).isEqualTo(2);
+    assertThat(err)
+        .contains("HEALTH_TOKEN_IN_ENVIRONMENT")
+        .contains("HEALTH_TOKEN_FILE")
+        .doesNotContain("test-health-token");
+  }
+
+  @Test
+  void aHealthTokenFileReadableByOthersStopsTheStart() throws Exception {
+    key();
+    env.put("HEALTH_TOKEN_FILE", tokenFile("test-health-token\n", "rw-r--r--").toString());
+    assertThat(run("serve", "--checks-runner", "local")).isEqualTo(2);
+    assertThat(err).contains("KEY_FILE_PERMISSIONS").doesNotContain("test-health-token");
+  }
+
+  @Test
+  void theHealthTokenIsReadOnceFromItsFileAndHealthAcceptsIt() throws Exception {
+    key();
+    env.put("GIT_COMMIT", "0123abc");
+    env.put("APP_VERSION", "9.8.7");
+    Path file = tokenFile("  test-health-token \n", "rw-------");
+    ServeCommand.Prepared prepared =
+        serve("serve", "--checks-runner", "local", "--health-token-file", file.toString())
+            .prepare();
+    assertThat(prepared.setup().health().token()).isEqualTo("test-health-token");
+    assertThat(prepared.setup().health().toString()).doesNotContain("test-health-token");
+    assertThat(logged("health.token_loaded")).isTrue();
+    java.nio.file.Files.writeString(file, "changed"); // read once: a later change has no effect
+
+    try (OfeServer server = OfeServer.start(prepared.config(), prepared.setup())) {
+      HttpResponse<String> health =
+          HttpClient.newHttpClient()
+              .send(
+                  HttpRequest.newBuilder(
+                          URI.create("http://127.0.0.1:" + server.port() + "/health"))
+                      .header("Authorization", "Bearer test-health-token")
+                      .build(),
+                  HttpResponse.BodyHandlers.ofString());
+      assertThat(health.statusCode()).isEqualTo(200);
+      assertThat(health.body())
+          .contains("\"commit\":\"0123abc\"")
+          .contains("\"version\":\"9.8.7\"")
+          .contains("\"signing-key\":{\"status\":\"up\"")
+          .doesNotContain("test-health-token");
+    }
+    assertThat(logs.list.stream().map(ILoggingEvent::getFormattedMessage))
+        .noneMatch(m -> m.contains("test-health-token"));
+  }
+
+  @Test
+  void anEmptyOrMissingHealthTokenConfigurationStartsWithoutAToken() throws Exception {
+    key();
+    ServeCommand.Prepared none = serve("serve", "--checks-runner", "local").prepare();
+    assertThat(none.setup().health().token()).isNull();
+    assertThat(logged("health.no_token")).isTrue();
+
+    env.put("HEALTH_TOKEN_FILE", tokenFile(" \n", "rw-------").toString());
+    ServeCommand.Prepared empty = serve("serve", "--checks-runner", "local").prepare();
+    assertThat(empty.setup().health().token()).isNull();
+    assertThat(logged("health.empty_token")).isTrue();
+  }
+
   @Test
   void refusesToStartWithoutASigningKey() {
     assertThat(run("serve", "--checks-runner", "local")).isEqualTo(2);
