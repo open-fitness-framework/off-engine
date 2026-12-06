@@ -38,8 +38,17 @@ final class E2EClient {
   }
 
   static HttpResponse<String> get(String path) {
-    HttpRequest request =
-        HttpRequest.newBuilder(baseUrl().resolve(path)).timeout(Duration.ofSeconds(30)).build();
+    return get(path, new String[0]);
+  }
+
+  /** {@code GET} with headers given as name, value, name, value, … */
+  static HttpResponse<String> get(String path, String... headers) {
+    HttpRequest.Builder builder =
+        HttpRequest.newBuilder(baseUrl().resolve(path)).timeout(Duration.ofSeconds(30));
+    for (int i = 0; i + 1 < headers.length; i += 2) {
+      builder.header(headers[i], headers[i + 1]);
+    }
+    HttpRequest request = builder.build();
     try {
       return HTTP.send(request, HttpResponse.BodyHandlers.ofString());
     } catch (IOException e) {
