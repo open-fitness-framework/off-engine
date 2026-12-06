@@ -430,7 +430,7 @@ class KeysCommandTest {
     outputs.add(config.toString());
     outputs.add(Files.readString(history));
     outputs.add(Files.readString(dir.resolve("jwks.json")));
-    logs.list.forEach(e -> outputs.add(e.getFormattedMessage()));
+    logs.list.forEach(e -> outputs.add(e.getFormattedMessage() + " " + e.getKeyValuePairs()));
 
     assertThat(outputs).hasSizeGreaterThan(40);
     for (String secret : secrets) {

@@ -171,7 +171,7 @@ class ServeCommandTest {
           .contains("\"signing-key\":{\"status\":\"up\"")
           .doesNotContain("test-health-token");
     }
-    assertThat(logs.list.stream().map(ILoggingEvent::getFormattedMessage))
+    assertThat(logs.list.stream().map(e -> e.getFormattedMessage() + " " + e.getKeyValuePairs()))
         .noneMatch(m -> m.contains("test-health-token"));
   }
 
@@ -186,6 +186,25 @@ class ServeCommandTest {
     ServeCommand.Prepared empty = serve("serve", "--checks-runner", "local").prepare();
     assertThat(empty.setup().health().token()).isNull();
     assertThat(logged("health.empty_token")).isTrue();
+  }
+
+  @Test
+  void aManagementPortInUseStopsTheStartWithExitCode2() throws Exception {
+    // PROJ-15 EC-4
+    key();
+    try (java.net.ServerSocket taken =
+        new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+      env.put("OFE_METRICS_ENABLED", "true");
+      env.put("OFE_METRICS_PORT", Integer.toString(taken.getLocalPort()));
+      assertThat(run("serve", "--checks-runner", "local")).isEqualTo(2);
+      assertThat(err)
+          .contains("INVALID_CONFIG")
+          .contains("metrics.port")
+          .contains(Integer.toString(taken.getLocalPort()));
+    }
+    env.put("OFE_METRICS_ENABLED", "maybe");
+    assertThat(run("serve", "--checks-runner", "local")).isEqualTo(2);
+    assertThat(err).contains("metrics.enabled must be true or false");
   }
 
   @Test

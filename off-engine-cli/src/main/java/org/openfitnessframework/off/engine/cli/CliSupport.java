@@ -10,6 +10,7 @@ import org.openfitnessframework.off.core.json.JsonString;
 import org.openfitnessframework.off.core.json.JsonValue;
 import org.openfitnessframework.off.engine.Checked;
 import org.openfitnessframework.off.engine.Problem;
+import org.openfitnessframework.off.engine.config.ConfigKey;
 import org.openfitnessframework.off.engine.config.ConfigLoader;
 import org.openfitnessframework.off.engine.config.EffectiveConfig;
 import org.openfitnessframework.off.engine.config.IssuerConfig;
@@ -27,9 +28,16 @@ final class CliSupport {
   }
 
   static EffectiveConfig loadConfig(CommandSpec spec, ConfigOptions options) {
+    Ofe root = root(spec);
+    java.util.Map<ConfigKey, String> values = options.values();
+    if (root.logLevel != null) {
+      values.put(ConfigKey.LOG_LEVEL, root.logLevel);
+    }
     Checked<EffectiveConfig> config =
-        ConfigLoader.load(root(spec).environment(), options.configFile, options.values());
-    return orFail(config);
+        ConfigLoader.load(root.environment(), options.configFile, values);
+    EffectiveConfig loaded = orFail(config);
+    Ofe.applyLogLevel(loaded.get(ConfigKey.LOG_LEVEL));
+    return loaded;
   }
 
   /** The validated issuer configuration; every problem ends the command with exit code 2. */
