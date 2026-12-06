@@ -58,7 +58,8 @@ class HealthEndpointTest {
 
   private String logText() {
     StringBuilder text = new StringBuilder();
-    logs.list.forEach(e -> text.append(e.getFormattedMessage()).append('\n'));
+    logs.list.forEach(e ->
+        text.append(e.getFormattedMessage()).append(' ').append(e.getKeyValuePairs()).append('\n'));
     return text.toString();
   }
 
@@ -148,7 +149,7 @@ class HealthEndpointTest {
       assertThat(storage.path("status").asString()).isEqualTo("down");
       assertThat(storage.path("error").asString()).isEqualTo("data directory not writable");
       assertThat(response.body()).doesNotContain(root.toString());
-      assertThat(logText()).contains("health.down: component storage");
+      assertThat(logText()).contains("health.down [component=\"storage\"");
     } finally {
       Files.setPosixFilePermissions(data, PosixFilePermissions.fromString("rwxr-xr-x"));
     }

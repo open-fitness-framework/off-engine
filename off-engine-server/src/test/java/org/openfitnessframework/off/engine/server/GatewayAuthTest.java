@@ -254,6 +254,51 @@ class GatewayAuthTest {
     assertThat(fixture.post(fixture.order(), bearer(scoped)).statusCode()).isEqualTo(202);
   }
 
+  // --------------------------------------------------------------------- PROJ-15 AC-4, AC-7
+
+  @Test
+  void rejectionsLogTheReasonAndClientAddressNeverTheToken() throws Exception {
+    List<String> lines = new java.util.concurrent.CopyOnWriteArrayList<>();
+    org.openfitnessframework.off.engine.events.EventListener listener =
+        (event, fields) -> lines.add(event.eventName() + " " + fields);
+    start();
+    org.openfitnessframework.off.engine.events.OfeEvent.addListener(listener);
+    String expired =
+        es256(b -> b.expirationTime(new Date((Instant.now().getEpochSecond() - 120) * 1000)));
+    String reader = es256(b -> b.claim("roles", List.of("ofe:read")));
+    String writer = es256(none());
+    try {
+      fixture.get(
+          "/v1/jobs", "Authorization", "Bearer " + expired, "X-Forwarded-For", "203.0.113.7");
+      fixture.get("/v1/jobs", "X-Forwarded-For", "evil-host");
+      fixture.post(fixture.order(), "Authorization", "Bearer " + reader);
+      fixture.get("/v1/jobs", "Authorization", "Bearer " + tampered(writer));
+      String id =
+          ServerFixture.json(fixture.post(fixture.order(), bearer(writer))).path("id").asString();
+      fixture.await(id, "succeeded", bearer(writer));
+    } finally {
+      org.openfitnessframework.off.engine.events.OfeEvent.removeListener(listener);
+    }
+    assertThat(lines)
+        .contains(
+            "auth.rejected {reason=EXPIRED, forwardedFor=203.0.113.7}",
+            "auth.rejected {reason=NO_TOKEN, forwardedFor=invalid}",
+            "auth.rejected {reason=ROLE_MISSING}",
+            "auth.rejected {reason=SIGNATURE}");
+    assertThat(lines)
+        .filteredOn(l -> l.startsWith("job.accepted ") || l.startsWith("job.finished "))
+        .hasSize(2)
+        .allSatisfy(l -> assertThat(l).contains("client=github|1"));
+    for (String token : List.of(expired, reader, writer)) {
+      for (String part : token.split("\\.")) {
+        assertThat(lines).noneSatisfy(l -> assertThat(l).contains(part));
+      }
+    }
+    assertThat(lines)
+        .noneSatisfy(l -> assertThat(l).contains("someone@example.org"))
+        .noneSatisfy(l -> assertThat(l).contains("ofe:read"));
+  }
+
   // ------------------------------------------------------------------------------ AC-4
 
   @Test

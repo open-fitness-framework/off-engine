@@ -33,8 +33,7 @@ import org.openfitnessframework.off.core.json.JsonObject;
 import org.openfitnessframework.off.core.json.JsonString;
 import org.openfitnessframework.off.core.json.JsonValue;
 import org.openfitnessframework.off.core.json.OffJson;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 
 /**
  * The gateway's JWKS, fetched and cached (PROJ-13 AC-2): refreshed when the copy is older than
@@ -60,7 +59,6 @@ public final class GatewayJwks {
   /** The largest JWKS document accepted. */
   public static final int MAX_BYTES = 256 * 1024;
 
-  private static final Logger LOG = LoggerFactory.getLogger(GatewayJwks.class);
   private static final int MIN_RSA_BITS = 2048;
   private static final int P256_COORDINATE_BYTES = 32;
 
@@ -260,14 +258,19 @@ public final class GatewayJwks {
       byte[] bytes = fetcher.fetch(url);
       List<Key> keys = parse(bytes);
       current = new Snapshot(keys, now);
-      LOG.info("gateway_jwks.fetched: {} usable key(s) from {}", keys.size(), describe(url));
+      OfeEvent.GATEWAY_JWKS_FETCHED
+          .line()
+          .with("keys", keys.size())
+          .with("url", describe(url))
+          .log();
       return true;
     } catch (IOException | RuntimeException e) {
-      LOG.warn(
-          "gateway_jwks.fetch_failed: {} ({}){}",
-          describe(url),
-          e.getClass().getSimpleName(),
-          current == null ? "; job endpoints answer 503 until it can be fetched" : "");
+      OfeEvent.GATEWAY_JWKS_FETCH_FAILED
+          .line()
+          .with("url", describe(url))
+          .exception(e)
+          .with("keysAvailable", current != null)
+          .log();
       return false;
     }
   }

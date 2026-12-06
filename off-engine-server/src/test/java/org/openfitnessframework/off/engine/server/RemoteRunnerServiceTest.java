@@ -7,13 +7,18 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.List;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.openfitnessframework.off.engine.events.EventListener;
+import org.openfitnessframework.off.engine.events.LogContext;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 import org.openfitnessframework.off.engine.execution.LocalChecks;
+import org.openfitnessframework.off.engine.report.AssessFixture;
 import org.openfitnessframework.off.engine.report.AssessmentSetup;
 import org.openfitnessframework.off.engine.runner.RemoteChecks;
 import org.openfitnessframework.off.engine.runner.RunnerHello;
@@ -99,6 +104,17 @@ class RemoteRunnerServiceTest {
     }
   }
 
+  private String scrape() throws Exception {
+    return java.net.http.HttpClient.newHttpClient()
+        .send(
+            java.net.http.HttpRequest.newBuilder(
+                    java.net.URI.create(
+                        "http://127.0.0.1:" + fixture.server().managementPort() + "/metrics"))
+                .build(),
+            java.net.http.HttpResponse.BodyHandlers.ofString())
+        .body();
+  }
+
   @Test
   void withoutARunnerTheServiceIsNotReadyAndJobsFailWithoutAReport() throws Exception {
     start(Duration.ofSeconds(1));
@@ -116,16 +132,42 @@ class RemoteRunnerServiceTest {
 
   @Test
   void aJobRunsThroughTheRunnerOnceItsHelloMatches() throws Exception {
+    fixture.metrics = new MetricsSetup(true, 0, "1", "c", "d");
     AssessmentSetup setup = start(Duration.ofSeconds(30));
     awaitReady(false);
     startRunner(setup);
     awaitReady(true);
+    List<String> seen = new java.util.concurrent.CopyOnWriteArrayList<>();
+    EventListener listener =
+        (event, fields) ->
+            seen.add(event.eventName() + " " + LogContext.requestId() + " " + fields);
+    OfeEvent.addListener(listener);
+    JsonNode done;
+    try {
+      String id =
+          ServerFixture.json(fixture.post(fixture.order(), LogContext.HEADER, "remote-req-1"))
+              .path("id")
+              .asString();
+      done = fixture.await(id, "succeeded");
+      assertThat(fixture.get("/v1/jobs/" + id + "/report").statusCode()).isEqualTo(200);
+    } finally {
+      OfeEvent.removeListener(listener);
+    }
 
-    String id = ServerFixture.json(fixture.post(fixture.order())).path("id").asString();
-    JsonNode done = fixture.await(id, "succeeded");
-
+    // PROJ-15 AC-5, AC-13, AC-14: the runner's lines carry the request id, the duration is the
+    // runner's
+    assertThat(seen).anySatisfy(l -> assertThat(l).startsWith("runner.job_started remote-req-1 "));
+    assertThat(seen)
+        .filteredOn(l -> l.startsWith("check.finished "))
+        .singleElement()
+        .satisfies(
+            l -> assertThat(l).startsWith("check.finished remote-req-1 ").contains("durationMs="));
+    String metrics = scrape();
+    assertThat(metrics)
+        .contains("ofe_runner_up 1")
+        .contains(
+            "ofe_check_duration_seconds_count{check=\"" + AssessFixture.SCHEMA_CHECK + "\"} 1");
     assertThat(done.path("report").path("id").asString()).isNotEmpty();
-    assertThat(fixture.get("/v1/jobs/" + id + "/report").statusCode()).isEqualTo(200);
     assertOnlyTheSocketDirectoryIsLeft();
 
     runner.close(); // AC-14/AC-17: the runner goes away, the service is not ready

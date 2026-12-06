@@ -6,6 +6,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 import org.openfitnessframework.off.engine.evidence.EvidenceStore;
 import org.openfitnessframework.off.engine.runner.RemoteChecks;
 import org.openfitnessframework.off.engine.server.internal.DirectoryProbe;
@@ -20,11 +21,11 @@ import org.openfitnessframework.off.engine.server.internal.HealthToken;
 import org.openfitnessframework.off.engine.server.internal.JettyLimits;
 import org.openfitnessframework.off.engine.server.internal.JobRunner;
 import org.openfitnessframework.off.engine.server.internal.JobService;
+import org.openfitnessframework.off.engine.server.internal.ManagementServer;
+import org.openfitnessframework.off.engine.server.internal.OfeMetrics;
 import org.openfitnessframework.off.engine.server.internal.OpenApiDocument;
 import org.openfitnessframework.off.engine.server.internal.ReportStore;
 import org.openfitnessframework.off.engine.server.internal.ServiceRoutes;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * The OFE's HTTP service ({@code ofe serve}, PROJ-13).
@@ -47,20 +48,27 @@ import org.slf4j.LoggerFactory;
  */
 public final class OfeServer implements AutoCloseable {
 
-  private static final Logger LOG = LoggerFactory.getLogger(OfeServer.class);
-
   private final Javalin app;
   private final JobService jobs;
   private final ServiceSettings settings;
   private final @Nullable RemoteChecks runner;
+  private final @Nullable OfeMetrics metrics;
+  private final @Nullable ManagementServer management;
   private boolean closed;
 
   private OfeServer(
-      Javalin app, JobService jobs, ServiceSettings settings, @Nullable RemoteChecks runner) {
+      Javalin app,
+      JobService jobs,
+      ServiceSettings settings,
+      @Nullable RemoteChecks runner,
+      @Nullable OfeMetrics metrics,
+      @Nullable ManagementServer management) {
     this.app = app;
     this.jobs = jobs;
     this.settings = settings;
     this.runner = runner;
+    this.metrics = metrics;
+    this.management = management;
   }
 
   /**
@@ -70,9 +78,13 @@ public final class OfeServer implements AutoCloseable {
    * <p>A directory that cannot be created does not stop the start: {@code /readyz} reports the
    * service as not ready until it is writable.
    *
+   * <p>With metrics on, the management port is bound first; if it is in use, nothing starts
+   * (PROJ-15 EC-4).
+   *
    * @param config the bind address, port and directories
    * @param setup the settings, engine, issuer JWKS and paths
    * @return the running server
+   * @throws ManagementPortUnavailableException if the management port cannot be bound
    */
   public static OfeServer start(ServerConfig config, ServiceSetup setup) {
     ServiceSettings.Gateway gateway = setup.settings().gateway();
@@ -123,7 +135,7 @@ public final class OfeServer implements AutoCloseable {
     ServiceSettings.Gateway gateway = settings.gateway();
     GatewayJwks gatewayKeys = null;
     if (gateway == null) {
-      auth = authorization -> GatewayTokens.Caller.LOCAL;
+      auth = (authorization, forwardedFor) -> GatewayTokens.Caller.LOCAL;
     } else {
       GatewayJwks keys = Objects.requireNonNull(jwks, "jwks");
       gatewayKeys = keys;
@@ -157,6 +169,22 @@ public final class OfeServer implements AutoCloseable {
             healthEndpoints,
             new EvidenceFiles(EvidenceStore.inDataDirectory(config.dataDirectory()).directory()),
             config.jobDirectory());
+    OfeMetrics metrics = null;
+    ManagementServer management = null;
+    MetricsSetup metricsSetup = setup.metrics();
+    if (metricsSetup.enabled()) {
+      RemoteChecks remote = setup.runner();
+      metrics =
+          new OfeMetrics(
+              new OfeMetrics.BuildInfo(
+                  metricsSetup.version(), metricsSetup.commit(), metricsSetup.registryDigest()),
+              jobs::queued,
+              jobs::running,
+              () -> remote != null && remote.isReady(),
+              true);
+      management = ManagementServer.start(config.host(), metricsSetup.port(), metrics);
+      metrics.listen();
+    }
     Javalin app =
         Javalin.create(cfg -> {
           cfg.startup.showJavalinBanner = false;
@@ -165,19 +193,33 @@ public final class OfeServer implements AutoCloseable {
           JettyLimits.apply(cfg, config.host(), config.port(), JettyLimits.MAX_CONNECTIONS);
           routes.register(cfg);
         });
-    app.start();
+    try {
+      app.start();
+    } catch (RuntimeException e) {
+      if (metrics != null) {
+        metrics.close();
+      }
+      if (management != null) {
+        management.close();
+      }
+      throw e;
+    }
     base[0] =
         settings.publicBaseUrl() != null
             ? settings.publicBaseUrl().toString()
             : "http://" + urlHost(config.host()) + ":" + app.port() + "/";
     jobs.start();
-    LOG.info(
-        "service.started: {}:{}, {}, public base {}",
-        config.host(),
-        app.port(),
-        gateway == null ? "no gateway (subject local)" : "gateway " + gateway.issuer(),
-        base[0]);
-    return new OfeServer(app, jobs, settings, setup.runner());
+    OfeEvent.SERVICE_STARTED
+        .line()
+        .with("service", "serve")
+        .with("version", setup.health().version())
+        .with("host", config.host())
+        .with("port", app.port())
+        .with("gateway", gateway != null)
+        .with("checksRunner", settings.checksRunner())
+        .withNumber("metricsPort", management == null ? null : (long) management.port())
+        .log();
+    return new OfeServer(app, jobs, settings, setup.runner(), metrics, management);
   }
 
   private static String urlHost(String host) {
@@ -191,6 +233,15 @@ public final class OfeServer implements AutoCloseable {
    */
   public int port() {
     return app.port();
+  }
+
+  /**
+   * The management port, when metrics are on.
+   *
+   * @return the port, or {@code -1} with metrics off
+   */
+  public int managementPort() {
+    return management == null ? -1 : management.port();
   }
 
   /**
@@ -222,6 +273,12 @@ public final class OfeServer implements AutoCloseable {
       runner.close();
     }
     app.stop();
-    LOG.info("service.stopped");
+    if (management != null) {
+      management.close();
+    }
+    if (metrics != null) {
+      metrics.close();
+    }
+    OfeEvent.SERVICE_STOPPED.line().with("service", "serve").log();
   }
 }

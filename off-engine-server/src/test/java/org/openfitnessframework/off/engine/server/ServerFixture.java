@@ -66,6 +66,9 @@ final class ServerFixture implements AutoCloseable {
   /** The health setup of the next start (PROJ-3); none means no token. */
   @Nullable HealthSetup health;
 
+  /** The metrics setup of the next start (PROJ-15); none means metrics off. */
+  @Nullable MetricsSetup metrics;
+
   ServerFixture(Path root) throws IOException {
     this.root = root;
     this.assess = new AssessFixture(Files.createDirectories(root.resolve("fixture")));
@@ -143,7 +146,8 @@ final class ServerFixture implements AutoCloseable {
         paths,
         Clock.systemUTC(),
         null,
-        health == null ? HealthSetup.withoutToken() : health);
+        health == null ? HealthSetup.withoutToken() : health,
+        metrics == null ? MetricsSetup.off() : metrics);
   }
 
   ServerConfig config() {
@@ -181,7 +185,8 @@ final class ServerFixture implements AutoCloseable {
             new ServicePaths(null, null),
             Clock.systemUTC(),
             remote,
-            health == null ? HealthSetup.withoutToken() : health);
+            health == null ? HealthSetup.withoutToken() : health,
+            metrics == null ? MetricsSetup.off() : metrics);
     server =
         OfeServer.start(
             config(), service, new EngineJobRunner(service.engine()), UUID::randomUUID, null);
