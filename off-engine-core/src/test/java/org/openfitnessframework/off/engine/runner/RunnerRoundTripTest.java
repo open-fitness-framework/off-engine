@@ -23,6 +23,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -338,6 +339,53 @@ class RunnerRoundTripTest {
     RunnerFixture.await(remote::isReady, Duration.ofSeconds(10));
     List<StatementResult> results = fixture.run(remote, fixture.job(), statement("a", T1));
     assertThat(results.get(0).record().result().outcome()).isEqualTo(Outcome.PASSED);
+  }
+
+  @Test
+  void aJobWaitingBehindAFailedJobWaitsForTheRestartedRunner() throws Exception {
+    RunnerServer server = fixture.server();
+    RemoteChecks remote = readyRemote();
+    Path first = fixture.job();
+    Path second = fixture.job();
+    AtomicReference<Throwable> firstFailure = new AtomicReference<>();
+    Thread running =
+        Thread.ofVirtual()
+            .start(() -> {
+              try {
+                fixture.run(remote, first, statement("b", T3));
+              } catch (RuntimeException e) {
+                firstFailure.set(e);
+              }
+            });
+    assertThat(blocked.await(10, TimeUnit.SECONDS)).isTrue();
+    AtomicReference<List<StatementResult>> secondResults = new AtomicReference<>();
+    AtomicReference<Throwable> secondFailure = new AtomicReference<>();
+    Thread waiting =
+        Thread.ofVirtual()
+            .start(() -> {
+              try {
+                secondResults.set(fixture.run(remote, second, statement("a", T1)));
+              } catch (RuntimeException e) {
+                secondFailure.set(e);
+              }
+            });
+    Thread.sleep(300); // the second job queues behind the first
+
+    server.close(); // EC-1: the runner dies during the first job
+    running.join(Duration.ofSeconds(10));
+    assertThat(firstFailure.get())
+        .isInstanceOfSatisfying(
+            AssessmentFailedException.class,
+            e -> assertThat(e.code()).isEqualTo(OfeCode.RUNNER_FAILED));
+    Thread.sleep(1500); // no runner for a while: the second job keeps waiting (AC-13)
+    assertThat(secondFailure.get()).isNull();
+    assertThat(remote.isReady()).isFalse();
+
+    fixture.server(); // AC-17: restarted
+    waiting.join(Duration.ofSeconds(20));
+    assertThat(secondFailure.get()).isNull();
+    assertThat(secondResults.get()).isNotNull();
+    assertThat(secondResults.get().get(0).record().result().outcome()).isEqualTo(Outcome.PASSED);
   }
 
   @Test
