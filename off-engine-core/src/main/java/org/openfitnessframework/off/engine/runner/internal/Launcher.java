@@ -252,7 +252,29 @@ public final class Launcher {
         check.id(),
         stderr.total(),
         stderr.total() > bytes.length ? " (first " + bytes.length + " logged)" : "",
-        new String(bytes, StandardCharsets.UTF_8));
+        escape(new String(bytes, StandardCharsets.UTF_8)));
+  }
+
+  /** Escapes line breaks and other control characters, so a check cannot forge log lines. */
+  static String escape(String text) {
+    StringBuilder escaped = new StringBuilder(text.length());
+    for (int i = 0; i < text.length(); i++) {
+      char c = text.charAt(i);
+      switch (c) {
+        case '\n' -> escaped.append("\\n");
+        case '\r' -> escaped.append("\\r");
+        case '\t' -> escaped.append("\\t");
+        case '\\' -> escaped.append("\\\\");
+        default -> {
+          if (Character.isISOControl(c) || c == '\u2028' || c == '\u2029') {
+            escaped.append(String.format(java.util.Locale.ROOT, "\\u%04x", (int) c));
+          } else {
+            escaped.append(c);
+          }
+        }
+      }
+    }
+    return escaped.toString();
   }
 
   private static Thread daemon(String name, Runnable runnable) {
