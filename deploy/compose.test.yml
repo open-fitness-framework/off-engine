@@ -27,7 +27,12 @@ services:
 
   ofe:
     image: ${IMAGE}
-    command: ["ofe", "serve"]
+    # The issuer's signing key is generated at every container start (in the tmpfs), so no key is
+    # ever committed (PROJ-13); `serve` refuses to start without one.
+    command:
+      - sh
+      - -c
+      - ofe keys generate --issuer "$$OFE_ISSUER" --out "$$OFE_SIGNING_KEY_FILE" && exec ofe serve
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -37,6 +42,17 @@ services:
       PORT: "8080"
       OFE_DATA_DIR: /var/lib/ofe/data
       OFE_JOB_DIR: /var/lib/ofe/jobs
+      # Recognizable test values (PROJ-13 AC-26), not secrets. The gateway's JWKS URL cannot be
+      # reached, so the job API answers 503 here (EC-6); it is tested end to end by JobApiIT.
+      OFE_ISSUER: https://ofe.test.example/issuer
+      OFE_SIGNING_KEY_FILE: /tmp/signing-key.jwk
+      OFE_PUBLIC_BASE_URL: https://ofe.test.example/
+      OFE_BIND: 0.0.0.0
+      OFE_GATEWAY_ISSUER: https://gateway.test.example
+      OFE_GATEWAY_AUDIENCE: https://ofe.test.example/
+      OFE_GATEWAY_JWKS_URL: https://gateway.test.example/.well-known/jwks.json
+      # Checks run in the service process until the runner exists (PROJ-14).
+      OFE_CHECKS_RUNNER: local
       # Recognizable test value; /health uses it from PROJ-3 on.
       HEALTH_TOKEN: test-health-token
     volumes:

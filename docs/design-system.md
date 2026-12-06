@@ -40,8 +40,10 @@ Follows off-core's API guide:
 - Described by the hand-written OpenAPI 3.1 document; served at `/openapi.json`. The document is the contract: an endpoint that is not in it does not exist.
 - Resource paths under `/v1/`. JSON bodies, `application/json` unless stated.
 - **Jobs are asynchronous:**
-  - `POST /v1/jobs` (an order) → `202 Accepted` with `Location: /v1/jobs/{id}` and the job resource;
-  - `GET /v1/jobs/{id}` → status `queued | running | succeeded | failed`, timestamps, and on success the report id and links;
+  - `POST /v1/jobs` (an order) → `202 Accepted` with `Location: <publicBaseUrl>v1/jobs/{id}` and the job resource;
+  - `GET /v1/jobs` → the caller's jobs, newest first, paged with `limit` and an opaque `cursor`;
+  - `GET /v1/jobs/{id}` → status `queued | running | succeeded | failed | cancelled`, timestamps, and on success the report id and links;
+  - `DELETE /v1/jobs/{id}` → cancels a queued or running job;
   - `GET /v1/jobs/{id}/report` → the compact JWS as `application/vc+jwt`.
   - A job belongs to the subject that created it; other subjects get `404`, never `403`, so that job ids leak nothing.
 - **Errors:** RFC 9457 `application/problem+json` with `type`, `title`, `status`, a stable `code` and, for invalid input, `violations` (`code`, `pointer`, `message`). Error text never contains file paths, internal host names, record contents or tokens.
