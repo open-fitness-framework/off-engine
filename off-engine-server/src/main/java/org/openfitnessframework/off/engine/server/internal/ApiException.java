@@ -12,8 +12,10 @@ import org.openfitnessframework.off.engine.EngineViolation;
  */
 public final class ApiException extends RuntimeException {
 
+  /** Serialization version. */
   private static final long serialVersionUID = 1L;
 
+  /** The problem code. */
   private final ServiceCode code;
   private final transient List<EngineViolation> violations;
   private final transient Map<String, String> headers;

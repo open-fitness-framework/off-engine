@@ -175,6 +175,7 @@ public final class OfeServer implements AutoCloseable {
   List<String> routes() {
     return app.unsafe.internalRouter.allHttpHandlers().stream()
         .map(p -> p.endpoint)
+        .filter(e -> e.method.isHttpMethod())
         .map(e -> e.method.name() + " " + e.path)
         .toList();
   }
