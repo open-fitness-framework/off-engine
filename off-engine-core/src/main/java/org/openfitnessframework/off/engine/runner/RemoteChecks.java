@@ -76,6 +76,9 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
   /** The pause after a mismatching {@code hello}. */
   public static final Duration MISMATCH_RETRY_INTERVAL = Duration.ofSeconds(5);
 
+  /** The violation code in the limitation line of a statement without a usable raw result. */
+  public static final String NO_RESULT_CODE = "NO_RESULT";
+
   private static final Pattern JOB_ID =
       Pattern.compile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
 
@@ -85,6 +88,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
   private final ExecutionSettings settings;
   private final Duration wait;
   private final Clock clock;
+  private final Duration resultGrace;
   private final ReentrantLock state = new ReentrantLock();
   private final Condition changed = state.newCondition();
   private final ReentrantLock jobs = new ReentrantLock(true);
@@ -93,13 +97,19 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
   private volatile boolean closed;
 
   private RemoteChecks(
-      Path jobVolume, RunnerHello hello, ExecutionSettings settings, Duration wait, Clock clock) {
+      Path jobVolume,
+      RunnerHello hello,
+      ExecutionSettings settings,
+      Duration wait,
+      Clock clock,
+      Duration resultGrace) {
     this.jobVolume = jobVolume.toAbsolutePath().normalize();
     this.socket = RunnerProtocol.socket(this.jobVolume);
     this.hello = hello;
     this.settings = settings;
     this.wait = wait;
     this.clock = clock;
+    this.resultGrace = resultGrace;
     this.linker = Thread.ofVirtual().name("runner-link").unstarted(this::linkLoop);
   }
 
@@ -115,13 +125,25 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
    */
   public static RemoteChecks start(
       Path jobVolume, RunnerHello hello, ExecutionSettings settings, Duration wait, Clock clock) {
+    return start(jobVolume, hello, settings, wait, clock, RunnerProtocol.RESULT_GRACE);
+  }
+
+  /** As {@link #start(Path, RunnerHello, ExecutionSettings, Duration, Clock)}, for tests. */
+  static RemoteChecks start(
+      Path jobVolume,
+      RunnerHello hello,
+      ExecutionSettings settings,
+      Duration wait,
+      Clock clock,
+      Duration resultGrace) {
     RemoteChecks checks =
         new RemoteChecks(
             Objects.requireNonNull(jobVolume, "jobVolume"),
             Objects.requireNonNull(hello, "hello"),
             Objects.requireNonNull(settings, "settings"),
             Objects.requireNonNull(wait, "wait"),
-            Objects.requireNonNull(clock, "clock"));
+            Objects.requireNonNull(clock, "clock"),
+            Objects.requireNonNull(resultGrace, "resultGrace"));
     checks.linker.start();
     return checks;
   }
@@ -251,8 +273,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
       throw failed(jobId, "the job could not be sent (" + e.getClass().getSimpleName() + ")");
     }
     LOG.info("runner.job_sent: jobId {}, {} statement(s)", jobId, tasks.size());
-    Duration left =
-        Duration.between(clock.instant(), run.deadline().plus(RunnerProtocol.RESULT_GRACE));
+    Duration left = Duration.between(clock.instant(), run.deadline().plus(resultGrace));
     RunnerMessages.Result result;
     try {
       result = pending.get(Math.max(1, left.toNanos()), TimeUnit.NANOSECONDS);
@@ -286,7 +307,10 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
     List<LaunchOutcome> outcomes = new ArrayList<>();
     for (CheckTask task : tasks) {
       RunnerMessages.ResultEntry entry = byId.get(task.statement().recordId());
-      outcomes.add(entry == null ? new LaunchOutcome.OutputInvalid(List.of()) : outcome(entry));
+      outcomes.add(
+          entry == null
+              ? new LaunchOutcome.OutputInvalid(List.of(NO_RESULT_CODE))
+              : outcome(entry));
     }
     return outcomes;
   }
@@ -301,7 +325,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
     return switch (Objects.requireNonNull(entry.status())) {
       case RunnerProtocol.CRASHED -> new LaunchOutcome.Failed("runner: crashed");
       case RunnerProtocol.TIMED_OUT -> new LaunchOutcome.TimedOut();
-      default -> new LaunchOutcome.OutputInvalid(List.of());
+      default -> new LaunchOutcome.OutputInvalid(List.of(NO_RESULT_CODE));
     };
   }
 
