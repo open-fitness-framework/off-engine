@@ -40,23 +40,29 @@ public final class JettyLimits {
    * @param maxConnections the largest number of open connections
    */
   public static void apply(JavalinConfig cfg, String host, int port, int maxConnections) {
-    cfg.jetty.modifyHttpConfiguration(JettyLimits::configure);
+    apply(cfg, host, port, maxConnections, IDLE_TIMEOUT_MILLIS);
+  }
+
+  /** As {@link #apply(JavalinConfig, String, int, int)} with another idle timeout (tests). */
+  static void apply(
+      JavalinConfig cfg, String host, int port, int maxConnections, long idleTimeoutMillis) {
+    cfg.jetty.modifyHttpConfiguration(http -> configure(http, idleTimeoutMillis));
     cfg.jetty.modifyServer(server -> server.setErrorHandler(new NosniffErrorHandler()));
     cfg.jetty.addConnector((server, http) -> {
       ServerConnector connector = new ServerConnector(server, new HttpConnectionFactory(http));
       connector.setHost(host);
       connector.setPort(port);
-      connector.setIdleTimeout(IDLE_TIMEOUT_MILLIS);
+      connector.setIdleTimeout(idleTimeoutMillis);
       connector.addBean(new ConnectionCap(maxConnections));
       return connector;
     });
   }
 
-  static void configure(HttpConfiguration http) {
+  static void configure(HttpConfiguration http, long idleTimeoutMillis) {
     http.setSendServerVersion(false);
     http.setSendXPoweredBy(false);
     http.setRequestHeaderSize(MAX_HEADER_BYTES);
-    http.setIdleTimeout(IDLE_TIMEOUT_MILLIS);
+    http.setIdleTimeout(idleTimeoutMillis);
     http.addCustomizer((request, responseHeaders) -> {
       responseHeaders.put("X-Content-Type-Options", "nosniff");
       return request;

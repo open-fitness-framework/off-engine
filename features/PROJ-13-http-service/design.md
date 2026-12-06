@@ -118,3 +118,17 @@ Yes, this feature is the backend: the HTTP job API of the OFE. No database: jobs
 - **`nbf` optional, `exp` required** | **Alternative:** require both | **Trade-off:** follows RFC 7519 (nbf is optional); a token without expiry is never accepted (2026-12-06)
 - **Reports stored by the SHA-256 of the JWS** | **Alternative:** by report id | **Trade-off:** write-once and content-addressed like evidence; serving by report id is out of scope (2026-12-06)
 - **Per-job engine call in a caller-owned job directory** | **Alternative:** let the engine create a temporary directory | **Trade-off:** one more engine overload, but the service can delete the directory on cancel and the CLI's shutdown cleanup cannot delete directories of jobs still in their grace period (2026-12-06)
+
+## Implementation notes (factory, 2026-12-06)
+- **Engine API:** `OffEngine.validate(Order)` (everything before the download: corrects, profile, statements, location form, URL rules) and `OffEngine.assess(Order, byte[], Path jobDirectory)`. Interrupting the worker now also interrupts the running check thread, so cancel stops checks.
+- **Server (`off-engine-server`):**
+  - public: `ServiceSettings`, `ServicePaths`, `ServiceSetup` and `OfeServer.start(ServerConfig, ServiceSetup)`;
+  - internal: `GatewayJwks` and `GatewayTokens`; `JobService` with the in-memory `JobStore`; `ReportStore` (`reports/<sha256>.jws`); `EvidenceFiles`; `ServiceRoutes`; `JettyLimits`.
+- **CLI:** `ofe serve` gets the service options (`--bind`, `--gateway-*`, `--public-base-url`, `--checks-runner`, `--job-*`, `--jobs-per-subject`, `--shutdown-grace-period`). Before it starts, it checks the issuer configuration, the signing key, the settings and the paths, and logs its decisions (`checks.local`, `service.loopback_only`, `jwks.external`, `evidence.external`).
+- **Tests:**
+  - unit and integration tests per component;
+  - `OpenApiContractTest` compares routes and documentation in both directions;
+  - `JobApiIT` runs the JAR as a process behind a test gateway;
+  - `PublicEndpointsE2EIT` runs against the compose test environment;
+  - `ApiContract` checks every E2E response against `/openapi.json`.
+- **Dev and test environments** generate the issuer key before `serve` (`.factory/setup.json` → `dev`, `deploy/compose.test.yml`).
