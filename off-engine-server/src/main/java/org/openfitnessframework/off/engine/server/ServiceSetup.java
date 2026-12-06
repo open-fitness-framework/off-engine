@@ -19,6 +19,7 @@ import org.openfitnessframework.off.engine.runner.RemoteChecks;
  * @param runner the connection to the check runner the engine runs its checks through ({@code
  *     checks.runner=remote}, PROJ-14), or {@code null} when checks run in the service process; the
  *     service is ready only while it is ready, and closes it when it stops
+ * @param health the health token, version, commit and signing-key probe of {@code /health} (PROJ-3)
  */
 public record ServiceSetup(
     ServiceSettings settings,
@@ -27,7 +28,8 @@ public record ServiceSetup(
     String issuerJwks,
     ServicePaths paths,
     Clock clock,
-    @Nullable RemoteChecks runner) {
+    @Nullable RemoteChecks runner,
+    HealthSetup health) {
 
   /** Checks and copies the components. */
   public ServiceSetup {
@@ -37,6 +39,29 @@ public record ServiceSetup(
     Objects.requireNonNull(issuerJwks, "issuerJwks");
     Objects.requireNonNull(paths, "paths");
     Objects.requireNonNull(clock, "clock");
+    Objects.requireNonNull(health, "health");
+  }
+
+  /**
+   * A setup without a health token ({@code /health} answers 401).
+   *
+   * @param settings the service settings
+   * @param engine the engine
+   * @param issuer the OFE's issuer URI
+   * @param issuerJwks the issuer's public JWKS
+   * @param paths where the JWKS and the evidence files are served
+   * @param clock the clock
+   * @param runner the connection to the check runner, or {@code null}
+   */
+  public ServiceSetup(
+      ServiceSettings settings,
+      OffEngine engine,
+      String issuer,
+      String issuerJwks,
+      ServicePaths paths,
+      Clock clock,
+      @Nullable RemoteChecks runner) {
+    this(settings, engine, issuer, issuerJwks, paths, clock, runner, HealthSetup.withoutToken());
   }
 
   /**

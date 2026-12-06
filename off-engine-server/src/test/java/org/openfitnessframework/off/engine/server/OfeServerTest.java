@@ -89,6 +89,11 @@ class OfeServerTest {
       assertThat(readyz.statusCode()).isEqualTo(503);
       assertThat(readyz.body()).isEqualTo("{\"status\":\"unavailable\"}");
       Files.setPosixFilePermissions(data, PosixFilePermissions.fromString("rwxr-xr-x"));
+      // Health results are reused for a short time (PROJ-3 EC-3), so readiness returns soon after.
+      long until = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+      while (fixture.get("/readyz").statusCode() != 200 && System.nanoTime() < until) {
+        Thread.sleep(200);
+      }
       assertThat(fixture.get("/readyz").statusCode()).isEqualTo(200);
     } finally {
       Files.setPosixFilePermissions(data, PosixFilePermissions.fromString("rwxr-xr-x"));

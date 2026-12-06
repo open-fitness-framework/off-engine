@@ -13,6 +13,10 @@ import org.openfitnessframework.off.engine.server.internal.EngineJobRunner;
 import org.openfitnessframework.off.engine.server.internal.EvidenceFiles;
 import org.openfitnessframework.off.engine.server.internal.GatewayJwks;
 import org.openfitnessframework.off.engine.server.internal.GatewayTokens;
+import org.openfitnessframework.off.engine.server.internal.HealthChecks;
+import org.openfitnessframework.off.engine.server.internal.HealthComponents;
+import org.openfitnessframework.off.engine.server.internal.HealthEndpoints;
+import org.openfitnessframework.off.engine.server.internal.HealthToken;
 import org.openfitnessframework.off.engine.server.internal.JettyLimits;
 import org.openfitnessframework.off.engine.server.internal.JobRunner;
 import org.openfitnessframework.off.engine.server.internal.JobService;
@@ -36,9 +40,9 @@ import org.slf4j.LoggerFactory;
  *       publicBaseUrl}, at the issuer's path;
  *   <li>the evidence files at the path of {@code evidenceBaseUrl} when it lies under {@code
  *       publicBaseUrl};
- *   <li>{@code /livez}, {@code /readyz} (data and job directories writable and, with {@code
- *       checks.runner=remote}, a check runner with a matching {@code hello}) and {@code
- *       /openapi.json}.
+ *   <li>{@code /livez}, {@code /readyz} (every critical health component up: signing key, storage
+ *       and, with {@code checks.runner=remote}, the check runner), {@code /health} (every
+ *       configured component, only with the health token, PROJ-3) and {@code /openapi.json}.
  * </ul>
  */
 public final class OfeServer implements AutoCloseable {
@@ -117,13 +121,30 @@ public final class OfeServer implements AutoCloseable {
                 settings.jobRetention()));
     ServiceRoutes.Authenticator auth;
     ServiceSettings.Gateway gateway = settings.gateway();
+    GatewayJwks gatewayKeys = null;
     if (gateway == null) {
       auth = authorization -> GatewayTokens.Caller.LOCAL;
     } else {
       GatewayJwks keys = Objects.requireNonNull(jwks, "jwks");
+      gatewayKeys = keys;
       keys.refreshInBackground();
       auth = new GatewayTokens(gateway, keys, setup.clock())::authenticate;
     }
+    HealthSetup health = setup.health();
+    HealthEndpoints healthEndpoints =
+        new HealthEndpoints(
+            new HealthChecks(
+                HealthComponents.of(
+                    setup.health().signingKey(),
+                    setup.issuerJwks(),
+                    storage.get(0),
+                    storage.get(1),
+                    setup.runner(),
+                    gatewayKeys)),
+            new HealthToken(health.token()),
+            health.version(),
+            health.commit(),
+            settings.checksRunner());
     String[] base = new String[1];
     ServiceRoutes routes =
         new ServiceRoutes(
@@ -133,9 +154,7 @@ public final class OfeServer implements AutoCloseable {
             setup.paths(),
             setup.issuerJwks().getBytes(java.nio.charset.StandardCharsets.UTF_8),
             OpenApiDocument.json(),
-            () ->
-                storage.stream().allMatch(DirectoryProbe::isWritable)
-                    && (setup.runner() == null || setup.runner().isReady()),
+            healthEndpoints,
             new EvidenceFiles(EvidenceStore.inDataDirectory(config.dataDirectory()).directory()),
             config.jobDirectory());
     Javalin app =

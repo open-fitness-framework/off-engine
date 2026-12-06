@@ -59,6 +59,31 @@ class GatewayJwksTest {
   }
 
   @Test
+  void theHealthCheckRefreshesAStaleCopyButNotMoreOftenThanTheRetryInterval() {
+    document = set(ec.toPublicJWK().toJSONString());
+    GatewayJwks jwks = jwks();
+    assertThat(jwks.checkHealth()).as("first fetch made for the check").isTrue();
+    assertThat(fetches.get()).isEqualTo(1);
+
+    clock.advance(Duration.ofMinutes(4));
+    assertThat(jwks.checkHealth()).as("fresh copy, no fetch").isTrue();
+    assertThat(fetches.get()).isEqualTo(1);
+
+    clock.advance(Duration.ofMinutes(2));
+    document = null;
+    assertThat(jwks.checkHealth()).as("stale copy, refresh fails").isFalse();
+    assertThat(fetches.get()).isEqualTo(2);
+    assertThat(jwks.keys().keys()).as("the cached copy keeps working").hasSize(1);
+    assertThat(jwks.checkHealth()).isFalse();
+    assertThat(fetches.get()).as("no refresh within the retry interval").isEqualTo(2);
+
+    clock.advance(Duration.ofSeconds(11));
+    document = set(ec.toPublicJWK().toJSONString());
+    assertThat(jwks.checkHealth()).as("refresh after the retry interval").isTrue();
+    assertThat(fetches.get()).isEqualTo(3);
+  }
+
+  @Test
   void isCachedForFiveMinutesAndKeptWhileTheGatewayIsUnreachable() {
     document = set(ec.toPublicJWK().toJSONString());
     GatewayJwks jwks = jwks();
