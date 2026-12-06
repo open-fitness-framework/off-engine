@@ -28,6 +28,7 @@ public final class Job {
   private @Nullable Thread worker;
   private JobView.@Nullable ReportSummary report;
   private JobView.@Nullable JobProblem problem;
+  private Publications.@Nullable State publication;
 
   /**
    * Creates a queued job.
@@ -143,7 +144,9 @@ public final class Job {
    * @return the view
    */
   public JobView view() {
-    return new JobView(id, status, createdAt, startedAt, finishedAt, report, problem);
+    Publications.State p = publication;
+    return new JobView(
+        id, status, createdAt, startedAt, finishedAt, report, problem, p == null ? null : p.view());
   }
 
   CountDownLatch done() {
@@ -175,6 +178,10 @@ public final class Job {
   void succeeded(JobView.ReportSummary summary, Instant now) {
     report = summary;
     finish(JobStatus.SUCCEEDED, now);
+  }
+
+  void publication(Publications.@Nullable State state) {
+    publication = state;
   }
 
   void failed(JobView.JobProblem why, Instant now) {

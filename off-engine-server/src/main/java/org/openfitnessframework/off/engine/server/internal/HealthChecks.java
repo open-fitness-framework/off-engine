@@ -3,6 +3,7 @@ package org.openfitnessframework.off.engine.server.internal;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -72,9 +73,39 @@ public final class HealthChecks {
    * @param up whether it is up
    * @param latencyMs how long the check took, in milliseconds (when up)
    * @param error the fixed error text (when down)
+   * @param details the component's extra numbers, read when the result is returned
    */
   public record Result(
-      String name, boolean critical, boolean up, long latencyMs, @Nullable String error) {}
+      String name,
+      boolean critical,
+      boolean up,
+      long latencyMs,
+      @Nullable String error,
+      Map<String, Long> details) {
+
+    /** Copies the details. */
+    public Result {
+      details = Map.copyOf(details);
+    }
+
+    /**
+     * A result without extra numbers.
+     *
+     * @param name the component
+     * @param critical whether it is critical
+     * @param up whether it is up
+     * @param latencyMs how long the check took
+     * @param error the fixed error text
+     */
+    public Result(
+        String name, boolean critical, boolean up, long latencyMs, @Nullable String error) {
+      this(name, critical, up, latencyMs, error, Map.of());
+    }
+
+    Result withDetails(Map<String, Long> extra) {
+      return new Result(name, critical, up, latencyMs, error, extra);
+    }
+  }
 
   private final List<Entry> entries;
   private final Duration timeout;
@@ -131,7 +162,7 @@ public final class HealthChecks {
         Thread.currentThread().interrupt();
         result = entry.down(TIMEOUT_ERROR);
       }
-      results.add(result);
+      results.add(result.withDetails(details(entry.component)));
     }
     return results;
   }
@@ -154,6 +185,14 @@ public final class HealthChecks {
       }
     }
     return status;
+  }
+
+  private static Map<String, Long> details(HealthComponent component) {
+    try {
+      return component.details().get();
+    } catch (RuntimeException e) {
+      return Map.of();
+    }
   }
 
   /** One component with its cached result and its running check. */

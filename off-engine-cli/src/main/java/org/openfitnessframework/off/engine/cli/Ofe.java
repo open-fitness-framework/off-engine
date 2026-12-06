@@ -33,6 +33,7 @@ import picocli.CommandLine.ScopeType;
       ManifestFormatCommand.class,
       CheckProtocolCommand.class,
       AssessCommand.class,
+      PublishCommand.class,
       OrderFormatCommand.class,
       MethodCommand.class,
       ServeCommand.class,

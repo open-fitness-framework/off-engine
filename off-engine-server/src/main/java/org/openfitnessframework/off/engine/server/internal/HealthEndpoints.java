@@ -104,6 +104,9 @@ public final class HealthEndpoints {
       } else {
         entry.put("error", error);
       }
+      result.details().entrySet().stream()
+          .sorted(Map.Entry.comparingByKey())
+          .forEach(d -> entry.put(d.getKey(), d.getValue()));
     }
     ctx.status(status == HealthChecks.Status.DOWN ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.OK)
         .header("Cache-Control", NO_STORE)

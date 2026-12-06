@@ -242,6 +242,33 @@ public enum OfeEvent {
   /** An output directory could not be shared with the OFE. */
   RUNNER_SHARE_FAILED("runner.share_failed", Level.WARN, "exception"),
 
+  // ------------------------------------------------------------------------------ publish
+  /** Publishing to the OFC is configured ({@code serve}); records found at startup are resumed. */
+  PUBLISH_CONFIGURED(
+      "publish.configured", Level.INFO, "ofc", "retryForSeconds", "parallelism", "resumed"),
+  /** A report and its evidence were published to the OFC. */
+  PUBLISH_FINISHED(
+      "publish.finished",
+      Level.INFO,
+      "reportDigest",
+      "jobId?",
+      "evidenceStored",
+      "evidenceUnchanged",
+      "url",
+      "durationMs"),
+  /** A publication failed transiently and is tried again after a wait. */
+  PUBLISH_RETRYING(
+      "publish.retrying", Level.INFO, "reportDigest", "jobId?", "attempt", "code", "waitMs"),
+  /** A publication ended without success: refused by the OFC or retried until its deadline. */
+  PUBLISH_FAILED("publish.failed", Level.WARN, "reportDigest", "jobId?", "code"),
+  /** The OFC holds another report of the same issuer and id with another payload. */
+  PUBLISH_EQUIVOCATION("publish.equivocation", Level.WARN, "reportDigest", "reportId"),
+  /** Evidence links would not point at the OFC's copies; publishing goes on. */
+  PUBLISH_EVIDENCE_URL_MISMATCH(
+      "publish.evidence_url_mismatch", Level.WARN, "evidenceUrl", "ofcArtifacts"),
+  /** A publication record could not be written or deleted in the data directory. */
+  PUBLISH_RECORD_FAILED("publish.record_failed", Level.WARN, "reportDigest", "exception"),
+
   // ------------------------------------------------------------------------------ libraries
   /**
    * A line of a library (Jetty, Javalin, …); its message is never written, it may quote requests.

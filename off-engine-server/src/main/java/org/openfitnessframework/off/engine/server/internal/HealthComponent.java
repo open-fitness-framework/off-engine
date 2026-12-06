@@ -1,6 +1,8 @@
 package org.openfitnessframework.off.engine.server.internal;
 
+import java.util.Map;
 import java.util.Objects;
+import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -10,8 +12,11 @@ import org.jspecify.annotations.Nullable;
  * @param name the name, e.g. {@code signing-key}
  * @param critical whether the component is critical
  * @param check the check
+ * @param details extra numbers of the component's entry in {@code /health} (e.g. the {@code
+ *     pending} and {@code failed} publications of {@code ofc}), read for every response
  */
-public record HealthComponent(String name, boolean critical, Check check) {
+public record HealthComponent(
+    String name, boolean critical, Check check, Supplier<Map<String, Long>> details) {
 
   /** The check of a component. */
   @FunctionalInterface
@@ -30,5 +35,17 @@ public record HealthComponent(String name, boolean critical, Check check) {
   public HealthComponent {
     Objects.requireNonNull(name, "name");
     Objects.requireNonNull(check, "check");
+    Objects.requireNonNull(details, "details");
+  }
+
+  /**
+   * A component without extra numbers.
+   *
+   * @param name the name
+   * @param critical whether it is critical
+   * @param check the check
+   */
+  public HealthComponent(String name, boolean critical, Check check) {
+    this(name, critical, check, Map::of);
   }
 }

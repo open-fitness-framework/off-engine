@@ -19,6 +19,8 @@ import org.openfitnessframework.off.engine.EngineViolation;
  * @param finishedAt when it finished, or {@code null}
  * @param report the report of a succeeded job, or {@code null}
  * @param problem the problem of a failed job, or {@code null}
+ * @param publication the publication of a succeeded job's report to the OFC (PROJ-17), or {@code
+ *     null} without publishing configured
  */
 public record JobView(
     UUID id,
@@ -27,7 +29,44 @@ public record JobView(
     @Nullable Instant startedAt,
     @Nullable Instant finishedAt,
     @Nullable ReportSummary report,
-    @Nullable JobProblem problem) {
+    @Nullable JobProblem problem,
+    @Nullable Publication publication) {
+
+  /**
+   * A view without a publication.
+   *
+   * @param id the job id
+   * @param status the status
+   * @param createdAt when it was accepted
+   * @param startedAt when it started, or {@code null}
+   * @param finishedAt when it finished, or {@code null}
+   * @param report the report, or {@code null}
+   * @param problem the problem, or {@code null}
+   */
+  public JobView(
+      UUID id,
+      JobStatus status,
+      Instant createdAt,
+      @Nullable Instant startedAt,
+      @Nullable Instant finishedAt,
+      @Nullable ReportSummary report,
+      @Nullable JobProblem problem) {
+    this(id, status, createdAt, startedAt, finishedAt, report, problem, null);
+  }
+
+  /**
+   * The state of a publication to the OFC (PROJ-17 AC-10).
+   *
+   * @param status {@code pending}, {@code published} or {@code failed}
+   * @param url the report's URL at the OFC (when published), or {@code null}
+   * @param code the failure code (when failed), or {@code null}
+   */
+  public record Publication(String status, @Nullable String url, @Nullable String code) {
+    /** Checks the status. */
+    public Publication {
+      Objects.requireNonNull(status, "status");
+    }
+  }
 
   /**
    * The signed report of a succeeded job (the JWS itself is in the report store).

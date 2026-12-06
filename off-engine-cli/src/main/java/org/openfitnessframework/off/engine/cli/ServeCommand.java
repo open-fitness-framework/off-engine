@@ -3,6 +3,7 @@ package org.openfitnessframework.off.engine.cli;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -11,6 +12,7 @@ import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.engine.Checked;
 import org.openfitnessframework.off.engine.OfeCode;
 import org.openfitnessframework.off.engine.OffEngine;
+import org.openfitnessframework.off.engine.Problem;
 import org.openfitnessframework.off.engine.config.ConfigKey;
 import org.openfitnessframework.off.engine.config.EffectiveConfig;
 import org.openfitnessframework.off.engine.config.IssuerConfig;
@@ -22,6 +24,8 @@ import org.openfitnessframework.off.engine.execution.ExecutionSettings;
 import org.openfitnessframework.off.engine.keys.KeyStore;
 import org.openfitnessframework.off.engine.keys.LoadedKeys;
 import org.openfitnessframework.off.engine.keys.SecretFile;
+import org.openfitnessframework.off.engine.publish.LogUrls;
+import org.openfitnessframework.off.engine.publish.PublishSettings;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
 import org.openfitnessframework.off.engine.report.ArtifactDirectories;
 import org.openfitnessframework.off.engine.report.AssessmentSetup;
@@ -63,7 +67,8 @@ import picocli.CommandLine.Spec;
           + " (ofe runner, checks.runner=remote, the default) or, as an explicit opt-in, in this"
           + " process (checks.runner=local). Without a gateway it binds to 127.0.0.1 only.",
       "Environment: PORT, OFE_DATA_DIR, OFE_JOB_DIR, HEALTH_TOKEN_FILE and the OFE_…"
-          + " configuration."
+          + " configuration. With an OFC (--ofc, OFE_OFC_BASE_URL) every succeeded job's report"
+          + " and evidence are published there in the background."
     })
 final class ServeCommand implements Callable<Integer> {
 
@@ -159,6 +164,47 @@ final class ServeCommand implements Callable<Integer> {
   @Nullable String healthTokenFile;
 
   @Option(
+      names = "--ofc",
+      paramLabel = "<url>",
+      description =
+          "Base URL of the OFF Catalogue, https, ending with /: publish every succeeded job's"
+              + " report and evidence there (file: ofc.baseUrl, environment: OFE_OFC_BASE_URL).")
+  @Nullable String ofc;
+
+  @Option(
+      names = "--token-file",
+      paramLabel = "<file>",
+      description =
+          "File with the bearer token for the OFC, mode 0600, read before every attempt (file:"
+              + " ofc.tokenFile, environment: OFE_OFC_TOKEN_FILE). An OFE_OFC_PUBLISH_TOKEN"
+              + " variable is refused.")
+  @Nullable String ofcTokenFile;
+
+  @Option(
+      names = "--ofc-ca-file",
+      paramLabel = "<file>",
+      description =
+          "PEM file with extra CA certificates trusted for the OFC (file: ofc.caFile,"
+              + " environment: OFE_OFC_CA_FILE).")
+  @Nullable String ofcCaFile;
+
+  @Option(
+      names = "--retry-for",
+      paramLabel = "<duration>",
+      description =
+          "How long transient publication failures are retried from the job's success, default"
+              + " PT24H (file: ofc.retryFor, environment: OFE_OFC_RETRY_FOR).")
+  @Nullable String ofcRetryFor;
+
+  @Option(
+      names = "--ofc-parallelism",
+      paramLabel = "<n>",
+      description =
+          "Publications running at the same time, default 2 (file: ofc.parallelism, environment:"
+              + " OFE_OFC_PARALLELISM).")
+  @Nullable String ofcParallelism;
+
+  @Option(
       names = "--job-queue-size",
       paramLabel = "<n>",
       description = "Largest number of queued jobs, default 100 (OFE_JOB_QUEUE_SIZE).")
@@ -227,6 +273,10 @@ final class ServeCommand implements Callable<Integer> {
    */
   Prepared prepare() {
     refuseHealthTokenVariable();
+    Problem ofcToken = PublishSettings.tokenVariableProblem(CliSupport.root(spec).environment());
+    if (ofcToken != null) {
+      throw new ProblemsException(List.of(ofcToken));
+    }
     checkIssuerConfiguration();
     CheckRegistry registry = loadChecks();
     EffectiveConfig effective = config();
@@ -255,6 +305,9 @@ final class ServeCommand implements Callable<Integer> {
     }
     LoadedKeys keys = CliSupport.orFail(CliSupport.keyStore(spec).load(issuer));
     String healthToken = healthToken(effective);
+    PublishSettings publish =
+        CliSupport.orFail(PublishSettings.from(effective, PublishSettings.SERVE_RETRY_FOR))
+            .orElse(null);
     AssessmentSetup setup =
         CliSupport.orFail(
             AssessmentSetup.load(
@@ -270,6 +323,16 @@ final class ServeCommand implements Callable<Integer> {
         CliSupport.orFail(
             ServicePaths.from(settings.publicBaseUrl(), issuer.issuer(), evidenceBaseUrl));
     logDecisions(settings, issuer, evidenceBaseUrl, paths);
+    if (publish != null
+        && evidenceBaseUrl != null
+        && !evidenceBaseUrl.equals(publish.artifactBase())) {
+      // PROJ-17 AC-5: evidence links would not point at the OFC's copies; publishing goes on
+      OfeEvent.PUBLISH_EVIDENCE_URL_MISMATCH
+          .line()
+          .with("evidenceUrl", LogUrls.of(evidenceBaseUrl))
+          .with("ofcArtifacts", LogUrls.of(publish.artifactBase()))
+          .log();
+    }
     RemoteChecks runner = null;
     OffEngine engine;
     if (settings.checksRunner().equals(ServiceSettings.RUNNER_REMOTE)) {
@@ -305,7 +368,8 @@ final class ServeCommand implements Callable<Integer> {
             root.clock(),
             runner,
             health,
-            metrics));
+            metrics,
+            publish));
   }
 
   /**
@@ -411,6 +475,11 @@ final class ServeCommand implements Callable<Integer> {
     put(ConfigKey.JOB_RETENTION, jobRetention);
     put(ConfigKey.SHUTDOWN_GRACE_PERIOD, shutdownGracePeriod);
     put(ConfigKey.HEALTH_TOKEN_FILE, healthTokenFile);
+    put(ConfigKey.OFC_BASE_URL, ofc);
+    put(ConfigKey.OFC_TOKEN_FILE, ofcTokenFile);
+    put(ConfigKey.OFC_CA_FILE, ofcCaFile);
+    put(ConfigKey.OFC_RETRY_FOR, ofcRetryFor);
+    put(ConfigKey.OFC_PARALLELISM, ofcParallelism);
     return CliSupport.loadConfig(spec, options);
   }
 
