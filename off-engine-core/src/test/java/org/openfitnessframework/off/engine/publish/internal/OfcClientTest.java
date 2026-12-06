@@ -2,6 +2,9 @@ package org.openfitnessframework.off.engine.publish.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
@@ -9,6 +12,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -64,6 +68,40 @@ class OfcClientTest {
     assertThat(new OfcClient.Answer(201, null, null, null, null).ok()).isTrue();
     assertThat(new OfcClient.Answer(404, null, null, null, null).ok()).isFalse();
     assertThat(OfcClient.Answer.failed(OfcClient.Failure.TIMEOUT).ok()).isFalse();
+  }
+
+  @Test
+  void redirectsAreNotFollowed() throws Exception {
+    AtomicInteger elsewhere = new AtomicInteger();
+    HttpServer server =
+        HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    server.createContext(
+        "/v1/publisher",
+        exchange -> {
+          exchange.getResponseHeaders().set("Location", "/elsewhere");
+          exchange.sendResponseHeaders(302, -1);
+          exchange.close();
+        });
+    server.createContext(
+        "/elsewhere",
+        exchange -> {
+          elsewhere.incrementAndGet();
+          exchange.sendResponseHeaders(200, -1);
+          exchange.close();
+        });
+    server.start();
+    try (OfcClient client =
+        new OfcClient(
+            URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/"),
+            List.of(),
+            Clock.systemUTC())) {
+      OfcClient.Answer answer = client.publisher("t", Duration.ofSeconds(5));
+      assertThat(answer.status()).isEqualTo(302);
+      assertThat(answer.ok()).isFalse();
+      assertThat(elsewhere.get()).isZero();
+    } finally {
+      server.stop(0);
+    }
   }
 
   private static OfcClient.Answer answer(JsonMapper json, String body) {
