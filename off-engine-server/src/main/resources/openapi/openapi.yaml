@@ -640,7 +640,7 @@ components:
         failed:
           type: integer
           minimum: 0
-          description: Only for `ofc`: the publications that failed since the service started.
+          description: Only for `ofc`, the publications that failed since the service started.
       oneOf:
         - required: [latencyMs]
         - required: [error]
@@ -744,7 +744,7 @@ components:
         url:
           type: string
           format: uri
-          description: Only when `published`: the absolute URL of the report at the OFC.
+          description: Only when `published`, the absolute URL of the report at the OFC.
         code:
           type: string
           pattern: "^[A-Z][A-Z0-9_]*$"
