@@ -1,0 +1,74 @@
+# Runner container test (PROJ-14 AC-21, ContainerRunnerE2EIT): an `ofe` and a `runner` container of
+# the built image (IMAGE) with the users, permissions and mounts of deploy/compose.test.yml, plus
+# what a job needs: a hostile external check, an artifact directory with the profile, the test CA
+# of the test's HTTPS data server and, for the runner only, the id of another job (hint).
+# The test sets IMAGE, OFE_PORT and WORK (a directory it prepared) and starts it as its own project.
+services:
+  runner:
+    image: ${IMAGE}
+    command: ["ofe", "runner"]
+    user: "10002:10001"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    pids_limit: 256
+    tmpfs:
+      - /tmp:size=64m
+    environment:
+      OFE_JOB_DIR: /var/lib/ofe/jobs
+      OFE_EXTERNAL_CHECKS_DIR: /checks
+      OFE_CHECKS_DISABLE: https://open-fitness-framework.org/ofe/checks/attribute-completeness
+      OFE_ARTIFACT_DIRS: /artifacts
+    volumes:
+      - jobs:/var/lib/ofe/jobs
+      - ${WORK}/checks:/checks:ro
+      - ${WORK}/artifacts:/artifacts:ro
+      - ${WORK}/hint:/hint:ro
+    healthcheck:
+      test: ["CMD", "ofe", "runner", "--probe"]
+      interval: 2s
+      timeout: 15s
+      retries: 60
+      start_period: 5s
+
+  ofe:
+    image: ${IMAGE}
+    command:
+      - sh
+      - -c
+      - ofe keys generate --issuer "$$OFE_ISSUER" --out "$$OFE_SIGNING_KEY_FILE" && exec ofe serve
+    # Host network: the test's data server listens on 127.0.0.1 only; the OFE binds 127.0.0.1 too.
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:size=64m
+    environment:
+      PORT: ${OFE_PORT}
+      OFE_BIND: 127.0.0.1
+      OFE_DATA_DIR: /var/lib/ofe/data
+      OFE_JOB_DIR: /var/lib/ofe/jobs
+      OFE_ISSUER: https://ofe.test.example/issuer
+      OFE_SIGNING_KEY_FILE: /tmp/signing-key.jwk
+      OFE_CHECKS_RUNNER: remote
+      OFE_EXTERNAL_CHECKS_DIR: /checks
+      OFE_CHECKS_DISABLE: https://open-fitness-framework.org/ofe/checks/attribute-completeness
+      OFE_ARTIFACT_DIRS: /artifacts
+      OFE_DOWNLOAD_ALLOWLIST: localhost
+      OFE_DOWNLOAD_CA_FILE: /tls/ca.pem
+    volumes:
+      - data:/var/lib/ofe/data
+      - jobs:/var/lib/ofe/jobs
+      - ${WORK}/checks:/checks:ro
+      - ${WORK}/artifacts:/artifacts:ro
+      - ${WORK}/tls:/tls:ro
+    depends_on:
+      runner:
+        condition: service_healthy
+
+volumes:
+  data:
+  jobs:
