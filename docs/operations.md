@@ -20,7 +20,7 @@ The test environment runs two services from the same image: `ofe` (`ofe serve`, 
 - no secrets and no secret mounts; only the check settings (plug-in and external-checks directories, `checksDisable`, check configuration, artifact directories, check limits). Any other `OFE_…` setting makes `ofe runner` exit with `RUNNER_CONFIG_NOT_ALLOWED` (exit code 2);
 - mounts: the job volume (read-write), the plug-in, external-checks and artifact directories and the check configuration file read-only, with the same content as in the `ofe` service. A different content gives a `hello` mismatch (`RUNNER_MISMATCH` in the OFE's log, `/readyz` 503 until both match);
 - the process limit of external checks (`OFE_EXTERNAL_CHECK_MAX_PROCESSES`, default 64) is the kernel's per-user limit and counts every thread of `ofe-runner`, the runner JVM's included; raise it for checks that start subprocesses;
-- health check `ofe runner --probe` (exit 0 when the runner process is alive and has loaded its registry; it uses neither network nor the socket).
+- health check `ofe runner --probe` (exit 0 when the runner process is alive and has loaded its registry; it uses neither network nor the socket). The `ofe` service's container health check requests `/livez` (with the image's Python 3; the image has no curl).
 
 **Job volume layout and permissions.** The volume root (`/var/lib/ofe/jobs`) belongs to `ofe:ofe` with mode `0710`; `run/` belongs to `ofe-runner:ofe` (`0750`) and holds the socket `run/runner.sock`, mode `0060` (only the group `ofe` may connect; the runner itself accepts only the job volume's owner as its peer). Every job directory `<jobId>/` belongs to `ofe` and is `0700` while downloading, `0750` while its checks run; the snapshot `in/` is read-only (`0555` directories, `0444` files), check outputs go to `out/<recordId>/` (`0770`). The OFE deletes every job directory at the end of the job and leftovers at startup (except `run/`). A fresh named volume takes these modes from the image; a host directory must be prepared the same way.
 
@@ -57,7 +57,7 @@ No environment runs on the factory server, so no capacity calculation is needed.
 | directory (read-only) | `ofe-artifacts` | optional artifact directories with the fitness profiles orders may name and the artifacts checks read through their context, such as the pinned schemas of schema conformity (PROJ-6 AC-24, PROJ-9), index (`artifacts.json`) or content-addressed (`sha-256/<hex>`); `artifactDirectories` / `OFE_ARTIFACT_DIRS` (PROJ-7); the runner (PROJ-14) mounts them read-only as well | no: provided by the deployment from its own source; profiles are checked by digest on every order |
 | file (read-only) | `ofe-check-configuration` | optional check configuration `{"id": <uri>, "checks": {…}}`, pinned at startup and named in every report as `assessment.configuration`; `checkConfiguration` / `OFE_CHECK_CONFIGURATION_FILE` (PROJ-7) | yes, in the deployment's configuration source: reports name it by id and digest, so the exact bytes must stay available for as long as reports refer to it; a changed file is a new configuration (new digest, ideally a new id) |
 | memory | – | job queue, running jobs and finished jobs (24 h, `OFE_JOB_RETENTION`), each with its owner (the token's `sub`) | no: lost on restart, clients resubmit; reports of succeeded jobs stay in `reports/` |
-| memory | – | cached gateway JWKS (PROJ-3, PROJ-13) and a short cache of health results (a few seconds) | no: rebuilt after a restart |
+| memory | – | cached gateway JWKS (PROJ-3, PROJ-13) and a short cache of health results (2 s) | no: rebuilt after a restart |
 
 - **Evidence publishing (PROJ-8):** evidence is off unless `evidenceBaseUrl` (`OFE_EVIDENCE_BASE_URL`) is set; it must be the HTTPS location where the files of `evidence/` (or the CLI's `--evidence-dir`) are published, ending with `/`. Size limits (`maxReportBytes` 1 MiB, `maxDetailsBytes` 64 KiB, `maxEvidenceFileBytes` 16 MiB, `maxEvidenceBytesPerReport` 256 MiB, environment `OFE_MAX_…`) bound how much one report can add to the data volume.
 - **Retention:**
@@ -73,15 +73,22 @@ No environment runs on the factory server, so no capacity calculation is needed.
 
 ## 4. Health
 
-Endpoints: `/livez`, `/readyz`, `/health` (only with `Authorization: Bearer <health token>`, read from `HEALTH_TOKEN_FILE`, never from an environment variable). Built by PROJ-3; PROJ-2 provides a minimal `/livez` and `/readyz` for CI.
+Endpoints (PROJ-3; described in `openapi.yaml`):
+- `/livez`: 200 while the process serves requests; checks no component.
+- `/readyz`: 200 when every critical component below is up, otherwise 503; the body is only `{"status":"ok"}` or `{"status":"unavailable"}`.
+- `/health`: only with `Authorization: Bearer <health token>`, otherwise 401 without details. JSON with `status` (`up`, `degraded` when only non-critical components are down, `down` with HTTP 503 when a critical one is), `version` and `commit` (the image's `APP_VERSION` and `GIT_COMMIT`), `checksRunner` (`remote` or `local`) and `checks`: one entry per configured component with `status`, `critical` and `latencyMs` (up) or a short fixed `error` (down, e.g. `timeout`, `not connected`, `kid not in JWKS`).
+- Every component counts as down with `error: "timeout"` after 3 s, so both endpoints answer within about 3 s. Results are reused for 2 s and concurrent requests share one running check, so `/readyz` polling and `/health` never multiply the checks.
+- A component changing between up and down is logged (`health.down`, `health.up`) with its name and fixed error text.
+
+**Health token.** Read once at startup from the file named by `HEALTH_TOKEN_FILE` (configuration file: `health.tokenFile`, option `--health-token-file`), surrounding whitespace removed, compared in constant time. The file follows the signing key's rules (PROJ-5): readable by group or others on POSIX → `serve` does not start (`KEY_FILE_PERMISSIONS`); symbolic links (secret mounts) are followed. A set `HEALTH_TOKEN` environment variable stops `serve` with `HEALTH_TOKEN_IN_ENVIRONMENT`. No file configured, or an empty file (warning at startup) → `/health` always answers 401 and the OFE still starts. A changed token needs a restart. In the test environment the token is the recognizable test value `test-health-token` from the Compose secret `deploy/test-health-token`, copied to the container's tmpfs with mode `0600` at start (a bind-mounted secret keeps the checkout's mode, which is readable by others).
 
 | Component | Critical | What is checked |
 |---|---|---|
 | `signing-key` | yes | the configured signing key can be loaded and its `kid` is in the published JWKS |
 | `storage` | yes | the data directory and the job directory are writable |
-| `runner` | yes | only with `checks.runner=remote` (the default of `serve`): the OFE is connected to the runner over its Unix socket, the runner answered the last ping (every 5 s), and its `hello` (runner protocol, registry digest, check-configuration digest) matches the OFE's |
-| `gateway-jwks` | no | only with a gateway configured: the gateway's JWKS can be fetched, or a cached copy is younger than its max age |
-| `ofc` | no | only with publishing configured: the OFC publish endpoint is reachable (jobs still finish, publishing is retried) |
+| `runner` | yes | only with `checks.runner=remote` (the default of `serve`): the OFE is connected to the runner over its Unix socket, its last `hello` (runner protocol, registry digest, check-configuration digest) matches the OFE's, and a `ping` sent for the check is answered (besides the background ping every 5 s) |
+| `gateway-jwks` | no | only with a gateway configured: the cached copy of the gateway's JWKS is younger than 5 min (PROJ-13), or a refresh made for the check succeeds (at most one attempt per 10 s). Never critical, even without a cached copy: an unreachable gateway only blocks the job API, tokens keep working with a cached copy |
+| `ofc` | no | only with publishing configured: the OFC publish endpoint is reachable (jobs still finish, publishing is retried). Not built yet: added with PROJ-17 |
 
 Components that are not configured are not listed in `/health`. `/readyz` fails only on `signing-key`, `storage` and `runner`. The runner has no network; the OFE learns its state over the Unix socket, and the runner container's own health check is `ofe runner --probe` (details in PROJ-14).
 
@@ -164,7 +171,8 @@ The image is pushed to GHCR with the workflow's `GITHUB_TOKEN`. Test keys and te
 | Authentication | no login in the app; gateway-signed JWT | auth, OIDC and roles live in a shared gateway of the combined deployment | 2026-12-05 |
 | Secrets | no Infisical project; secret names only, values provided by the combined deployment | nothing runs here; the OFE reads mounted files and environment variables and never talks to a secret store | 2026-12-05 |
 | Observability and watchdog | `observability.enabled: false`, `watchdog.provider: none` | no host and no environment here; the application side (JSON logs, `/metrics`) is PROJ-15, collection and heartbeats belong to the combined deployment | 2026-12-05 |
-| `/health` components | only configured components appear in `/health`, although `health.components` lists all five | `runner`, `gateway-jwks` and `ofc` exist only in some configurations; listing them as down when they are not used would be wrong | 2026-12-05 |
+| `/health` components | only configured components appear in `/health`, although `health.components` lists all five | `runner`, `gateway-jwks` and `ofc` exist only in some configurations; listing them as down when they are not used would be wrong. `ofc` is not built until PROJ-17 and therefore never listed yet | 2026-12-05 |
+| Health token variable | the token is read from the file named by `HEALTH_TOKEN_FILE`; the convention's `HEALTH_TOKEN` variable is refused at startup (`HEALTH_TOKEN_IN_ENVIRONMENT`) | environment variables leak through `docker inspect`, `/proc` and child processes; the token is handled like the signing key (PROJ-5). The combined deployment provides the token as a secret file (mode `0600`) and sets `HEALTH_TOKEN_FILE`; the test environment uses a Compose secret with `test-health-token` (PROJ-3) | 2026-12-06 |
 
 ## 10. Runbooks
 
