@@ -1,0 +1,536 @@
+package org.openfitnessframework.off.engine.runner;
+
+import java.io.IOException;
+import java.net.StandardProtocolFamily;
+import java.net.UnixDomainSocketAddress;
+import java.nio.channels.SocketChannel;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
+import org.openfitnessframework.off.core.Validation;
+import org.openfitnessframework.off.core.canon.Jcs;
+import org.openfitnessframework.off.core.json.JsonObject;
+import org.openfitnessframework.off.engine.AssessmentFailedException;
+import org.openfitnessframework.off.engine.OfeCode;
+import org.openfitnessframework.off.engine.execution.CheckRunner;
+import org.openfitnessframework.off.engine.execution.CheckSnapshot;
+import org.openfitnessframework.off.engine.execution.CheckStatement;
+import org.openfitnessframework.off.engine.execution.CheckTask;
+import org.openfitnessframework.off.engine.execution.ExecutionSettings;
+import org.openfitnessframework.off.engine.runner.internal.MessageChannel;
+import org.openfitnessframework.off.engine.runner.internal.Responses;
+import org.openfitnessframework.off.engine.runner.internal.RunnerMessages;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * The OFE's end of the runner protocol (PROJ-14): a {@link CheckRunner} that hands each job to the
+ * check runner.
+ *
+ * <p>A background thread keeps one connection to {@code run/runner.sock}: it connects, sends {@code
+ * hello}, and marks the runner ready only if the runner's {@code hello} names the same protocol,
+ * registry digest and check-configuration digest; otherwise it logs {@code RUNNER_MISMATCH} and
+ * tries again later. An idle or busy connection is pinged every {@link #PING_INTERVAL}; when the
+ * connection drops or stops answering, the runner is not ready until a new connection matches
+ * (AC-17).
+ *
+ * <p>{@link #run} sends one job at a time (AC-18): a job waits for a ready runner at most {@code
+ * wait} ({@code RUNNER_UNAVAILABLE}, AC-13); time spent behind another job does not count. Just
+ * before its {@code run} is sent the job directory is opened to the runner ({@link
+ * JobVolume#openToRunner}). A lost connection, a malformed message, or no {@code result} by the
+ * job's deadline plus {@link RunnerProtocol#RESULT_GRACE} fail the job with {@code RUNNER_FAILED}
+ * (AC-14, AC-16, EC-5); in the last case the connection is closed, which tells the runner to drop
+ * the job, and a late result is never used. Every raw result is returned unjudged: the executor
+ * validates it like the result of a local check (AC-8).
+ */
+public final class RemoteChecks implements CheckRunner, AutoCloseable {
+
+  private static final Logger LOG = LoggerFactory.getLogger(RemoteChecks.class);
+
+  /** How often the connection is pinged. */
+  public static final Duration PING_INTERVAL = Duration.ofSeconds(5);
+
+  /** A connection that sent nothing for this long is dead. */
+  public static final Duration SILENCE_LIMIT = Duration.ofSeconds(15);
+
+  /** How long the runner may take to answer {@code hello}. */
+  public static final Duration HELLO_TIMEOUT = Duration.ofSeconds(10);
+
+  /** The pause between connection attempts. */
+  public static final Duration RETRY_INTERVAL = Duration.ofSeconds(1);
+
+  /** The pause after a mismatching {@code hello}. */
+  public static final Duration MISMATCH_RETRY_INTERVAL = Duration.ofSeconds(5);
+
+  private static final Pattern JOB_ID =
+      Pattern.compile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+
+  private final Path jobVolume;
+  private final Path socket;
+  private final RunnerHello hello;
+  private final ExecutionSettings settings;
+  private final Duration wait;
+  private final Clock clock;
+  private final ReentrantLock state = new ReentrantLock();
+  private final Condition changed = state.newCondition();
+  private final ReentrantLock jobs = new ReentrantLock(true);
+  private final Thread linker;
+  private @Nullable Link ready;
+  private volatile boolean closed;
+
+  private RemoteChecks(
+      Path jobVolume, RunnerHello hello, ExecutionSettings settings, Duration wait, Clock clock) {
+    this.jobVolume = jobVolume.toAbsolutePath().normalize();
+    this.socket = RunnerProtocol.socket(this.jobVolume);
+    this.hello = hello;
+    this.settings = settings;
+    this.wait = wait;
+    this.clock = clock;
+    this.linker = Thread.ofVirtual().name("runner-link").unstarted(this::linkLoop);
+  }
+
+  /**
+   * Starts connecting to the runner in the background.
+   *
+   * @param jobVolume the job volume shared with the runner
+   * @param hello the OFE's hello (its registry and check configuration)
+   * @param settings the OFE's execution settings (for the job deadline)
+   * @param wait how long a job waits for a ready runner
+   * @param clock the clock
+   * @return the runner, not ready until the first matching {@code hello}
+   */
+  public static RemoteChecks start(
+      Path jobVolume, RunnerHello hello, ExecutionSettings settings, Duration wait, Clock clock) {
+    RemoteChecks checks =
+        new RemoteChecks(
+            Objects.requireNonNull(jobVolume, "jobVolume"),
+            Objects.requireNonNull(hello, "hello"),
+            Objects.requireNonNull(settings, "settings"),
+            Objects.requireNonNull(wait, "wait"),
+            Objects.requireNonNull(clock, "clock"));
+    checks.linker.start();
+    return checks;
+  }
+
+  /**
+   * Whether a runner with a matching {@code hello} is connected ({@code /readyz}).
+   *
+   * @return {@code true} if jobs can be handed over
+   */
+  public boolean isReady() {
+    state.lock();
+    try {
+      return ready != null;
+    } finally {
+      state.unlock();
+    }
+  }
+
+  /** {@code <work directory>/out/<recordId>}. */
+  @Override
+  public Path outputDirectory(Path workDirectory, int index, CheckStatement statement) {
+    return workDirectory.resolve(JobVolume.OUT).resolve(statement.recordId());
+  }
+
+  /**
+   * Hands one job to the runner and returns its raw outcomes.
+   *
+   * @param snapshot the snapshot, below {@code <work directory>/in}
+   * @param tasks the statements with a registered check
+   * @param workDirectory the job directory {@code <job volume>/<jobId>}
+   * @return one raw outcome per task
+   * @throws AssessmentFailedException with {@code RUNNER_UNAVAILABLE} or {@code RUNNER_FAILED}
+   */
+  @Override
+  public List<LaunchOutcome> run(
+      CheckSnapshot snapshot, List<CheckTask> tasks, Path workDirectory) {
+    Path job = workDirectory.toAbsolutePath().normalize();
+    String jobId = String.valueOf(job.getFileName());
+    if (!jobVolume.equals(job.getParent()) || !JOB_ID.matcher(jobId).matches()) {
+      throw new IllegalStateException(
+          "the work directory is not a job directory on the job volume");
+    }
+    RunnerMessages.Run run = message(snapshot, tasks, job, jobId);
+    Link link = acquire(clock.instant().plus(wait), jobId);
+    try {
+      return send(link, run, tasks);
+    } finally {
+      jobs.unlock();
+    }
+  }
+
+  private RunnerMessages.Run message(
+      CheckSnapshot snapshot, List<CheckTask> tasks, Path job, String jobId) {
+    Path root = snapshot.root().toAbsolutePath().normalize();
+    if (!root.startsWith(job.resolve(JobVolume.IN))) {
+      throw new IllegalStateException("the snapshot is not in the job directory");
+    }
+    List<RunnerMessages.RunStatement> statements = new ArrayList<>();
+    for (CheckTask task : tasks) {
+      CheckStatement s = task.statement();
+      statements.add(
+          new RunnerMessages.RunStatement(
+              s.recordId(),
+              s.definition(),
+              s.parameters(),
+              s.configuration(),
+              relative(task.outputDirectory())));
+    }
+    int rounds = (tasks.size() + settings.parallelism() - 1) / settings.parallelism();
+    Instant deadline = clock.instant().plus(settings.timeout().multipliedBy(Math.max(1, rounds)));
+    return new RunnerMessages.Run(jobId, deadline, relative(root), snapshot.files(), statements);
+  }
+
+  private String relative(Path path) {
+    return jobVolume.relativize(path.toAbsolutePath().normalize()).toString().replace('\\', '/');
+  }
+
+  /** Waits for a ready runner and the job lock; returns holding the job lock. */
+  private Link acquire(Instant until, String jobId) {
+    while (true) {
+      state.lock();
+      try {
+        while (ready == null) {
+          Duration left = Duration.between(clock.instant(), until);
+          if (closed || left.isNegative() || left.isZero()) {
+            LOG.warn("runner.unavailable: jobId {}, code RUNNER_UNAVAILABLE", jobId);
+            throw new AssessmentFailedException(
+                OfeCode.RUNNER_UNAVAILABLE,
+                "no ready check runner within " + wait + "; nothing was signed");
+          }
+          try {
+            changed.awaitNanos(Math.min(left.toNanos(), RETRY_INTERVAL.toNanos()));
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted while waiting for the check runner", e);
+          }
+        }
+      } finally {
+        state.unlock();
+      }
+      try {
+        jobs.lockInterruptibly();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new IllegalStateException("interrupted while waiting for the check runner", e);
+      }
+      state.lock();
+      try {
+        if (ready != null) {
+          return ready;
+        }
+      } finally {
+        state.unlock();
+      }
+      jobs.unlock();
+    }
+  }
+
+  private List<LaunchOutcome> send(Link link, RunnerMessages.Run run, List<CheckTask> tasks) {
+    String jobId = run.jobId();
+    JobVolume.openToRunner(jobVolume.resolve(jobId));
+    CompletableFuture<RunnerMessages.Result> pending = link.expect(jobId);
+    try {
+      link.channel.send(RunnerMessages.run(run));
+    } catch (IOException e) {
+      link.close();
+      throw failed(jobId, "the job could not be sent (" + e.getClass().getSimpleName() + ")");
+    }
+    LOG.info("runner.job_sent: jobId {}, {} statement(s)", jobId, tasks.size());
+    Duration left =
+        Duration.between(clock.instant(), run.deadline().plus(RunnerProtocol.RESULT_GRACE));
+    RunnerMessages.Result result;
+    try {
+      result = pending.get(Math.max(1, left.toNanos()), TimeUnit.NANOSECONDS);
+    } catch (TimeoutException e) {
+      link.close(); // tells the runner to drop the job; a late result is never read
+      throw failed(jobId, "no result by the job's deadline plus 30 s");
+    } catch (ExecutionException e) {
+      throw failed(jobId, "the connection to the check runner was lost");
+    } catch (InterruptedException e) {
+      link.close(); // the job is cancelled: the runner drops it
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("interrupted while the check runner ran the job", e);
+    } finally {
+      link.expectNothing();
+    }
+    LOG.info("runner.job_result: jobId {}", jobId);
+    return outcomes(result, tasks);
+  }
+
+  private static AssessmentFailedException failed(String jobId, String why) {
+    LOG.warn("runner.failed: jobId {}, code RUNNER_FAILED, {}", jobId, why);
+    return new AssessmentFailedException(OfeCode.RUNNER_FAILED, why + "; nothing was signed");
+  }
+
+  /** Maps each task to its raw outcome; missing entries are {@code noResult} (AC-8). */
+  static List<LaunchOutcome> outcomes(RunnerMessages.Result result, List<CheckTask> tasks) {
+    Map<String, RunnerMessages.ResultEntry> byId = new HashMap<>();
+    for (RunnerMessages.ResultEntry entry : result.statements()) {
+      byId.putIfAbsent(entry.id(), entry);
+    }
+    List<LaunchOutcome> outcomes = new ArrayList<>();
+    for (CheckTask task : tasks) {
+      RunnerMessages.ResultEntry entry = byId.get(task.statement().recordId());
+      outcomes.add(entry == null ? new LaunchOutcome.OutputInvalid(List.of()) : outcome(entry));
+    }
+    return outcomes;
+  }
+
+  private static LaunchOutcome outcome(RunnerMessages.ResultEntry entry) {
+    if (entry.response() != null) {
+      Validation<byte[]> bytes = Jcs.write(entry.response());
+      return bytes.isValid()
+          ? Responses.read(bytes.value())
+          : new LaunchOutcome.OutputInvalid(List.of("INVALID_VALUE"));
+    }
+    return switch (Objects.requireNonNull(entry.status())) {
+      case RunnerProtocol.CRASHED -> new LaunchOutcome.Failed("runner: crashed");
+      case RunnerProtocol.TIMED_OUT -> new LaunchOutcome.TimedOut();
+      default -> new LaunchOutcome.OutputInvalid(List.of());
+    };
+  }
+
+  // ---------------------------------------------------------------------------------- connection
+
+  private void linkLoop() {
+    while (!closed) {
+      SocketChannel connection;
+      try {
+        connection = SocketChannel.open(StandardProtocolFamily.UNIX);
+        try {
+          connection.connect(UnixDomainSocketAddress.of(socket));
+        } catch (IOException e) {
+          connection.close();
+          throw e;
+        }
+      } catch (IOException e) {
+        pause(RETRY_INTERVAL);
+        continue;
+      }
+      Link link = new Link(new MessageChannel(connection));
+      try {
+        serve(link);
+      } finally {
+        link.close();
+        setReady(null);
+      }
+    }
+  }
+
+  private void serve(Link link) {
+    link.startReading();
+    RunnerHello theirs;
+    try {
+      link.channel.send(RunnerMessages.hello(hello));
+      theirs = link.hello.get(HELLO_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+    } catch (IOException | ExecutionException | TimeoutException e) {
+      LOG.info("runner.not_connected: no hello from the check runner");
+      pause(RETRY_INTERVAL);
+      return;
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return;
+    }
+    if (!theirs.equals(hello)) {
+      LOG.warn(
+          "runner.mismatch: code RUNNER_MISMATCH, the check runner differs (protocol {}, registry"
+              + " {}, check configuration {}); no job is sent",
+          theirs.protocol().equals(hello.protocol()) ? "equal" : theirs.protocol(),
+          theirs.registryDigest().equals(hello.registryDigest())
+              ? "equal"
+              : theirs.registryDigest(),
+          theirs.checkConfigurationDigest().equals(hello.checkConfigurationDigest())
+              ? "equal"
+              : theirs.checkConfigurationDigest());
+      link.close();
+      pause(MISMATCH_RETRY_INTERVAL);
+      return;
+    }
+    LOG.info("runner.ready: hello matches (registry {})", hello.registryDigest());
+    setReady(link);
+    while (!closed && link.isOpen()) {
+      pause(PING_INTERVAL);
+      if (Duration.ofNanos(System.nanoTime() - link.lastHeard).compareTo(SILENCE_LIMIT) > 0) {
+        LOG.warn("runner.silent: the check runner stopped answering");
+        return;
+      }
+      try {
+        link.channel.send(RunnerMessages.ping());
+      } catch (IOException e) {
+        return;
+      }
+    }
+    LOG.warn("runner.disconnected");
+  }
+
+  private void setReady(@Nullable Link link) {
+    state.lock();
+    try {
+      ready = link;
+      changed.signalAll();
+    } finally {
+      state.unlock();
+    }
+  }
+
+  private void pause(Duration duration) {
+    try {
+      Thread.sleep(duration);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      closed = true;
+    }
+  }
+
+  /** Stops connecting and closes the connection; waiting and running jobs fail. */
+  @Override
+  public void close() {
+    closed = true;
+    state.lock();
+    try {
+      Link link = ready;
+      if (link != null) {
+        link.close();
+      }
+      changed.signalAll();
+    } finally {
+      state.unlock();
+    }
+    linker.interrupt();
+    try {
+      linker.join(Duration.ofSeconds(5));
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  /** One connection and its reader. */
+  private static final class Link {
+
+    final MessageChannel channel;
+    final CompletableFuture<RunnerHello> hello = new CompletableFuture<>();
+    volatile long lastHeard = System.nanoTime();
+    private final ReentrantLock lock = new ReentrantLock();
+    private @Nullable String expectedJob;
+    private @Nullable CompletableFuture<RunnerMessages.Result> pending;
+    private volatile boolean open = true;
+
+    Link(MessageChannel channel) {
+      this.channel = channel;
+    }
+
+    boolean isOpen() {
+      return open;
+    }
+
+    void startReading() {
+      Thread.ofVirtual().name("runner-reader").start(this::read);
+    }
+
+    CompletableFuture<RunnerMessages.Result> expect(String jobId) {
+      lock.lock();
+      try {
+        CompletableFuture<RunnerMessages.Result> future = new CompletableFuture<>();
+        if (!open) {
+          future.completeExceptionally(new IOException("closed"));
+        }
+        expectedJob = jobId;
+        pending = future;
+        return future;
+      } finally {
+        lock.unlock();
+      }
+    }
+
+    void expectNothing() {
+      lock.lock();
+      try {
+        expectedJob = null;
+        pending = null;
+      } finally {
+        lock.unlock();
+      }
+    }
+
+    private void read() {
+      try {
+        while (true) {
+          JsonObject message = channel.read();
+          lastHeard = System.nanoTime();
+          switch (RunnerMessages.type(message)) {
+            case RunnerProtocol.HELLO -> {
+              if (!hello.complete(RunnerMessages.readHello(message))) {
+                throw new MessageChannel.ProtocolException("a second hello");
+              }
+            }
+            case RunnerProtocol.PING -> RunnerMessages.readPing(message);
+            case RunnerProtocol.RESULT -> deliver(RunnerMessages.readResult(message));
+            default -> throw new MessageChannel.ProtocolException("unexpected message type");
+          }
+        }
+      } catch (MessageChannel.ProtocolException e) {
+        LOG.warn("runner.protocol_error: {}", e.getMessage());
+        fail(e);
+      } catch (IOException e) {
+        fail(e);
+      }
+    }
+
+    private void deliver(RunnerMessages.Result result) {
+      lock.lock();
+      try {
+        CompletableFuture<RunnerMessages.Result> future = pending;
+        if (future != null && result.jobId().equals(expectedJob)) {
+          future.complete(result);
+        } else {
+          LOG.warn("runner.result_ignored: jobId {} is not the job in progress", result.jobId());
+        }
+      } finally {
+        lock.unlock();
+      }
+    }
+
+    private void fail(IOException cause) {
+      close();
+      hello.completeExceptionally(cause);
+      lock.lock();
+      try {
+        CompletableFuture<RunnerMessages.Result> future = pending;
+        if (future != null) {
+          future.completeExceptionally(cause);
+        }
+      } finally {
+        lock.unlock();
+      }
+    }
+
+    void close() {
+      open = false;
+      channel.close();
+      lock.lock();
+      try {
+        CompletableFuture<RunnerMessages.Result> future = pending;
+        if (future != null) {
+          future.completeExceptionally(new IOException("closed"));
+        }
+      } finally {
+        lock.unlock();
+      }
+    }
+  }
+}

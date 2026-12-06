@@ -49,7 +49,8 @@ class OfeServerTest {
         workers,
         perSubject,
         Duration.ofHours(24),
-        Duration.ofSeconds(5));
+        Duration.ofSeconds(5),
+        ServiceSettings.DEFAULT_RUNNER_WAIT);
   }
 
   private OfeServer start() {
@@ -439,7 +440,8 @@ class OfeServerTest {
                 1,
                 10,
                 Duration.ofHours(1),
-                Duration.ZERO));
+                Duration.ZERO,
+                ServiceSettings.DEFAULT_RUNNER_WAIT));
     CountDownLatch running = fixture.hold();
     String first = ServerFixture.json(fixture.post(fixture.order())).path("id").asString();
     assertThat(running.await(30, TimeUnit.SECONDS)).isTrue();

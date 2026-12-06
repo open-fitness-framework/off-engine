@@ -21,6 +21,9 @@ import org.openfitnessframework.off.engine.registry.CheckRegistry;
 import org.openfitnessframework.off.engine.report.ArtifactDirectories;
 import org.openfitnessframework.off.engine.report.AssessmentSetup;
 import org.openfitnessframework.off.engine.report.CheckConfiguration;
+import org.openfitnessframework.off.engine.runner.RemoteChecks;
+import org.openfitnessframework.off.engine.runner.RunnerHello;
+import org.openfitnessframework.off.engine.runner.RunnerProtocol;
 import org.openfitnessframework.off.engine.server.OfeServer;
 import org.openfitnessframework.off.engine.server.ServerConfig;
 import org.openfitnessframework.off.engine.server.ServicePaths;
@@ -40,16 +43,19 @@ import picocli.CommandLine.Spec;
  * <p>Configuration: {@code PORT} (default 8080), {@code OFE_DATA_DIR}, {@code OFE_JOB_DIR}, the
  * issuer configuration with a signing key (required: the service signs reports and publishes the
  * JWKS), the check settings and the service settings (gateway, {@code publicBaseUrl}, {@code
- * checks.runner}, bind address, job limits). Everything is validated, the signing key loaded and
- * its test signature verified, and the check registry loaded before the service starts; any problem
- * ends {@code serve} with exit code 2. {@code SIGTERM} stops it gracefully.
+ * checks.runner}, {@code runnerWait}, bind address, job limits). With {@code checks.runner=remote}
+ * (the default) every check runs in the check runner ({@code ofe runner}, PROJ-14). Everything is
+ * validated, the signing key loaded and its test signature verified, and the check registry loaded
+ * before the service starts; any problem ends {@code serve} with exit code 2. {@code SIGTERM} stops
+ * it gracefully.
  */
 @Command(
     name = "serve",
     description = {
       "Run the HTTP service (job API, JWKS, evidence) on $PORT (default 8080).",
-      "Needs the issuer configuration with a signing key and checks.runner=local (until the"
-          + " check runner exists). Without a gateway it binds to 127.0.0.1 only.",
+      "Needs the issuer configuration with a signing key. Checks run in the check runner"
+          + " (ofe runner, checks.runner=remote, the default) or, as an explicit opt-in, in this"
+          + " process (checks.runner=local). Without a gateway it binds to 127.0.0.1 only.",
       "Environment: PORT, OFE_DATA_DIR, OFE_JOB_DIR and the OFE_… configuration."
     })
 final class ServeCommand implements Callable<Integer> {
@@ -126,9 +132,17 @@ final class ServeCommand implements Callable<Integer> {
       names = "--checks-runner",
       paramLabel = "<mode>",
       description =
-          "Where checks run: remote (default, not available yet) or local (in this process)"
-              + " (file: checksRunner, OFE_CHECKS_RUNNER).")
+          "Where checks run: remote (the check runner on run/runner.sock in the job directory, the"
+              + " default) or local (in this process) (file: checksRunner, OFE_CHECKS_RUNNER).")
   @Nullable String checksRunner;
+
+  @Option(
+      names = "--runner-wait",
+      paramLabel = "<duration>",
+      description =
+          "How long a job waits for a ready check runner, default PT5M (file: runnerWait,"
+              + " OFE_RUNNER_WAIT).")
+  @Nullable String runnerWait;
 
   @Option(
       names = "--job-queue-size",
@@ -222,15 +236,30 @@ final class ServeCommand implements Callable<Integer> {
         CliSupport.orFail(
             ServicePaths.from(settings.publicBaseUrl(), issuer.issuer(), evidenceBaseUrl));
     logDecisions(settings, issuer, evidenceBaseUrl, paths);
+    RemoteChecks runner = null;
+    OffEngine engine;
+    if (settings.checksRunner().equals(ServiceSettings.RUNNER_REMOTE)) {
+      runner =
+          RemoteChecks.start(
+              config.jobDirectory(),
+              RunnerHello.of(registry, setup.checkConfiguration()),
+              setup.execution(),
+              settings.runnerWait(),
+              root.clock());
+      engine = OffEngine.create(setup, runner);
+    } else {
+      engine = OffEngine.create(setup);
+    }
     return new Prepared(
         config,
         new ServiceSetup(
             settings,
-            OffEngine.create(setup),
+            engine,
             issuer.issuer(),
             new String(keys.jwksBytes(), StandardCharsets.UTF_8),
             paths,
-            root.clock()));
+            root.clock(),
+            runner));
   }
 
   private static void logDecisions(
@@ -238,10 +267,19 @@ final class ServeCommand implements Callable<Integer> {
       IssuerConfig issuer,
       @Nullable String evidenceBaseUrl,
       ServicePaths paths) {
-    LOG.warn(
-        "checks.local: checks.runner=local, so check code (plug-ins and external checks) runs in"
-            + " the service process; use the check runner (checks.runner=remote, PROJ-14) when"
-            + " it is available");
+    if (settings.checksRunner().equals(ServiceSettings.RUNNER_LOCAL)) {
+      LOG.warn(
+          "checks.local: checks.runner=local, so check code (plug-ins and external checks) runs in"
+              + " the service process; use the check runner (checks.runner=remote, ofe runner)"
+              + " in production");
+    } else {
+      LOG.info(
+          "checks.remote: checks run in the check runner on {}/{}; the service is ready once the"
+              + " runner's hello matches, and a job waits at most {} for it",
+          RunnerProtocol.SOCKET_DIRECTORY,
+          RunnerProtocol.SOCKET_FILE_NAME,
+          settings.runnerWait());
+    }
     if (settings.gateway() == null) {
       LOG.info(
           "service.loopback_only: no gateway is configured (gatewayIssuer, gatewayAudience,"
@@ -273,6 +311,7 @@ final class ServeCommand implements Callable<Integer> {
     put(ConfigKey.GATEWAY_ROLE_VALUE, gatewayRoleValue);
     put(ConfigKey.PUBLIC_BASE_URL, publicBaseUrl);
     put(ConfigKey.CHECKS_RUNNER, checksRunner);
+    put(ConfigKey.RUNNER_WAIT, runnerWait);
     put(ConfigKey.JOB_QUEUE_SIZE, jobQueueSize);
     put(ConfigKey.JOB_WORKERS, jobWorkers);
     put(ConfigKey.JOBS_PER_SUBJECT, jobsPerSubject);

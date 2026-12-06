@@ -101,7 +101,7 @@ class SnapshotDownloaderTest {
     assertThat(result.value())
         .extracting(Downloaded::path)
         .containsExactly(tasks.stream().map(FileTask::path).toArray(String[]::new));
-    assertThat(Files.readString(job.resolve("snapshot/dir/f5.txt"))).isEqualTo("file 5");
+    assertThat(Files.readString(job.resolve("in/dir/f5.txt"))).isEqualTo("file 5");
     assertThat(server.maxActive()).isBetween(2, 3);
   }
 
@@ -288,7 +288,7 @@ class SnapshotDownloaderTest {
     SnapshotDownloader.Session session = session(settings(1_000, 10_000, 4));
     assertThat(session.manifest(server.url("/m.json")).value()).isEqualTo(manifest);
     EngineValidation<Downloaded> content = session.content(server.url("/data/b.csv?v=1"));
-    assertThat(content.value().file()).isEqualTo(job.resolve("snapshot/b.csv"));
+    assertThat(content.value().file()).isEqualTo(job.resolve("in/b.csv"));
     assertThat(content.value().size()).isEqualTo(3);
     assertThat(content.value().digest()).isEqualTo(Digests.sha256("x,y".getBytes(UTF_8)));
     EngineValidation<byte[]> missing = session.manifest(server.url("/nope.json"));
@@ -323,7 +323,8 @@ class SnapshotDownloaderTest {
   @Test
   void unwritableTargetsAreFailures() throws Exception {
     server.ok("/ok", "ok".getBytes(UTF_8));
-    Files.writeString(job.resolve("snapshot"), "a file where the folder should be");
+    Files.writeString(
+        job.resolve(SnapshotDownloader.SNAPSHOT_FOLDER), "a file where the folder should be");
     SnapshotDownloader.Session session = session(settings(1_000, 10_000, 4));
     assertThat(codes(session.content(server.url("/ok")))).containsExactly("DOWNLOAD_FAILED@");
     assertThat(codes(session.files(List.of(new FileTask("a", server.url("/ok"), null)))))

@@ -6,11 +6,17 @@ services:
   runner:
     image: ${IMAGE}
     command: ["ofe", "runner"]
-    # Check code runs here: no network, no secrets, read-only root filesystem, no capabilities.
+    # Check code runs here (PROJ-14 AC-3): another user than ofe (ofe-runner, sharing the group ofe),
+    # no network, no secrets, read-only root filesystem, no capabilities, memory and CPU limits.
+    user: "10002:10001"
     network_mode: none
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 256
     tmpfs:
       - /tmp:size=64m
     environment:
@@ -18,10 +24,10 @@ services:
     volumes:
       - jobs:/var/lib/ofe/jobs
     healthcheck:
-      # Asks the runner over its Unix socket on the job volume (the runner has no network).
-      test: ["CMD", "ofe", "runner", "--ping"]
-      interval: 3s
-      timeout: 10s
+      # Alive with its registry loaded; uses neither network nor the socket (AC-19).
+      test: ["CMD", "ofe", "runner", "--probe"]
+      interval: 5s
+      timeout: 15s
       retries: 30
       start_period: 5s
 
@@ -51,8 +57,9 @@ services:
       OFE_GATEWAY_ISSUER: https://gateway.test.example
       OFE_GATEWAY_AUDIENCE: https://ofe.test.example/
       OFE_GATEWAY_JWKS_URL: https://gateway.test.example/.well-known/jwks.json
-      # Checks run in the service process until the runner exists (PROJ-14).
-      OFE_CHECKS_RUNNER: local
+      # Checks run in the runner (PROJ-14 AC-3, the default); /readyz is 200 only after the
+      # runner's hello matches.
+      OFE_CHECKS_RUNNER: remote
       # Recognizable test value; /health uses it from PROJ-3 on.
       HEALTH_TOKEN: test-health-token
     volumes:

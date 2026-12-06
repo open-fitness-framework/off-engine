@@ -36,6 +36,7 @@ import org.openfitnessframework.off.engine.binding.internal.SnapshotScanner;
 import org.openfitnessframework.off.engine.binding.internal.SnapshotScanner.LocalFile;
 import org.openfitnessframework.off.engine.binding.internal.SnapshotScanner.Problem;
 import org.openfitnessframework.off.engine.binding.internal.Utf8Order;
+import org.openfitnessframework.off.engine.execution.CheckRunner;
 import org.openfitnessframework.off.engine.order.Order;
 import org.openfitnessframework.off.engine.order.OrderFormat;
 import org.openfitnessframework.off.engine.report.AssessmentResult;
@@ -57,8 +58,8 @@ public final class OffEngine {
 
   private final @Nullable Assessor assessor;
 
-  private OffEngine(@Nullable AssessmentSetup setup) {
-    this.assessor = setup == null ? null : new Assessor(this, setup);
+  private OffEngine(@Nullable AssessmentSetup setup, @Nullable CheckRunner runner) {
+    this.assessor = setup == null ? null : new Assessor(this, setup, runner);
   }
 
   /**
@@ -67,7 +68,7 @@ public final class OffEngine {
    * @return the engine
    */
   public static OffEngine create() {
-    return new OffEngine(null);
+    return new OffEngine(null, null);
   }
 
   /**
@@ -78,7 +79,22 @@ public final class OffEngine {
    * @return the engine
    */
   public static OffEngine create(AssessmentSetup setup) {
-    return new OffEngine(Objects.requireNonNull(setup, "setup"));
+    return new OffEngine(Objects.requireNonNull(setup, "setup"), null);
+  }
+
+  /**
+   * Creates an engine that can also assess orders and runs every check through the given runner,
+   * e.g. the check runner of the HTTP service (PROJ-14). Every raw result the runner reports is
+   * judged exactly like the result of a check in this process.
+   *
+   * @param setup the registry, execution settings, issuer, signing key, check configuration,
+   *     artifact directories, clock, id generator and work directory
+   * @param runner where the checks run
+   * @return the engine
+   */
+  public static OffEngine create(AssessmentSetup setup, CheckRunner runner) {
+    return new OffEngine(
+        Objects.requireNonNull(setup, "setup"), Objects.requireNonNull(runner, "runner"));
   }
 
   /**
