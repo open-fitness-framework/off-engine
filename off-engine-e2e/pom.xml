@@ -166,6 +166,28 @@
             </configuration>
           </execution>
           <!--
+            The publishing end-to-end test (PROJ-17 AC-22) starts `ofe serve` and `ofe publish` from
+            the runnable JAR against a stand-in OFC the test itself provides; it needs no BASE_URL.
+          -->
+          <execution>
+            <id>publish</id>
+            <goals>
+              <goal>integration-test</goal>
+              <goal>verify</goal>
+            </goals>
+            <configuration>
+              <includes>
+                <include>**/PublishIT.java</include>
+              </includes>
+              <failIfNoTests>true</failIfNoTests>
+              <reportsDirectory>${project.build.directory}/failsafe-reports-publish</reportsDirectory>
+              <summaryFile>${project.build.directory}/failsafe-reports-publish/failsafe-summary.xml</summaryFile>
+              <systemPropertyVariables>
+                <ofe.jar>${project.basedir}/../off-engine-cli/target/ofe.jar</ofe.jar>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
+          <!--
             The log leak test (PROJ-15 AC-8) starts `ofe serve`, `ofe runner` and `ofe assess` from
             the runnable JAR and reads their logs; it needs no BASE_URL.
           -->
