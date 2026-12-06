@@ -9,8 +9,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.jspecify.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 
 /**
  * Runs the health components (PROJ-3) for {@code /readyz} (critical ones only) and {@code /health}
@@ -39,8 +38,6 @@ public final class HealthChecks {
 
   /** The error of a check that threw. */
   public static final String FAILED_ERROR = "check failed";
-
-  private static final Logger LOG = LoggerFactory.getLogger(HealthChecks.class);
 
   /** The overall status of {@code /health}. */
   public enum Status {
@@ -195,8 +192,7 @@ public final class HealthChecks {
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
       } catch (Exception e) {
-        LOG.warn(
-            "health.check_failed: component {} ({})", component.name(), e.getClass().getName());
+        OfeEvent.HEALTH_CHECK_FAILED.line().with("component", component.name()).exception(e).log();
       } finally {
         long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
         Result result =
@@ -228,14 +224,15 @@ public final class HealthChecks {
         reportedUp = result.up();
         if (result.up()) {
           if (before != null) {
-            LOG.info("health.up: component {} is up again", component.name());
+            OfeEvent.HEALTH_UP.line().with("component", component.name()).log();
           }
         } else {
-          LOG.warn(
-              "health.down: component {} is down ({}){}",
-              component.name(),
-              result.error(),
-              component.critical() ? ", /readyz answers 503" : ", not critical");
+          OfeEvent.HEALTH_DOWN
+              .line()
+              .with("component", component.name())
+              .with("error", String.valueOf(result.error()))
+              .with("critical", component.critical())
+              .log();
         }
       }
     }

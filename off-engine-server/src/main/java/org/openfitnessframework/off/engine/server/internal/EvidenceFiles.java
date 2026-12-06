@@ -18,9 +18,8 @@ import org.openfitnessframework.off.core.json.JsonObject;
 import org.openfitnessframework.off.core.json.JsonString;
 import org.openfitnessframework.off.core.json.JsonValue;
 import org.openfitnessframework.off.core.json.OffJson;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 import org.openfitnessframework.off.engine.evidence.EvidenceStore;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Serves the evidence files of the store (PROJ-13 AC-18, PROJ-8): {@code <evidence
@@ -33,7 +32,6 @@ public final class EvidenceFiles {
   /** The cache header of evidence files: content-addressed, so they never change. */
   public static final String IMMUTABLE = "public, max-age=31536000, immutable";
 
-  private static final Logger LOG = LoggerFactory.getLogger(EvidenceFiles.class);
   private static final Pattern HEX = Pattern.compile("[0-9a-f]{64}");
 
   private final Path directory;
@@ -68,7 +66,7 @@ public final class EvidenceFiles {
     try {
       String mediaType = mediaType(Files.readAllBytes(sidecar));
       if (!sha256(file).equals(sha256)) {
-        LOG.error("evidence.corrupt: stored file sha-256 {} does not match its digest", sha256);
+        OfeEvent.EVIDENCE_CORRUPT.line().with("sha256", sha256).log();
         throw new ApiException(
             ServiceCode.EVIDENCE_STORE_CORRUPT, "the stored evidence file is damaged");
       }

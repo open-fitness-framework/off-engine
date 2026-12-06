@@ -19,12 +19,11 @@ import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.engine.EngineValidation;
 import org.openfitnessframework.off.engine.EngineViolation;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 import org.openfitnessframework.off.engine.order.ManifestLocation;
 import org.openfitnessframework.off.engine.order.Order;
 import org.openfitnessframework.off.engine.order.SnapshotLocation;
 import org.openfitnessframework.off.engine.server.ServicePaths;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -53,7 +52,7 @@ public final class ServiceRoutes {
   /** Media type of problems. */
   public static final String PROBLEM_JSON = "application/problem+json";
 
-  private static final Logger LOG = LoggerFactory.getLogger(ServiceRoutes.class);
+  private static final String FORWARDED_FOR = "X-Forwarded-For";
   private static final String JSON = "application/json";
   private static final String NO_STORE = "no-store";
   private static final Pattern UUID_V4 =
@@ -67,10 +66,13 @@ public final class ServiceRoutes {
      * Authenticates a request.
      *
      * @param authorization the {@code Authorization} header, or {@code null}
+     * @param forwardedFor the {@code X-Forwarded-For} header, or {@code null} (logged with {@code
+     *     auth.rejected})
      * @return the caller
      * @throws ApiException {@code 401} or {@code 503}
      */
-    GatewayTokens.Caller authenticate(@Nullable String authorization);
+    GatewayTokens.Caller authenticate(
+        @Nullable String authorization, @Nullable String forwardedFor);
   }
 
   private final JobService jobs;
@@ -125,7 +127,11 @@ public final class ServiceRoutes {
   public void register(JavalinConfig cfg) {
     cfg.http.prefer405over404 = true;
     cfg.http.maxRequestSize = MAX_BODY_BYTES;
-    cfg.routes.before(ctx -> ctx.header("X-Content-Type-Options", "nosniff"));
+    cfg.routes.before(ctx -> {
+      RequestIds.begin(ctx);
+      ctx.header("X-Content-Type-Options", "nosniff");
+    });
+    cfg.requestLogger.http(RequestIds::finished);
 
     cfg.routes.get("/livez", ctx -> status(ctx, HttpStatus.OK, OK));
     cfg.routes.get("/readyz", health::readyz);
@@ -155,7 +161,12 @@ public final class ServiceRoutes {
     cfg.routes.exception(
         Exception.class,
         (e, ctx) -> {
-          LOG.error("request.error: {} {}", ctx.method(), ctx.endpoint().path, e);
+          OfeEvent.REQUEST_ERROR
+              .line()
+              .with("method", ctx.method().name())
+              .with("route", RequestIds.route(ctx))
+              .exception(e)
+              .log();
           problem(ctx, new ApiException(ServiceCode.INTERNAL_ERROR, "internal error"));
         });
     cfg.routes.error(
@@ -177,8 +188,9 @@ public final class ServiceRoutes {
   // ------------------------------------------------------------------------------------ jobs
 
   private void submit(Context ctx) {
-    GatewayTokens.Caller caller = auth.authenticate(ctx.header("Authorization"));
+    GatewayTokens.Caller caller = authenticate(ctx);
     if (!caller.maySubmit()) {
+      GatewayTokens.rejected(GatewayTokens.ROLE_MISSING, ctx.header(FORWARDED_FOR));
       throw new ApiException(ServiceCode.FORBIDDEN, "the token lacks the role to submit jobs");
     }
     if (jobs.isShuttingDown()) {
@@ -212,7 +224,7 @@ public final class ServiceRoutes {
   }
 
   private void list(Context ctx) {
-    GatewayTokens.Caller caller = auth.authenticate(ctx.header("Authorization"));
+    GatewayTokens.Caller caller = authenticate(ctx);
     int limit = limit(ctx.queryParam("limit"));
     String cursor = ctx.queryParam("cursor");
     if (cursor != null && cursor.isEmpty()) {
@@ -237,18 +249,18 @@ public final class ServiceRoutes {
   }
 
   private void get(Context ctx) {
-    GatewayTokens.Caller caller = auth.authenticate(ctx.header("Authorization"));
+    GatewayTokens.Caller caller = authenticate(ctx);
     job(ctx, HttpStatus.OK, find(ctx, caller));
   }
 
   private void cancel(Context ctx) {
-    GatewayTokens.Caller caller = auth.authenticate(ctx.header("Authorization"));
+    GatewayTokens.Caller caller = authenticate(ctx);
     UUID id = jobId(ctx);
     job(ctx, HttpStatus.OK, jobs.cancel(id, caller.subject()));
   }
 
   private void report(Context ctx) {
-    GatewayTokens.Caller caller = auth.authenticate(ctx.header("Authorization"));
+    GatewayTokens.Caller caller = authenticate(ctx);
     JobView job = find(ctx, caller);
     JobView.ReportSummary summary = job.report();
     if (job.status() != JobStatus.SUCCEEDED || summary == null) {
@@ -263,6 +275,10 @@ public final class ServiceRoutes {
       throw new UncheckedIOException("the stored report cannot be read", e);
     }
     ctx.status(HttpStatus.OK).header("Cache-Control", NO_STORE).contentType(VC_JWT).result(jws);
+  }
+
+  private GatewayTokens.Caller authenticate(Context ctx) {
+    return auth.authenticate(ctx.header("Authorization"), ctx.header(FORWARDED_FOR));
   }
 
   private JobView find(Context ctx, GatewayTokens.Caller caller) {

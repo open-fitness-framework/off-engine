@@ -24,10 +24,10 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.engine.AssessmentFailedException;
+import org.openfitnessframework.off.engine.events.LogContext;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 import org.openfitnessframework.off.engine.order.Order;
 import org.openfitnessframework.off.engine.runner.JobVolume;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * The jobs of the HTTP service (PROJ-13): a bounded queue, a fixed number of workers, a limit per
@@ -46,7 +46,6 @@ public final class JobService {
   /** How long a cancel waits for the worker to stop. */
   static final Duration CANCEL_WAIT = Duration.ofSeconds(10);
 
-  private static final Logger LOG = LoggerFactory.getLogger(JobService.class);
   private static final Duration SWEEP_INTERVAL = Duration.ofMinutes(1);
   private static final Comparator<Job> NEWEST_FIRST =
       Comparator.comparing(Job::createdAt).thenComparing(job -> job.id().toString()).reversed();
@@ -130,13 +129,41 @@ public final class JobService {
   public void start() {
     int leftovers = JobVolume.deleteLeftovers(jobDirectory);
     if (leftovers > 0) {
-      LOG.info("job.leftovers_deleted: {} job director(ies) of an earlier run", leftovers);
+      OfeEvent.JOBDIR_LEFTOVERS_DELETED.line().with("directories", leftovers).log();
     }
     lock.lock();
     try {
       for (int i = 0; i < limits.workers(); i++) {
         workers.add(Thread.ofVirtual().name("ofe-job-worker-" + i).start(this::work));
       }
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /**
+   * The number of queued jobs (the gauge {@code ofe_jobs_queued}).
+   *
+   * @return the count
+   */
+  public int queued() {
+    lock.lock();
+    try {
+      return queue.size();
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /**
+   * The number of running jobs (the gauge {@code ofe_jobs_running}).
+   *
+   * @return the count
+   */
+  public int running() {
+    lock.lock();
+    try {
+      return running;
     } finally {
       lock.unlock();
     }
@@ -209,11 +236,27 @@ public final class JobService {
             List.of(),
             Map.of("Retry-After", Integer.toString(RETRY_AFTER_SECONDS)));
       }
-      Job job = new Job(ids.get(), owner, order, now);
+      String requestId = LogContext.requestId();
+      Job job =
+          new Job(
+              ids.get(),
+              owner,
+              order,
+              now,
+              requestId == null ? LogContext.newRequestId() : requestId);
       store.add(job);
       queue.addLast(job);
       queued.signal();
-      LOG.info("job.queued: jobId {}, client {}", job.id(), owner);
+      within(
+          job,
+          () -> {
+            OfeEvent.JOB_ACCEPTED
+                .line()
+                .with("jobId", job.id().toString())
+                .with("client", owner)
+                .with("statements", job.statements())
+                .log();
+          });
       return job.view();
     } finally {
       lock.unlock();
@@ -290,9 +333,8 @@ public final class JobService {
     } finally {
       lock.unlock();
     }
-    awaitWorker(wait, CANCEL_WAIT);
+    awaitWorker(job, wait, CANCEL_WAIT);
     deleteTree(jobDirectory.resolve(job.id().toString()));
-    LOG.info("job.cancelled: jobId {}, client {}", job.id(), owner);
     return find(id, owner).orElseGet(job::view);
   }
 
@@ -316,12 +358,15 @@ public final class JobService {
       for (Job job : queue) {
         job.finish(JobStatus.CANCELLED, now);
         job.workerDone();
+        finished(job);
       }
-      LOG.info(
-          "service.shutting_down: {} queued job(s) cancelled, {} running job(s) get {}",
-          queue.size(),
-          running,
-          grace);
+      OfeEvent.SERVICE_STOPPING
+          .line()
+          .with("service", "serve")
+          .with("queuedCancelled", queue.size())
+          .with("running", running)
+          .with("graceSeconds", grace.toSeconds())
+          .log();
       queue.clear();
       queued.signalAll();
       long nanos = grace.toNanos();
@@ -342,12 +387,11 @@ public final class JobService {
     } finally {
       lock.unlock();
     }
-    for (CountDownLatch wait : waits) {
-      awaitWorker(wait, CANCEL_WAIT);
+    for (int i = 0; i < waits.size(); i++) {
+      awaitWorker(cancelled.get(i), waits.get(i), CANCEL_WAIT);
     }
     for (Job job : cancelled) {
       deleteTree(jobDirectory.resolve(job.id().toString()));
-      LOG.info("job.cancelled: jobId {}, client {} (shutdown)", job.id(), job.owner());
     }
     for (Thread worker : workers) {
       worker.interrupt();
@@ -379,8 +423,20 @@ public final class JobService {
       } finally {
         lock.unlock();
       }
-      LOG.info("job.started: jobId {}, client {}", job.id(), job.owner());
-      execute(job, order);
+      within(
+          job,
+          () -> {
+            Instant started = job.startedAt();
+            OfeEvent.JOB_STARTED
+                .line()
+                .with("jobId", job.id().toString())
+                .with("client", job.owner())
+                .with(
+                    "queuedMs",
+                    started == null ? 0 : Duration.between(job.createdAt(), started).toMillis())
+                .log();
+            execute(job, order);
+          });
       Thread.interrupted(); // a cancel may have interrupted this worker late; clear it
     }
   }
@@ -410,7 +466,7 @@ public final class JobService {
         discard(stored);
       } else if (failure != null) {
         job.failed(problem(job, failure), now);
-        LOG.info("job.failed: jobId {}, client {}", job.id(), job.owner());
+        finished(job);
       } else if (outcome instanceof JobRunner.Rejected rejected) {
         job.failed(
             new JobView.JobProblem(
@@ -418,15 +474,11 @@ public final class JobService {
                 "the order was rejected while it ran; nothing was signed",
                 rejected.violations()),
             now);
-        LOG.info("job.failed: jobId {}, client {}, rejected", job.id(), job.owner());
+        finished(job);
       } else if (outcome instanceof JobRunner.Issued issued) {
         job.succeeded(
             new JobView.ReportSummary(issued.reportId(), issued.digest(), issued.counts()), now);
-        LOG.info(
-            "job.succeeded: jobId {}, client {}, report {}",
-            job.id(),
-            job.owner(),
-            issued.reportId());
+        finished(job);
       }
       job.workerDone();
       idle.signalAll();
@@ -451,23 +503,57 @@ public final class JobService {
     try {
       reports.delete(stored);
     } catch (IOException e) {
-      LOG.warn("report.discard_failed: ({})", e.getClass().getSimpleName());
+      OfeEvent.REPORT_DISCARD_FAILED.line().exception(e).log();
     }
   }
 
   private static JobView.JobProblem problem(Job job, Exception failure) {
     if (failure instanceof AssessmentFailedException assessment) {
-      LOG.warn(
-          "job.error: jobId {}, code {}: {}", job.id(), assessment.code(), failure.getMessage());
       return new JobView.JobProblem(
           assessment.code().name(), "the report could not be issued", List.of());
     }
-    LOG.error("job.error: jobId {}, internal error", job.id(), failure);
+    OfeEvent.JOB_ERROR
+        .line()
+        .with("jobId", job.id().toString())
+        .with("client", job.owner())
+        .exception(failure)
+        .log();
     return new JobView.JobProblem(
         ServiceCode.INTERNAL_ERROR.name(), "the job failed with an internal error", List.of());
   }
 
   // ------------------------------------------------------------------------------------ helpers
+
+  /**
+   * Must hold the lock. Writes {@code job.finished} for a job that just reached its end (PROJ-15
+   * AC-4), in the job's own log context.
+   */
+  private void finished(Job job) {
+    Instant started = job.startedAt();
+    Instant ended = job.finishedAt();
+    long duration =
+        started == null || ended == null ? 0 : Duration.between(started, ended).toMillis();
+    JobView.ReportSummary report = job.report();
+    JobView.JobProblem problem = job.problem();
+    within(
+        job,
+        () -> {
+          OfeEvent.JOB_FINISHED
+              .line()
+              .with("jobId", job.id().toString())
+              .with("client", job.owner())
+              .with("status", job.status().json())
+              .with("durationMs", Math.max(0, duration))
+              .with("statements", job.statements())
+              .with("reportId", report == null ? null : report.reportId())
+              .with("code", problem == null ? null : problem.code())
+              .log();
+        });
+  }
+
+  private static void within(Job job, Runnable task) {
+    LogContext.within(job.requestId(), job.id().toString(), task);
+  }
 
   /** Must hold the lock. Returns the latch to wait for, or an open latch for a queued job. */
   private CountDownLatch cancelLocked(Job job) {
@@ -476,9 +562,11 @@ public final class JobService {
       queue.remove(job);
       job.finish(JobStatus.CANCELLED, now);
       job.workerDone();
+      finished(job);
       return job.done();
     }
     job.finish(JobStatus.CANCELLED, now);
+    finished(job);
     Thread worker = job.worker();
     if (worker != null) {
       worker.interrupt();
@@ -486,13 +574,22 @@ public final class JobService {
     return job.done();
   }
 
-  private static void awaitWorker(@Nullable CountDownLatch wait, Duration timeout) {
+  private static void awaitWorker(Job job, @Nullable CountDownLatch wait, Duration timeout) {
     if (wait == null) {
       return;
     }
     try {
       if (!wait.await(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
-        LOG.warn("job.cancel_slow: the worker did not stop within {}", timeout);
+        within(
+            job,
+            () -> {
+              OfeEvent.JOB_CANCEL_SLOW
+                  .line()
+                  .with("jobId", job.id().toString())
+                  .with("client", job.owner())
+                  .with("waitSeconds", timeout.toSeconds())
+                  .log();
+            });
       }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
