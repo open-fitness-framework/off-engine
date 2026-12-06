@@ -75,10 +75,27 @@ public enum OfeCode {
    */
   PLUGIN_LOAD_FAILED,
   /**
-   * The check configuration file names a check id that is not registered; the engine refuses to
-   * start.
+   * The check configuration file names a check id that is not registered, or {@code checksDisable}
+   * lists an id that matches no check (PROJ-11); the engine refuses to start.
    */
   UNKNOWN_CHECK_IN_CONFIGURATION,
+  /**
+   * External checks (PROJ-11): a {@code check.json} is missing members, has members of the wrong
+   * type or unknown members, or is not JSON; the problem names the check directory.
+   */
+  INVALID_DECLARATION,
+  /**
+   * External checks (PROJ-11): a declaration names a protocol the OFE does not speak (only {@code
+   * https://open-fitness-framework.org/ofe/check-protocol/v1}).
+   */
+  UNSUPPORTED_PROTOCOL,
+  /**
+   * External checks (PROJ-11): the first {@code command} element is neither an executable file
+   * relative to the check directory nor found on the fixed {@code PATH}, the interpreter of its
+   * {@code #!} line is not found, or a tool the launcher needs ({@code setsid}, {@code prlimit} on
+   * Linux) is missing.
+   */
+  COMMAND_NOT_FOUND,
   /**
    * Order: the data does not match the given binding; no check runs and nothing is signed. One
    * violation per changed, added or removed path, or one for the whole snapshot.

@@ -1,0 +1,219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-fitness-framework.org/ofe/check-protocol/v1",
+  "title": "OFE external check protocol v1",
+  "description": "The protocol between the OFF Engine (OFE) and an external check process: the declaration (check.json in the check's own directory), the request (one JSON document the OFE writes to the process's stdin, then closes it) and the response (one JSON document on stdout). A document is valid if it is exactly one of the three; validate against #/$defs/request, #/$defs/response or #/$defs/declaration to check one kind. Rules this schema cannot express: (1) The process is started with the declaration's command as an argument list, never through a shell; its first element is an executable file relative to the check directory or a name on the fixed PATH; arguments are passed unchanged. (2) Its environment is exactly PATH=/usr/local/bin:/usr/bin:/bin, LANG=C.UTF-8, TZ=UTC, HOME and TMPDIR (both a private directory of this statement, which is also the working directory and is deleted afterwards); it inherits no handles besides stdin, stdout and stderr. (3) Exit code 0 means a response is on stdout; any other exit code makes the record CHECK_FAILED whatever stdout contains. Exit 0 with an empty, non-JSON or invalid response, another protocol, or more than 1 MiB on stdout makes it CHECK_OUTPUT_INVALID. (4) Up to 64 KiB of stderr go to the engine log, nothing of it to the report. (5) At the deadline (the smaller of timeoutSeconds and the OFE's per-statement deadline) the process and every process of its session receive SIGTERM, 5 seconds later SIGKILL; the record is CHECK_TIMEOUT. Processes left after the main process exits are killed. (6) On Linux the process runs with limits: address space (default 2 GiB), CPU time up to the deadline, file size equal to the OFE's per-file evidence limit, and a process count (default 64). (7) The result follows the OFE's check result rules: a test result for a test definition, a measurement result for a measurement definition; reason only with earl:cantTell; a value only with completed, matching the definition's valueType, unit and range; the definition's requiredDetails present; evidence paths relative to outputDir, inside it after resolving symbolic links, existing regular files, listed once; otherwise CHECK_OUTPUT_INVALID. (8) Definition documents of a declaration lie in definitions/ of the check directory and must match the declared digests. Version 1 of this document never changes; an incompatible change is a new protocol id.",
+  "oneOf": [
+    { "$ref": "#/$defs/request" },
+    { "$ref": "#/$defs/response" },
+    { "$ref": "#/$defs/declaration" }
+  ],
+  "$defs": {
+    "protocol": {
+      "description": "The protocol id; for this version exactly the $id of this document.",
+      "const": "https://open-fitness-framework.org/ofe/check-protocol/v1"
+    },
+    "absoluteUri": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:"
+    },
+    "digest": {
+      "type": "object",
+      "required": ["algorithm", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "algorithm": { "const": "sha-256" },
+        "value": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "artifactRef": {
+      "type": "object",
+      "required": ["id", "digest"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/absoluteUri" },
+        "digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "nonBlankString": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "declaration": {
+      "title": "Declaration (check.json)",
+      "type": "object",
+      "required": ["id", "version", "protocol", "definitions", "command"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "The check id, an absolute URI (it becomes the tool id in assessment.tools).",
+          "$ref": "#/$defs/absoluteUri"
+        },
+        "version": { "$ref": "#/$defs/nonBlankString" },
+        "protocol": { "$ref": "#/$defs/protocol" },
+        "definitions": {
+          "description": "The exact definitions the check implements.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/artifactRef" }
+        },
+        "command": {
+          "description": "The program and its arguments, run without a shell.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" },
+          "prefixItems": [{ "$ref": "#/$defs/nonBlankString" }]
+        },
+        "timeoutSeconds": {
+          "description": "The deadline of one statement in seconds; the OFE's own deadline applies if it is smaller.",
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "snapshot": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["digestKind", "path"],
+          "additionalProperties": false,
+          "properties": {
+            "digestKind": { "const": "content" },
+            "path": { "description": "The absolute path of the single file.", "type": "string", "minLength": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["digestKind", "root", "files"],
+          "additionalProperties": false,
+          "properties": {
+            "digestKind": { "const": "manifest" },
+            "root": { "description": "The absolute path of the snapshot directory.", "type": "string", "minLength": 1 },
+            "files": {
+              "description": "The files the check may read, relative to root, with / as separator.",
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      ]
+    },
+    "request": {
+      "title": "Request (stdin)",
+      "type": "object",
+      "required": ["protocol", "check", "definition", "definitionDocument", "parameters", "snapshot", "outputDir", "deadline"],
+      "additionalProperties": false,
+      "properties": {
+        "protocol": { "$ref": "#/$defs/protocol" },
+        "check": {
+          "type": "object",
+          "required": ["id", "version"],
+          "additionalProperties": false,
+          "properties": {
+            "id": { "$ref": "#/$defs/absoluteUri" },
+            "version": { "$ref": "#/$defs/nonBlankString" }
+          }
+        },
+        "definition": { "$ref": "#/$defs/artifactRef" },
+        "definitionDocument": {
+          "description": "The AssertionDefinition document the definition reference pins.",
+          "type": "object"
+        },
+        "parameters": {
+          "description": "The statement's parameters, valid against the definition's parameterSchema.",
+          "type": "object"
+        },
+        "configuration": {
+          "description": "The check configuration of the statement; absent if there is none.",
+          "type": "object"
+        },
+        "snapshot": { "$ref": "#/$defs/snapshot" },
+        "outputDir": {
+          "description": "The absolute path of an empty directory for evidence files.",
+          "type": "string",
+          "minLength": 1
+        },
+        "deadline": {
+          "description": "RFC 3339 in UTC; the process is ended at this moment.",
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+        }
+      }
+    },
+    "typedValue": {
+      "description": "An OFF typed value: decimal and integer values are strings in OFF number syntax, boolean values are JSON booleans, string and iri values are strings.",
+      "type": "object",
+      "required": ["type", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "enum": ["boolean", "decimal", "integer", "string", "iri"] },
+        "value": { "type": ["string", "boolean"] },
+        "unit": { "$ref": "#/$defs/absoluteUri" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "boolean" } } },
+          "then": { "properties": { "value": { "type": "boolean" } } },
+          "else": { "properties": { "value": { "type": "string" } } }
+        }
+      ]
+    },
+    "testResult": {
+      "type": "object",
+      "required": ["kind", "outcome"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "test" },
+        "outcome": { "enum": ["earl:passed", "earl:failed", "earl:cantTell", "earl:inapplicable", "earl:untested"] },
+        "reason": { "enum": ["EXECUTION_ERROR", "INCONCLUSIVE"] }
+      }
+    },
+    "measurementResult": {
+      "type": "object",
+      "required": ["kind", "executionStatus"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "measurement" },
+        "executionStatus": { "enum": ["completed", "error", "inconclusive", "notExecuted", "inapplicable"] },
+        "value": { "$ref": "#/$defs/typedValue" }
+      }
+    },
+    "evidenceFile": {
+      "type": "object",
+      "required": ["path", "mediaType", "role"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "description": "Relative to outputDir, with / as separator.", "type": "string", "minLength": 1 },
+        "mediaType": { "type": "string", "pattern": "^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$" },
+        "role": { "enum": ["log", "result", "reference", "method", "other"] },
+        "description": { "type": "string" }
+      }
+    },
+    "response": {
+      "title": "Response (stdout)",
+      "type": "object",
+      "required": ["protocol", "result"],
+      "additionalProperties": false,
+      "properties": {
+        "protocol": { "$ref": "#/$defs/protocol" },
+        "result": {
+          "oneOf": [
+            { "$ref": "#/$defs/testResult" },
+            { "$ref": "#/$defs/measurementResult" }
+          ]
+        },
+        "details": { "type": "object" },
+        "evidence": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/evidenceFile" }
+        },
+        "limitations": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}

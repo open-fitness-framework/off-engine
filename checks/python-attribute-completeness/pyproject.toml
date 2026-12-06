@@ -1,0 +1,18 @@
+[project]
+name = "python-attribute-completeness"
+version = "1.0.0"
+description = "Reference external check of the OFF Engine: attribute completeness under protocol v1 (PROJ-11)"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+# The check uses only the Python standard library at runtime.
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
