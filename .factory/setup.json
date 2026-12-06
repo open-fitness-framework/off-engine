@@ -1,7 +1,7 @@
 {
   "language": "en",
   "install": "./mvnw -B -q -DskipTests install",
-  "dev": "./mvnw -B -q -DskipTests install && OFE_DATA_DIR=target/dev/data OFE_JOB_DIR=target/dev/jobs java -jar off-engine-cli/target/ofe.jar serve",
+  "dev": "./mvnw -B -q -DskipTests install && mkdir -p target/dev && (test -f target/dev/signing-key.jwk || java -jar off-engine-cli/target/ofe.jar keys generate --issuer https://ofe.dev.example/issuer --out target/dev/signing-key.jwk) && OFE_DATA_DIR=target/dev/data OFE_JOB_DIR=target/dev/jobs OFE_ISSUER=https://ofe.dev.example/issuer OFE_SIGNING_KEY_FILE=target/dev/signing-key.jwk OFE_CHECKS_RUNNER=local java -jar off-engine-cli/target/ofe.jar serve",
   "preview": "",
   "checks": {
     "format": "./mvnw -B -q spotless:check",

@@ -6,7 +6,10 @@ import java.net.http.HttpResponse;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
-/** {@code /openapi.json} is served and is a valid OpenAPI 3.1 document (PROJ-2 AC-7). */
+/**
+ * {@code /openapi.json} is served and is a valid OpenAPI 3.1 document (PROJ-2 AC-7) that describes
+ * the job API (PROJ-13 AC-25).
+ */
 class OpenApiE2EIT {
 
   /** Official OpenAPI 3.1 JSON Schema, https://spec.openapis.org/oas/3.1/schema/2022-10-07. */
@@ -33,7 +36,15 @@ class OpenApiE2EIT {
   void openApiDocumentDescribesTheOperationalEndpoints() {
     JsonNode paths = E2EClient.openApiDocument().path("paths");
 
-    assertThat(paths.propertyNames()).contains("/livez", "/readyz", "/openapi.json");
+    assertThat(paths.propertyNames())
+        .contains(
+            "/livez",
+            "/readyz",
+            "/openapi.json",
+            "/.well-known/jwks.json",
+            "/v1/jobs",
+            "/v1/jobs/{id}",
+            "/v1/jobs/{id}/report");
   }
 
   @Test
