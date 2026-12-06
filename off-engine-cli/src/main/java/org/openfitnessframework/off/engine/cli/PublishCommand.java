@@ -312,32 +312,28 @@ final class PublishCommand implements Callable<Integer> {
       CliOutput.write(root.stdout(), out.toString().getBytes(StandardCharsets.UTF_8));
     }
     PrintWriter err = spec.commandLine().getErr();
-    switch (status) {
-      case PUBLISHED -> {
-        return 0;
-      }
-      case REFUSED -> {
-        err.println(
-            "ofe: "
-                + code
-                + ": "
-                + (OfeCode.OFC_NOT_PUBLISHER.name().equals(code)
-                    ? "the token has no publisher role at the OFC (GET v1/publisher); nothing was"
-                        + " sent"
-                    : "the OFC refused the publication; the report was not published"));
-        err.flush();
-        return EXIT_REFUSED;
-      }
-      default -> {
-        err.println(
-            "ofe: "
-                + code
-                + ": the OFC is still unavailable after "
-                + settings.retryFor()
-                + "; try again later");
-        err.flush();
-        return EXIT_UNAVAILABLE;
-      }
+    if (status == Publication.Status.PUBLISHED) {
+      return 0;
     }
+    if (status == Publication.Status.REFUSED) {
+      err.println(
+          "ofe: "
+              + code
+              + ": "
+              + (OfeCode.OFC_NOT_PUBLISHER.name().equals(code)
+                  ? "the token has no publisher role at the OFC (GET v1/publisher); nothing was"
+                      + " sent"
+                  : "the OFC refused the publication; the report was not published"));
+      err.flush();
+      return EXIT_REFUSED;
+    }
+    err.println(
+        "ofe: "
+            + code
+            + ": the OFC is still unavailable after "
+            + settings.retryFor()
+            + "; try again later");
+    err.flush();
+    return EXIT_UNAVAILABLE;
   }
 }

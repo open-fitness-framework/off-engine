@@ -134,6 +134,81 @@ class ServeCommandTest {
   }
 
   @Test
+  void publishingIsOffByDefaultAndConfiguredByTheOptions() throws Exception {
+    key();
+    assertThat(serve("serve", "--checks-runner", "local").prepare().setup().publish()).isNull();
+    String token = tokenFile("t\n", "rw-------").toString();
+    var publish =
+        serve(
+                "serve",
+                "--checks-runner",
+                "local",
+                "--ofc",
+                "https://ofc.example/",
+                "--token-file",
+                token,
+                "--ofc-parallelism",
+                "5")
+            .prepare()
+            .setup()
+            .publish();
+    assertThat(publish).isNotNull();
+    assertThat(publish.baseUrl()).hasToString("https://ofc.example/");
+    assertThat(publish.retryFor()).isEqualTo(java.time.Duration.ofHours(24));
+    assertThat(publish.parallelism()).isEqualTo(5);
+    assertThat(logged("publish.evidence_url_mismatch")).isFalse();
+  }
+
+  @Test
+  void anOfcTokenVariableStopsTheStart() {
+    key();
+    env.put("OFE_OFC_PUBLISH_TOKEN", "test-ofc-token");
+    assertThat(run("serve", "--checks-runner", "local")).isEqualTo(2);
+    assertThat(err)
+        .contains("OFC_TOKEN_IN_ENVIRONMENT")
+        .contains("OFE_OFC_TOKEN_FILE")
+        .doesNotContain("test-ofc-token");
+  }
+
+  @Test
+  void invalidPublishingSettingsStopTheStart() throws Exception {
+    key();
+    assertThat(run("serve", "--checks-runner", "local", "--ofc", "http://ofc.example/"))
+        .isEqualTo(2);
+    assertThat(err).contains("INVALID_OFC_BASE_URL");
+    assertThat(run("serve", "--checks-runner", "local", "--ofc", "https://ofc.example/"))
+        .isEqualTo(2);
+    assertThat(err).contains("OFC_TOKEN_FILE_INVALID");
+    String token = tokenFile("t\n", "rw-------").toString();
+    assertThat(
+            run(
+                "serve",
+                "--checks-runner",
+                "local",
+                "--ofc",
+                "https://ofc.example/",
+                "--token-file",
+                token,
+                "--retry-for",
+                "soon"))
+        .isEqualTo(2);
+    assertThat(err).contains("INVALID_DURATION");
+    assertThat(
+            run(
+                "serve",
+                "--checks-runner",
+                "local",
+                "--ofc",
+                "https://ofc.example/",
+                "--token-file",
+                token,
+                "--ofc-parallelism",
+                "0"))
+        .isEqualTo(2);
+    assertThat(err).contains("ofc.parallelism");
+  }
+
+  @Test
   void aHealthTokenFileReadableByOthersStopsTheStart() throws Exception {
     key();
     env.put("HEALTH_TOKEN_FILE", tokenFile("test-health-token\n", "rw-r--r--").toString());
