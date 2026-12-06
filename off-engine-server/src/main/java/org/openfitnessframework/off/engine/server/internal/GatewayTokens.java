@@ -120,7 +120,7 @@ public final class GatewayTokens {
     }
     for (String member : FORBIDDEN_HEADER_MEMBERS) {
       if (header.get(member).isPresent()) {
-        throw new Refused("header member " + member + " not accepted");
+        throw new Refused("header member not accepted");
       }
     }
     JsonValue kidValue = header.get("kid").orElse(null);
