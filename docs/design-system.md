@@ -25,6 +25,7 @@ Follows off-core's API guide:
 
 - Commands: `bind`, `verify-binding`, `assess`, `keys generate|rotate|export-jwks`, `publish`, `serve`, `runner`, `version`, `conformance info|sign` (PROJ-10).
 - **`conformance`:** the adapter of the off-conformance suite (adapter protocol version 1, class `core-issuer`). It follows that protocol, not the rules below: results only in `--out` (JCS for `info`, the compact JWS without newline for `sign`), nothing on stdout, exit `2` for a malformed case (missing input, input not in the index, digest mismatch), `3` for an internal error.
+- **`check-protocol`** (PROJ-11) prints the external check protocol v1 schema exactly as shipped, `--ref` its `ArtifactRef`, like `manifest-format`. `checks list` names external checks with the source `external: <check directory>` (JSON: `"source": "external"`, `"directory"`).
 - **Output:** results to stdout or to `--out <file>`; diagnostics and logs to stderr, never parsed.
 - **Format:** human-readable by default; `--json` gives one JSON document (JCS for artifacts such as bindings). `assess` writes the compact JWS by default; `--decoded` prints the readable payload.
 - **Exit codes:**
@@ -51,6 +52,7 @@ Follows off-core's API guide:
 
 - JSON lines on stdout: `ts` (UTC, RFC 3339), `level`, `event` (stable dotted name, e.g. `job.started`, `check.timeout`), `jobId`, `client` (subject only), plus event fields.
 - Never record contents, tokens, key material, URL query strings or credentials. URLs are logged as scheme, host and path.
+- Exception (PROJ-11 AC-6): up to 64 KiB of an external check's stderr is logged (`external_check.stderr`) so that check authors can diagnose failures; it never goes into a report. Check authors must not write record contents or secrets to stderr.
 
 ## Versioned artifacts
 
