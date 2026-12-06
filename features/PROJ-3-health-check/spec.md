@@ -12,7 +12,7 @@
 - The component `ofc` only exists once PROJ-17 is built
 
 ## Prerequisites (human)
-- [ ] List of health components in `docs/operations.md` (section "Health") confirmed: `signing-key` (critical), `storage` (critical), `runner` (critical, only with `checks.runner=remote`), `gateway-jwks` (only with a gateway), `ofc` (only with publishing)
+- [x] List of health components in `docs/operations.md` (section "Health") confirmed: `signing-key` (critical), `storage` (critical), `runner` (critical, only with `checks.runner=remote`), `gateway-jwks` (only with a gateway), `ofc` (only with publishing)
 
 ## User Stories
 - As the combined deployment's pipeline I want to check after every deploy whether the OFE is ready and runs the right commit so that I can roll back automatically on failure.
@@ -33,7 +33,7 @@
 - [ ] AC-5: Given a critical component is down, when `/health` is requested, then `status` is `down` and the response is HTTP 503; if only a non-critical one is down, `status` is `degraded` and the response is HTTP 200.
 - [ ] AC-6: Given `signing-key` is checked, then the check passes only if the configured private key loads and its `kid` is present in the JWKS the OFE publishes; the key material never appears in the response or the log.
 - [ ] AC-7: Given `runner` is checked with `checks.runner=remote`, then the check passes only if the OFE is connected to the runner, the last `hello` matched (protocol version, registry digest and check-configuration digest, PROJ-14 AC-5) and a `ping` is answered.
-- [ ] AC-8: Given `gateway-jwks` is checked, then it is `up` if the gateway's JWKS was fetched successfully within the refresh interval of PROJ-13 (AC-2); if the gateway is unreachable, the component is `down` but not critical while a cached JWKS exists, and tokens keep working with it.
+- [ ] AC-8: Given `gateway-jwks` is checked, then it is `up` if the cached copy of the gateway's JWKS is younger than PROJ-13's refresh interval (AC-2) or a refresh made for the check succeeds, otherwise `down`; it is never critical, with or without a cached copy, so `/readyz` is unaffected (PROJ-13 EC-6), and tokens keep working with a cached copy.
 - [ ] AC-9: Given a component does not respond, when `/health` or `/readyz` is requested, then it counts as `down` with `error: "timeout"` after at most 3 seconds, and the endpoint answers within at most 5 seconds.
 - [ ] AC-10: Given the image was built with `GIT_COMMIT` and `APP_VERSION`, then `/health` returns exactly these values in `commit` and `version`.
 - [ ] AC-11: Given the runner service, then `deploy/compose.test.yml` uses `ofe runner --probe` (PROJ-14 AC-19) as its healthcheck, which needs neither network nor the OFE's socket, and the `ofe` service's healthcheck uses `/livez`.
@@ -63,3 +63,4 @@
 - Built after PROJ-13 and PROJ-14, because its critical components only exist then (2026-12-05).
 - Revision after the product specs (2026-12-05): the runner check uses PROJ-14's `hello` handshake and `ping`; the runner's liveness uses PROJ-14's probe instead of the socket; the gateway JWKS check follows PROJ-13's caching.
 - The health token is read only from a file (`HEALTH_TOKEN_FILE`), like the signing key in PROJ-5; a `HEALTH_TOKEN` environment variable is refused, because environment variables leak through `docker inspect`, `/proc` and child processes (2026-12-05).
+- `gateway-jwks` is never critical, even without a cached copy: an unreachable gateway only blocks the job API (PROJ-13 EC-6), while public endpoints, evidence and the JWKS keep working, so `/readyz` must not take the OFE out of rotation. The check refreshes a stale copy itself, because PROJ-13 refreshes only when tokens arrive and a quiet OFE would otherwise report a healthy gateway as down (2026-12-06).
