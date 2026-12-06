@@ -21,6 +21,9 @@ services:
       OFE_EXTERNAL_CHECKS_DIR: /checks
       OFE_CHECKS_DISABLE: https://open-fitness-framework.org/ofe/checks/attribute-completeness
       OFE_ARTIFACT_DIRS: /artifacts
+      # The process limit of a check counts every thread of the user, the runner JVM's too; the
+      # hostile check forks the reference check, so leave room above the JVM's threads.
+      OFE_EXTERNAL_CHECK_MAX_PROCESSES: "1024"
     volumes:
       - jobs:/var/lib/ofe/jobs
       - ${WORK}/checks:/checks:ro

@@ -83,6 +83,16 @@ class ExternalCheckLaunchTest {
     ((Logger) LoggerFactory.getLogger(Launcher.class)).addAppender(log);
   }
 
+  /**
+   * For tests about process trees, not about the process limit: RLIMIT_NPROC counts every thread of
+   * the user (also the build's JVMs), so the default of 64 can be reached before the check forks.
+   */
+  private static final LaunchSettings MANY_PROCESSES =
+      new LaunchSettings(
+          LaunchSettings.defaults().maxMemoryBytes(),
+          LaunchSettings.MAX_PROCESSES,
+          LaunchSettings.defaults().maxFileBytes());
+
   @AfterEach
   void tearDown() {
     ((Logger) LoggerFactory.getLogger(Launcher.class)).detachAppender(log);
@@ -467,7 +477,7 @@ class ExternalCheckLaunchTest {
                 + "time.sleep(300)\n",
             T1,
             Duration.ofSeconds(2),
-            LaunchSettings.defaults());
+            MANY_PROCESSES);
     Duration took = Duration.ofNanos(System.nanoTime() - start);
     assertReplaced(result, "CHECK_TIMEOUT");
     assertThat(took)
@@ -526,7 +536,9 @@ class ExternalCheckLaunchTest {
                 + pids
                 + "'):\n    time.sleep(0.01)\n"
                 + MEASURED,
-            M1);
+            M1,
+            Duration.ofSeconds(30),
+            MANY_PROCESSES);
     assertThat(result.record().executionStatus()).isEqualTo(ExecutionStatus.COMPLETED);
     String pid = Files.readString(pids);
     assertThat(alive(Long.parseLong(pid))).isFalse();

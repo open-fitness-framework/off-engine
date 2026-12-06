@@ -63,7 +63,7 @@ None open. Found and fixed during the build: `RunnerServer` now refuses to start
 
 ## Automated Tests
 - `./mvnw -B verify` is green: formatting, Error Prone + NullAway, `-Werror`, JaCoCo, javadoc. The suites ran: core 668, checks 75, server 105, CLI 67, plus the e2e failsafe executions `appendix-a`, `job-api` and `runner` (4).
-- One earlier run had two timing-dependent failures in `ExternalCheckLaunchTest` (PROJ-11, unchanged files). They pass alone and in the next full run.
+- `ExternalCheckLaunchTest` (PROJ-11) failed in two tests in the module run here, on `main` too: the default check process limit (64) is the kernel's per-user limit and counts every thread of the user, including the build's JVMs, so the test check could not fork. The two tests about process trees now use a high limit; the limit itself stays tested by its own tests. The same applies in the runner container (the runner JVM's threads count), see `docs/operations.md`; the container test sets `OFE_EXTERNAL_CHECK_MAX_PROCESSES`.
 - Static: `hadolint`, `actionlint`, and `docker compose config` for `deploy/compose.test.yml` and `runner-e2e/compose.yml`.
 - E2E in the test environment: `HealthE2EIT`, `OpenApiE2EIT`, `PublicEndpointsE2EIT`, `ContainerRunnerE2EIT` (in the PR's `delivery` run).
 
