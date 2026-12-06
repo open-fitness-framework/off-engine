@@ -58,13 +58,17 @@
 - [ ] AC-24: Given an unknown path or method, then `404` or `405` as problem JSON; given an internal error, then `500` with a stable code and the cause only in the log.
 - [ ] AC-25: Given the OpenAPI document, then it describes every endpoint, status code, header, body and limit of this spec; a test fails if the server has an endpoint the document lacks or the reverse, and every E2E response validates against it.
 
+**Test environment**
+- [ ] AC-26: Given the test environment (`deploy/compose.test.yml`), then the `ofe` service runs with a gateway configuration of recognizable test values whose JWKS URL cannot be reached, a test `publicBaseUrl` and `checks.runner=local`; from `BASE_URL`, `/livez`, `/readyz` (PROJ-2 AC-5), `/openapi.json` and `/.well-known/jwks.json` answer `200`, and `POST /v1/jobs` answers `503` (EC-6).
+- [ ] AC-27: Given the job API end-to-end tests, then they start the runnable JAR as a separate process (as in PROJ-10) with a gateway JWKS served by the test itself and ES256 and RS256 gateway keys generated at test time, and cover every job endpoint with real tokens: submit, poll, list, report download, cancel, `401`, `403` and another subject's `404`; no private key is committed.
+
 ## Edge Cases
 - EC-1: A token is valid but the gateway's `sub` is empty → `401`.
 - EC-2: The same client submits the same order twice → two jobs, two reports with different ids and equal records.
 - EC-3: A job is cancelled while its report is being signed → the signing finishes or nothing is signed; a job is never `cancelled` with a stored partial report.
 - EC-4: A client polls a job very often → served from memory; rate limiting is the gateway's job.
 - EC-5: `GET /v1/jobs/{id}` with an id that is not a UUID → `404`, not `400`, so ids leak nothing.
-- EC-6: The gateway JWKS is unreachable at startup and no cache exists → the service starts; job endpoints answer `503` until the JWKS can be fetched; public endpoints work.
+- EC-6: The gateway JWKS is unreachable at startup and no cache exists → the service starts; job endpoints answer `503` until the JWKS can be fetched; public endpoints work and `/readyz` stays `200` (PROJ-3's `gateway-jwks` component reports the JWKS).
 - EC-7: The `issuer` path collides with an API path (e.g. `/v1`) → startup fails with a clear message.
 
 ## Technical Requirements (optional)
@@ -83,3 +87,4 @@
 - `publicBaseUrl` decides all external URLs; the JWKS is served at the issuer path when the issuer lies under it; TLS ends at the gateway (2026-12-05).
 - Closed by default: loopback without a gateway, no `serve` without the runner unless `checks.runner=local` is set explicitly (2026-12-05).
 - The OpenAPI document is the contract, tested in both directions (2026-12-05).
+- The compose test environment checks only the public endpoints. The job API is tested end to end against a separately started OFE with its own test gateway, so the test environment needs no switch around "closed by default" and no committed private key (2026-12-06).
