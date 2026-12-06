@@ -165,6 +165,28 @@
               </systemPropertyVariables>
             </configuration>
           </execution>
+          <!--
+            The log leak test (PROJ-15 AC-8) starts `ofe serve`, `ofe runner` and `ofe assess` from
+            the runnable JAR and reads their logs; it needs no BASE_URL.
+          -->
+          <execution>
+            <id>log-leak</id>
+            <goals>
+              <goal>integration-test</goal>
+              <goal>verify</goal>
+            </goals>
+            <configuration>
+              <includes>
+                <include>**/LogLeakIT.java</include>
+              </includes>
+              <failIfNoTests>true</failIfNoTests>
+              <reportsDirectory>${project.build.directory}/failsafe-reports-log-leak</reportsDirectory>
+              <summaryFile>${project.build.directory}/failsafe-reports-log-leak/failsafe-summary.xml</summaryFile>
+              <systemPropertyVariables>
+                <ofe.jar>${project.basedir}/../off-engine-cli/target/ofe.jar</ofe.jar>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
         </executions>
       </plugin>
     </plugins>
