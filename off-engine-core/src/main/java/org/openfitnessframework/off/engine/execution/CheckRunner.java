@@ -3,6 +3,7 @@ package org.openfitnessframework.off.engine.execution;
 import java.nio.file.Path;
 import java.util.List;
 import org.openfitnessframework.off.engine.runner.LaunchOutcome;
+import org.openfitnessframework.off.engine.runner.TimedOutcome;
 
 /**
  * Where the checks of one call run (PROJ-14): in the engine's process ({@link LocalChecks}) or in
@@ -31,10 +32,10 @@ public interface CheckRunner {
    * @param workDirectory the call's work directory
    * @return one raw outcome per task, in task order: {@link LaunchOutcome.Completed} with the
    *     check's unvalidated result, {@link LaunchOutcome.Failed}, {@link LaunchOutcome.TimedOut} or
-   *     {@link LaunchOutcome.OutputInvalid}
+   *     {@link LaunchOutcome.OutputInvalid}, each with the check's run time when it is known
    * @throws org.openfitnessframework.off.engine.AssessmentFailedException if the checks could not
    *     run at all ({@code RUNNER_UNAVAILABLE}, {@code RUNNER_FAILED}); then no report may be
    *     issued
    */
-  List<LaunchOutcome> run(CheckSnapshot snapshot, List<CheckTask> tasks, Path workDirectory);
+  List<TimedOutcome> run(CheckSnapshot snapshot, List<CheckTask> tasks, Path workDirectory);
 }

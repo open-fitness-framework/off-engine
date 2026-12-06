@@ -41,7 +41,6 @@ import org.openfitnessframework.off.engine.execution.CheckStatement;
 import org.openfitnessframework.off.engine.execution.ExecutionSettings;
 import org.openfitnessframework.off.engine.execution.StatementResult;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
-import org.openfitnessframework.off.engine.runner.internal.Launcher;
 import org.openfitnessframework.off.engine.testchecks.TestDefinitions;
 import org.openfitnessframework.off.engine.testchecks.TestDefinitions.Definition;
 import org.slf4j.LoggerFactory;
@@ -80,7 +79,7 @@ class ExternalCheckLaunchTest {
     data = Files.writeString(temp.resolve("data.csv"), "a,b\n1,2\n");
     log = new ListAppender<>();
     log.start();
-    ((Logger) LoggerFactory.getLogger(Launcher.class)).addAppender(log);
+    ((Logger) LoggerFactory.getLogger("ofe")).addAppender(log);
   }
 
   /**
@@ -95,7 +94,7 @@ class ExternalCheckLaunchTest {
 
   @AfterEach
   void tearDown() {
-    ((Logger) LoggerFactory.getLogger(Launcher.class)).detachAppender(log);
+    ((Logger) LoggerFactory.getLogger("ofe")).detachAppender(log);
   }
 
   private StatementResult run(
@@ -379,15 +378,15 @@ class ExternalCheckLaunchTest {
     assertThat(result.record().toString()).doesNotContain("diagnostic-marker");
     List<String> messages =
         log.list.stream()
-            .map(ILoggingEvent::getFormattedMessage)
-            .filter(m -> m.contains("stderr"))
+            .filter(e -> e.getFormattedMessage().equals("external_check.stderr"))
+            .map(e -> e.getFormattedMessage() + " " + e.getKeyValuePairs())
             .toList();
     assertThat(messages).hasSize(1);
     // line breaks and control characters are escaped: a check cannot forge log lines
     assertThat(messages.get(0))
         .contains("diagnostic-marker\\n2026 forged line\\u001b[31m")
         .doesNotContain("\n")
-        .contains("first 65536 logged");
+        .contains("loggedBytes=\"65536\"");
     assertThat(messages.get(0).length()).isLessThan(67_000);
   }
 

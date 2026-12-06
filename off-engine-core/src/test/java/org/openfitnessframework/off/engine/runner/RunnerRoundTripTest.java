@@ -36,6 +36,9 @@ import org.openfitnessframework.off.core.value.TypedValue;
 import org.openfitnessframework.off.core.value.ValueType;
 import org.openfitnessframework.off.engine.AssessmentFailedException;
 import org.openfitnessframework.off.engine.OfeCode;
+import org.openfitnessframework.off.engine.events.EventListener;
+import org.openfitnessframework.off.engine.events.LogContext;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 import org.openfitnessframework.off.engine.execution.ExecutionSettings;
 import org.openfitnessframework.off.engine.execution.StatementResult;
 import org.openfitnessframework.off.engine.spi.CheckResult;
@@ -72,8 +75,7 @@ class RunnerRoundTripTest {
   @BeforeEach
   void setUp() {
     log.start();
-    ((Logger) LoggerFactory.getLogger(RemoteChecks.class)).addAppender(log);
-    ((Logger) LoggerFactory.getLogger(RunnerServer.class)).addAppender(log);
+    ((Logger) LoggerFactory.getLogger("ofe")).addAppender(log);
     fixture =
         new RunnerFixture(
             volume,
@@ -89,8 +91,7 @@ class RunnerRoundTripTest {
   @AfterEach
   void tearDown() throws Exception {
     fixture.close();
-    ((Logger) LoggerFactory.getLogger(RemoteChecks.class)).detachAppender(log);
-    ((Logger) LoggerFactory.getLogger(RunnerServer.class)).detachAppender(log);
+    ((Logger) LoggerFactory.getLogger("ofe")).detachAppender(log);
   }
 
   // ------------------------------------------------------------------------------------- checks
@@ -176,8 +177,15 @@ class RunnerRoundTripTest {
     }
   }
 
+  private List<ILoggingEvent> lines() {
+    synchronized (log) { // AppenderBase appends while holding the appender's lock
+      return List.copyOf(log.list);
+    }
+  }
+
   private boolean logged(String text) {
-    return log.list.stream().anyMatch(e -> e.getFormattedMessage().contains(text));
+    return lines().stream()
+        .anyMatch(e -> (e.getFormattedMessage() + " " + e.getKeyValuePairs()).contains(text));
   }
 
   private RemoteChecks readyRemote() throws InterruptedException {
@@ -228,6 +236,56 @@ class RunnerRoundTripTest {
   }
 
   @Test
+  void runTimesComeFromTheRunnerAndItsLinesCarryTheRequestId() throws Exception {
+    // PROJ-15 AC-5, AC-13, AC-14
+    fixture.server();
+    RemoteChecks remote = readyRemote();
+    Path job = fixture.job();
+    List<Map<String, Object>> finished = new java.util.concurrent.CopyOnWriteArrayList<>();
+    EventListener listener =
+        (event, fields) -> {
+          if (event == OfeEvent.CHECK_FINISHED) {
+            finished.add(fields);
+          }
+        };
+    OfeEvent.addListener(listener);
+    try {
+      LogContext.within(
+          "req-roundtrip.1",
+          null,
+          () -> {
+            try {
+              fixture.run(remote, job, statement("a", T1), statement("c", T4));
+            } catch (Exception e) {
+              throw new IllegalStateException(e);
+            }
+          });
+    } finally {
+      OfeEvent.removeListener(listener);
+    }
+    assertThat(finished).hasSize(2);
+    assertThat(finished).allSatisfy(f -> assertThat(f.get("durationMs")).isInstanceOf(Long.class));
+    assertThat(lines())
+        .filteredOn(e -> e.getMessage().equals("runner.job_started"))
+        .singleElement()
+        .satisfies(e ->
+            assertThat(e.getMDCPropertyMap())
+                .containsEntry(LogContext.REQUEST_ID, "req-roundtrip.1")
+                .containsEntry(LogContext.JOB_ID, String.valueOf(job.getFileName())));
+  }
+
+  @Test
+  void implausibleRunTimesAreIgnored() {
+    // PROJ-15 EC-5
+    Duration waited = Duration.ofMillis(500);
+    assertThat(RemoteChecks.plausible(null, waited)).isNull();
+    assertThat(RemoteChecks.plausible(-1L, waited)).isNull();
+    assertThat(RemoteChecks.plausible(501L, waited)).isNull();
+    assertThat(RemoteChecks.plausible(500L, waited)).isEqualTo(waited);
+    assertThat(RemoteChecks.plausible(0L, waited)).isEqualTo(Duration.ZERO);
+  }
+
+  @Test
   void aCheckCannotModifyTheSnapshot() throws Exception {
     fixture.server();
     RemoteChecks remote = readyRemote();
@@ -265,7 +323,7 @@ class RunnerRoundTripTest {
         new RunnerHello(
             RunnerProtocol.ID, "sha-256:" + "0".repeat(64), RunnerProtocol.NO_CHECK_CONFIGURATION);
     RemoteChecks remote = fixture.remote(other, Duration.ofMillis(500), Duration.ofSeconds(5));
-    RunnerFixture.await(() -> logged("RUNNER_MISMATCH"), Duration.ofSeconds(10));
+    RunnerFixture.await(() -> logged("runner.mismatch"), Duration.ofSeconds(10));
     assertThat(remote.isReady()).isFalse();
     Path job = fixture.job();
     assertThatThrownBy(() -> fixture.run(remote, job, statement("a", T1)))
@@ -288,7 +346,7 @@ class RunnerRoundTripTest {
             e -> assertThat(e.code()).isEqualTo(OfeCode.RUNNER_UNAVAILABLE));
     assertThat(Duration.ofNanos(System.nanoTime() - start))
         .isGreaterThanOrEqualTo(Duration.ofMillis(300));
-    assertThat(logged("RUNNER_UNAVAILABLE")).isTrue();
+    assertThat(logged("runner.unavailable")).isTrue();
   }
 
   @Test
@@ -447,7 +505,7 @@ class RunnerRoundTripTest {
       }
       assertThat(read).isEqualTo(-1);
     }
-    RunnerFixture.await(() -> logged("another client is connected"), Duration.ofSeconds(5));
+    RunnerFixture.await(() -> logged("reason=\"busy\""), Duration.ofSeconds(5));
   }
 
   @Test

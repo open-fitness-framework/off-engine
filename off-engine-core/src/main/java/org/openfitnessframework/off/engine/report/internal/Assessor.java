@@ -60,6 +60,7 @@ import org.openfitnessframework.off.engine.OfeCode;
 import org.openfitnessframework.off.engine.OffEngine;
 import org.openfitnessframework.off.engine.OffEngineInfo;
 import org.openfitnessframework.off.engine.download.internal.SnapshotDownloader;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 import org.openfitnessframework.off.engine.evidence.EvidenceStore;
 import org.openfitnessframework.off.engine.evidence.StoredEvidence;
 import org.openfitnessframework.off.engine.evidence.internal.EvidenceAssembly;
@@ -81,8 +82,6 @@ import org.openfitnessframework.off.engine.report.CheckConfiguration;
 import org.openfitnessframework.off.engine.report.MethodDocument;
 import org.openfitnessframework.off.engine.report.ReportSigning;
 import org.openfitnessframework.off.engine.runner.JobVolume;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Turns an order into a signed report (PROJ-7). Every step that can reject the order runs before
@@ -93,8 +92,6 @@ import org.slf4j.LoggerFactory;
  * items follow PROJ-8.
  */
 public final class Assessor {
-
-  private static final Logger LOG = LoggerFactory.getLogger(Assessor.class);
 
   private final AssessmentSetup setup;
   private final SnapshotStage snapshots;
@@ -167,11 +164,11 @@ public final class Assessor {
    */
   public EngineValidation<AssessmentResult> assess(
       Order order, byte @Nullable [] profileFile, @Nullable Path jobDirectory) {
-    LOG.info(
-        "assess.started: {}",
-        order.profile() == null
-            ? order.statements().size() + " statement(s)"
-            : "profile " + order.profile().id());
+    OfeEvent.ASSESS_STARTED
+        .line()
+        .with("statements", order.statements().size())
+        .with("profile", order.profile() == null ? null : order.profile().id())
+        .log();
     String reportId = setup.issuer().reportIdBase() + setup.ids().next();
     List<EngineViolation> corrects = checkCorrects(order.corrects(), reportId);
     if (!corrects.isEmpty()) {
@@ -276,10 +273,11 @@ public final class Assessor {
         records.add(result.record());
         files.add(checked.files());
       } else {
-        LOG.warn(
-            "evidence.limit_exceeded: record {}, violations {}",
-            result.record().id(),
-            checked.codes());
+        OfeEvent.EVIDENCE_LIMIT_EXCEEDED
+            .line()
+            .with("record", result.record().id())
+            .with("violations", checked.codes())
+            .log();
         records.add(replace(result.record(), checked.codes()));
         files.add(List.of());
       }
@@ -304,11 +302,14 @@ public final class Assessor {
       if (check instanceof RecordCheck.Excluded excluded) {
         List<String> codes =
             excluded.problems().stream().map(v -> v.code().name()).distinct().sorted().toList();
-        LOG.warn(
-            "report.plugin_rejected: record {}, check {}, violations {}",
-            record.id(),
-            setup.registry().find(record.definition()).map(RegisteredCheck::id).orElse("?"),
-            codes);
+        OfeEvent.REPORT_PLUGIN_REJECTED
+            .line()
+            .with("record", record.id())
+            .with(
+                "check",
+                setup.registry().find(record.definition()).map(RegisteredCheck::id).orElse("?"))
+            .with("violations", codes)
+            .log();
         records.set(i, replace(record, codes));
         files.set(i, List.of());
         replaced.add(record.id());
@@ -324,11 +325,12 @@ public final class Assessor {
     checkSize(body, reportId, signedAt);
     List<StoredEvidence> stored = store(files);
     IssuedReport issued = sign(body, reportId, signedAt);
-    LOG.info(
-        "assess.issued: report {}, {} record(s), {} evidence file(s)",
-        reportId,
-        records.size(),
-        stored.size());
+    OfeEvent.REPORT_ISSUED
+        .line()
+        .with("reportId", reportId)
+        .with("records", records.size())
+        .with("evidenceFiles", stored.size())
+        .log();
     return EngineValidation.valid(
         new AssessmentResult(issued, stored, bound.binding(), bound.origin()));
   }
@@ -352,7 +354,12 @@ public final class Assessor {
     long size = measure(body, reportId, signedAt);
     long limit = setup.evidence().limits().reportBytes();
     if (size > limit) {
-      LOG.error("report.too_large: report {}, {} bytes, limit {}", reportId, size, limit);
+      OfeEvent.REPORT_TOO_LARGE
+          .line()
+          .with("reportId", reportId)
+          .with("bytes", size)
+          .with("limit", limit)
+          .log();
       throw new AssessmentFailedException(
           OfeCode.REPORT_TOO_LARGE,
           "the signed report would have "
@@ -426,7 +433,11 @@ public final class Assessor {
       try {
         result = store.store(bytes, file.item().mediaType());
       } catch (AssessmentFailedException e) {
-        LOG.error("evidence.store_failed: {}, sha-256 {}", e.code(), file.hex());
+        OfeEvent.EVIDENCE_STORE_FAILED
+            .line()
+            .with("code", String.valueOf(e.code()))
+            .with("sha256", file.hex())
+            .log();
         throw e;
       }
       if (result.reused()) {
@@ -434,7 +445,7 @@ public final class Assessor {
       }
       stored.add(result.evidence());
     }
-    LOG.info("evidence.stored: {} file(s), {} reused", stored.size(), reused);
+    OfeEvent.EVIDENCE_STORED.line().with("files", stored.size()).with("reused", reused).log();
     return stored;
   }
 
@@ -732,7 +743,11 @@ public final class Assessor {
       }
     }
     if (!problems.isEmpty()) {
-      LOG.error("report.invalid: {}", problems);
+      OfeEvent.REPORT_INVALID
+          .line()
+          .with("part", "report")
+          .with("codes", problems.stream().map(String::valueOf).toList())
+          .log();
       throw new IllegalStateException(
           "the report failed its final validation; nothing was signed (" + problems + ")");
     }
@@ -768,7 +783,7 @@ public final class Assessor {
                   setup.signingKey()),
               "credential");
     } catch (IllegalStateException e) {
-      LOG.error("report.self_verification_failed: report {}", reportId);
+      OfeEvent.REPORT_SELF_VERIFICATION_FAILED.line().with("reportId", reportId).log();
       throw e;
     }
     long limit = setup.evidence().limits().reportBytes();
@@ -786,7 +801,7 @@ public final class Assessor {
           validation.violations().stream()
               .map(v -> v.code().name() + " at " + v.pointer())
               .toList();
-      LOG.error("report.invalid: {} {}", what, codes);
+      OfeEvent.REPORT_INVALID.line().with("part", what).with("codes", codes).log();
       throw new IllegalStateException(
           "the " + what + " is invalid; nothing was signed (" + codes + ")");
     }
@@ -796,9 +811,10 @@ public final class Assessor {
   // ------------------------------------------------------------------------------------ shared
 
   private <T> EngineValidation<T> rejected(List<EngineViolation> violations) {
-    LOG.info(
-        "assess.rejected: {}",
-        violations.stream().map(EngineViolation::code).distinct().sorted().toList());
+    OfeEvent.ASSESS_REJECTED
+        .line()
+        .with("codes", violations.stream().map(EngineViolation::code).distinct().sorted().toList())
+        .log();
     return EngineValidation.invalid(violations);
   }
 

@@ -28,8 +28,8 @@ import org.openfitnessframework.off.engine.binding.internal.ManifestEntry;
 import org.openfitnessframework.off.engine.binding.internal.PathRules;
 import org.openfitnessframework.off.engine.binding.internal.Utf8Order;
 import org.openfitnessframework.off.engine.download.DownloadSettings;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.openfitnessframework.off.engine.events.LogContext;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 
 /**
  * Downloads the manifest and the files of one order into its job directory (PROJ-12): every URL is
@@ -53,7 +53,6 @@ public final class SnapshotDownloader {
   public static final long MAX_MANIFEST_BYTES = 1L << 30;
 
   private static final int BLOCK = 64 * 1024;
-  private static final Logger LOG = LoggerFactory.getLogger(SnapshotDownloader.class);
 
   /**
    * A URL of an order with where violations about it are reported.
@@ -222,7 +221,7 @@ public final class SnapshotDownloader {
               settings.parallelism(), Thread.ofVirtual().name("ofe-download-", 0).factory());
       try {
         for (FileTask task : tasks) {
-          futures.add(pool.submit(() -> file(folder, task)));
+          futures.add(pool.submit(LogContext.wrap(() -> file(folder, task))));
         }
         List<Downloaded> done = new ArrayList<>();
         List<EngineViolation> violations = new ArrayList<>();
@@ -318,7 +317,8 @@ public final class SnapshotDownloader {
       long[] reserved = {0};
       MessageDigest[] digest = {sha256()};
       String described = describe(url);
-      LOG.info("download.started: {} from {}", label(path), described);
+      long started = System.nanoTime();
+      OfeEvent.DOWNLOAD_STARTED.line().with("file", label(path)).with("url", described).log();
       try {
         fetcher.fetch(
             url,
@@ -346,22 +346,33 @@ public final class SnapshotDownloader {
               }
               stream(body, target, described, expected, limit, counted, digest[0]);
             });
+        long size = counted[0];
+        Digest actual = new Digest(Digest.SHA_256, HexFormat.of().formatHex(digest[0].digest()));
+        if (expected != null) {
+          if (size != expected.size()) {
+            throw mismatch(described, "the size differs from the bound manifest");
+          }
+          if (!actual.equals(expected.digest())) {
+            throw mismatch(described, "the SHA-256 differs from the bound manifest");
+          }
+        }
+        OfeEvent.DOWNLOAD_FINISHED
+            .line()
+            .with("file", label(path))
+            .with("bytes", size)
+            .with("durationMs", millisSince(started))
+            .log();
+        return new Downloaded(path, target, size, actual);
       } catch (DownloadException e) {
-        LOG.info("download.failed: {} {}", label(path), e.code());
+        OfeEvent.DOWNLOAD_FAILED
+            .line()
+            .with("file", label(path))
+            .with("code", e.code().name())
+            .with("bytes", counted[0])
+            .with("durationMs", millisSince(started))
+            .log();
         throw e;
       }
-      long size = counted[0];
-      Digest actual = new Digest(Digest.SHA_256, HexFormat.of().formatHex(digest[0].digest()));
-      if (expected != null) {
-        if (size != expected.size()) {
-          throw mismatch(described, "the size differs from the bound manifest");
-        }
-        if (!actual.equals(expected.digest())) {
-          throw mismatch(described, "the SHA-256 differs from the bound manifest");
-        }
-      }
-      LOG.info("download.finished: {}, {} bytes", label(path), size);
-      return new Downloaded(path, target, size, actual);
     }
 
     private void checkAnnounced(
@@ -507,6 +518,10 @@ public final class SnapshotDownloader {
     }
   }
 
+  private static long millisSince(long nanos) {
+    return Math.max(0, System.nanoTime() - nanos) / 1_000_000;
+  }
+
   private static String label(String path) {
     return path.isEmpty() ? "snapshot" : path;
   }
@@ -527,7 +542,7 @@ public final class SnapshotDownloader {
   private static void awaitQuietly(ExecutorService pool) {
     try {
       if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
-        LOG.warn("download.pool_not_stopped");
+        OfeEvent.DOWNLOAD_POOL_NOT_STOPPED.log();
       }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();

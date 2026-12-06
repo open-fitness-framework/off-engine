@@ -15,8 +15,7 @@ import java.util.EnumSet;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.engine.download.internal.SnapshotDownloader;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 
 /**
  * The permissions of job directories on the job volume (PROJ-14 AC-9, AC-10, AC-12).
@@ -31,8 +30,6 @@ import org.slf4j.LoggerFactory;
  * <p>On a file system without POSIX permissions the permission steps do nothing.
  */
 public final class JobVolume {
-
-  private static final Logger LOG = LoggerFactory.getLogger(JobVolume.class);
 
   /** The folder of the snapshot in a job directory. */
   public static final String IN = SnapshotDownloader.SNAPSHOT_FOLDER;
@@ -176,7 +173,7 @@ public final class JobVolume {
             }
           });
     } catch (IOException e) {
-      LOG.warn("runner.share_failed: ({})", e.getClass().getSimpleName());
+      OfeEvent.RUNNER_SHARE_FAILED.line().exception(e).log();
     }
   }
 
@@ -217,7 +214,7 @@ public final class JobVolume {
           });
       return true;
     } catch (IOException e) {
-      LOG.warn("job.cleanup_failed: ({})", e.getClass().getSimpleName());
+      OfeEvent.JOBDIR_CLEANUP_FAILED.line().exception(e).log();
       return false;
     }
   }
@@ -244,7 +241,7 @@ public final class JobVolume {
         }
       }
     } catch (IOException e) {
-      LOG.warn("job.cleanup_failed: ({})", e.getClass().getSimpleName());
+      OfeEvent.JOBDIR_CLEANUP_FAILED.line().exception(e).log();
     }
     return deleted;
   }

@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -22,6 +23,8 @@ import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.json.JsonObject;
 import org.openfitnessframework.off.core.model.AssertionDefinition;
 import org.openfitnessframework.off.core.model.RecordKind;
+import org.openfitnessframework.off.engine.events.LogContext;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 import org.openfitnessframework.off.engine.execution.CheckSnapshot;
 import org.openfitnessframework.off.engine.execution.CheckStatement;
 import org.openfitnessframework.off.engine.execution.CheckTask;
@@ -31,8 +34,6 @@ import org.openfitnessframework.off.engine.runner.internal.MessageChannel;
 import org.openfitnessframework.off.engine.runner.internal.MessageChannel.ProtocolException;
 import org.openfitnessframework.off.engine.runner.internal.Responses;
 import org.openfitnessframework.off.engine.runner.internal.RunnerMessages;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * The check runner's end of the runner protocol (PROJ-14): listens on {@code run/runner.sock} on
@@ -51,8 +52,6 @@ import org.slf4j.LoggerFactory;
  */
 public final class RunnerServer implements AutoCloseable {
 
-  private static final Logger LOG = LoggerFactory.getLogger(RunnerServer.class);
-
   private final Path jobVolume;
   private final Path socket;
   private final ServerSocketChannel server;
@@ -64,6 +63,13 @@ public final class RunnerServer implements AutoCloseable {
   private final Thread acceptor;
   private final AtomicReference<@Nullable MessageChannel> active = new AtomicReference<>();
   private final AtomicReference<@Nullable Thread> job = new AtomicReference<>();
+
+  /**
+   * Whether a job of the current connection has not yet sent its result; cleared just before the
+   * result is sent, so the OFE's next {@code run} is never mistaken for a second concurrent job.
+   */
+  private final java.util.concurrent.atomic.AtomicBoolean busy =
+      new java.util.concurrent.atomic.AtomicBoolean();
 
   private RunnerServer(
       Path jobVolume,
@@ -127,7 +133,7 @@ public final class RunnerServer implements AutoCloseable {
         server.close();
         throw e;
       }
-      LOG.info("runner.listening: client user {}", client);
+      OfeEvent.RUNNER_LISTENING.line().with("clientUser", client).log();
       return new RunnerServer(
           jobVolume,
           socket,
@@ -174,13 +180,13 @@ public final class RunnerServer implements AutoCloseable {
       }
       String peer = peerUser(connection);
       if (!clientUser.equals(peer)) {
-        LOG.warn("runner.client_refused: the connecting user is not the OFE's user");
+        OfeEvent.RUNNER_CLIENT_REFUSED.line().with("reason", "other_user").log();
         closeQuietly(connection);
         continue;
       }
       MessageChannel channel = new MessageChannel(connection);
       if (!active.compareAndSet(null, channel)) {
-        LOG.warn("runner.client_refused: another client is connected");
+        OfeEvent.RUNNER_CLIENT_REFUSED.line().with("reason", "busy").log();
         channel.close();
         continue;
       }
@@ -198,7 +204,7 @@ public final class RunnerServer implements AutoCloseable {
   }
 
   private void serve(MessageChannel channel) {
-    LOG.info("runner.client_connected");
+    OfeEvent.RUNNER_CLIENT_CONNECTED.log();
     boolean greeted = false;
     boolean matched = false;
     Thread running = null;
@@ -213,14 +219,7 @@ public final class RunnerServer implements AutoCloseable {
             greeted = true;
             matched = theirs.equals(hello);
             if (!matched) {
-              LOG.warn(
-                  "runner.mismatch: code RUNNER_MISMATCH, the client's hello differs (protocol {},"
-                      + " registry {}, check configuration {})",
-                  theirs.protocol().equals(hello.protocol()) ? "equal" : "different",
-                  theirs.registryDigest().equals(hello.registryDigest()) ? "equal" : "different",
-                  theirs.checkConfigurationDigest().equals(hello.checkConfigurationDigest())
-                      ? "equal"
-                      : "different");
+              RemoteChecks.mismatch("ofe", theirs, hello);
             }
           }
           case RunnerProtocol.PING -> {
@@ -234,7 +233,7 @@ public final class RunnerServer implements AutoCloseable {
             if (!matched) {
               throw new ProtocolException("run without a matching hello");
             }
-            if (running != null && running.isAlive()) {
+            if (running != null && running.isAlive() && busy.get()) {
               throw new ProtocolException("run while a job is running");
             }
             RunnerMessages.Run run = RunnerMessages.readRun(message);
@@ -244,15 +243,19 @@ public final class RunnerServer implements AutoCloseable {
         }
       }
     } catch (EOFException e) {
-      LOG.info("runner.client_disconnected");
+      OfeEvent.RUNNER_CLIENT_DISCONNECTED.log();
     } catch (ProtocolException e) {
-      LOG.warn("runner.protocol_error: {}", e.getMessage());
+      OfeEvent.RUNNER_PROTOCOL_ERROR
+          .line()
+          .with("peer", "ofe")
+          .with("reason", String.valueOf(e.getMessage()))
+          .log();
     } catch (IOException e) {
-      LOG.info("runner.client_disconnected: ({})", e.getClass().getSimpleName());
+      OfeEvent.RUNNER_CLIENT_DISCONNECTED.line().exception(e).log();
     } finally {
       channel.close();
       if (running != null && running.isAlive()) {
-        LOG.warn("runner.job_dropped: the client went away");
+        OfeEvent.RUNNER_JOB_DROPPED.line().with("reason", "client_gone").log();
         running.interrupt();
       }
       active.compareAndSet(channel, null);
@@ -277,7 +280,15 @@ public final class RunnerServer implements AutoCloseable {
         Thread.ofPlatform()
             .daemon()
             .name("runner-job")
-            .unstarted(() -> execute(run, prepared, channel));
+            .unstarted(() -> {
+              LogContext.Scope scope = LogContext.open(run.requestId(), run.jobId());
+              try {
+                execute(run, prepared, channel);
+              } finally {
+                scope.close();
+              }
+            });
+    busy.set(true);
     job.set(thread);
     thread.start();
     return thread;
@@ -326,12 +337,13 @@ public final class RunnerServer implements AutoCloseable {
   }
 
   private void execute(RunnerMessages.Run run, Prepared prepared, MessageChannel channel) {
-    LOG.info("runner.job_started: jobId {}, {} statement(s)", run.jobId(), prepared.tasks().size());
+    OfeEvent.RUNNER_JOB_STARTED.line().with("statements", prepared.tasks().size()).log();
+    long started = System.nanoTime();
     Path privateDirectory = privateRoot.resolve("job-" + run.jobId());
     List<RunnerMessages.ResultEntry> entries = new ArrayList<>();
     try {
       Files.createDirectories(privateDirectory);
-      List<LaunchOutcome> outcomes =
+      List<TimedOutcome> outcomes =
           checks.run(prepared.snapshot(), prepared.tasks(), privateDirectory, run.deadline());
       for (int i = 0; i < prepared.tasks().size(); i++) {
         CheckTask task = prepared.tasks().get(i);
@@ -340,9 +352,9 @@ public final class RunnerServer implements AutoCloseable {
       }
     } catch (IOException | RuntimeException e) {
       if (Thread.currentThread().isInterrupted()) {
-        LOG.info("runner.job_dropped: jobId {}", run.jobId());
+        OfeEvent.RUNNER_JOB_DROPPED.line().with("reason", "cancelled").log();
       } else {
-        LOG.error("runner.job_error: jobId {} ({})", run.jobId(), e.getClass().getSimpleName());
+        OfeEvent.RUNNER_JOB_ERROR.line().exception(e).log();
         channel.close();
       }
       return;
@@ -350,36 +362,49 @@ public final class RunnerServer implements AutoCloseable {
       JobVolume.delete(privateDirectory);
     }
     if (Thread.currentThread().isInterrupted()) {
-      LOG.info("runner.job_dropped: jobId {}", run.jobId());
+      OfeEvent.RUNNER_JOB_DROPPED.line().with("reason", "cancelled").log();
       return;
     }
     try {
+      busy.set(false);
       channel.send(RunnerMessages.result(new RunnerMessages.Result(run.jobId(), entries)));
-      LOG.info("runner.job_finished: jobId {}", run.jobId());
+      OfeEvent.RUNNER_JOB_FINISHED
+          .line()
+          .with("durationMs", Duration.ofNanos(System.nanoTime() - started).toMillis())
+          .log();
     } catch (IOException e) {
-      LOG.warn("runner.result_not_sent: jobId {} ({})", run.jobId(), e.getClass().getSimpleName());
+      OfeEvent.RUNNER_RESULT_NOT_SENT.line().exception(e).log();
       channel.close();
     }
   }
 
-  /** The raw outcome of one statement as a {@code result} entry (PROJ-14 AC-7). */
-  static RunnerMessages.ResultEntry entry(String recordId, LaunchOutcome outcome) {
-    return switch (outcome) {
+  /**
+   * The raw outcome of one statement as a {@code result} entry (PROJ-14 AC-7) with its run time
+   * (PROJ-15 AC-14), markers included.
+   */
+  static RunnerMessages.ResultEntry entry(String recordId, TimedOutcome timed) {
+    Duration runTime = timed.runTime();
+    Long ms = runTime == null ? 0L : runTime.toMillis();
+    return switch (timed.outcome()) {
       case LaunchOutcome.Completed completed ->
-          new RunnerMessages.ResultEntry(recordId, Responses.write(completed.result()), null);
+          new RunnerMessages.ResultEntry(recordId, Responses.write(completed.result()), null, ms);
       case LaunchOutcome.Failed failed ->
           new RunnerMessages.ResultEntry(
               recordId,
               null,
               LocalChecks.NO_RESULT.equals(failed.cause())
                   ? RunnerProtocol.NO_RESULT
-                  : RunnerProtocol.CRASHED);
+                  : RunnerProtocol.CRASHED,
+              ms);
       case LaunchOutcome.TimedOut timedOut ->
-          new RunnerMessages.ResultEntry(recordId, null, RunnerProtocol.TIMED_OUT);
+          new RunnerMessages.ResultEntry(recordId, null, RunnerProtocol.TIMED_OUT, ms);
       case LaunchOutcome.OutputInvalid invalid -> {
-        LOG.warn(
-            "runner.output_invalid: record {}, violations {}", recordId, invalid.violationCodes());
-        yield new RunnerMessages.ResultEntry(recordId, null, RunnerProtocol.NO_RESULT);
+        OfeEvent.RUNNER_OUTPUT_INVALID
+            .line()
+            .with("record", recordId)
+            .with("violations", invalid.violationCodes())
+            .log();
+        yield new RunnerMessages.ResultEntry(recordId, null, RunnerProtocol.NO_RESULT, ms);
       }
     };
   }

@@ -22,12 +22,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
+import org.openfitnessframework.off.engine.events.LogContext;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 import org.openfitnessframework.off.engine.runner.ExternalCheck;
 import org.openfitnessframework.off.engine.runner.LaunchOutcome;
 import org.openfitnessframework.off.engine.runner.LaunchSettings;
 import org.openfitnessframework.off.engine.spi.CheckContext;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Starts one external check process for one statement under every control of protocol v1 (PROJ-11
@@ -48,8 +48,6 @@ import org.slf4j.LoggerFactory;
  * </ul>
  */
 public final class Launcher {
-
-  private static final Logger LOG = LoggerFactory.getLogger(Launcher.class);
 
   /** The largest part of stderr that goes to the log: 64 KiB. */
   public static final int MAX_STDERR_BYTES = 64 << 10;
@@ -72,9 +70,7 @@ public final class Launcher {
       ExternalCheck check, CheckContext context, Duration timeout, Path privateDirectory) {
     boolean linux = Commands.isLinux();
     if (!linux && WARNED.compareAndSet(false, true)) {
-      LOG.warn(
-          "external_check.limits_unavailable: only the time limit applies to external checks on"
-              + " this operating system");
+      OfeEvent.EXTERNAL_CHECK_LIMITS_UNAVAILABLE.log();
     }
     Path home = privateDirectory.toAbsolutePath();
     try {
@@ -144,7 +140,7 @@ public final class Launcher {
     logStderr(check, stderr);
 
     if (overflowed) {
-      LOG.warn("external_check.output_too_large: check {}", check.id());
+      OfeEvent.EXTERNAL_CHECK_OUTPUT_TOO_LARGE.line().with("check", check.id()).log();
       return new LaunchOutcome.OutputInvalid(
           List.of(org.openfitnessframework.off.core.ViolationCode.RESOURCE_LIMIT.name()));
     }
@@ -213,7 +209,7 @@ public final class Launcher {
         }
       }
     } catch (IOException | RuntimeException e) {
-      LOG.warn("external_check.cleanup_failed: {}", e.getClass().getSimpleName());
+      OfeEvent.EXTERNAL_CHECK_CLEANUP_FAILED.line().exception(e).log();
     }
   }
 
@@ -247,12 +243,13 @@ public final class Launcher {
     if (bytes.length == 0) {
       return;
     }
-    LOG.info(
-        "external_check.stderr: check {}, {} byte(s){}: {}",
-        check.id(),
-        stderr.total(),
-        stderr.total() > bytes.length ? " (first " + bytes.length + " logged)" : "",
-        escape(new String(bytes, StandardCharsets.UTF_8)));
+    OfeEvent.EXTERNAL_CHECK_STDERR
+        .line()
+        .with("check", check.id())
+        .with("bytes", stderr.total())
+        .with("loggedBytes", bytes.length)
+        .with("stderr", escape(new String(bytes, StandardCharsets.UTF_8)))
+        .log();
   }
 
   /** Escapes line breaks and other control characters, so a check cannot forge log lines. */
@@ -278,7 +275,7 @@ public final class Launcher {
   }
 
   private static Thread daemon(String name, Runnable runnable) {
-    Thread thread = new Thread(runnable, name);
+    Thread thread = new Thread(LogContext.wrap(runnable), name);
     thread.setDaemon(true);
     return thread;
   }

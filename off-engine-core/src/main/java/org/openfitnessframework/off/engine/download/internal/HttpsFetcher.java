@@ -40,8 +40,7 @@ import org.openfitnessframework.off.engine.OfeCode;
 import org.openfitnessframework.off.engine.OffEngineInfo;
 import org.openfitnessframework.off.engine.download.Allowlist;
 import org.openfitnessframework.off.engine.download.DownloadSettings;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 
 /**
  * A minimal HTTPS client for snapshot downloads (PROJ-12): one {@code GET} per hop over HTTP/1.1
@@ -67,7 +66,6 @@ public final class HttpsFetcher {
 
   private static final int MAX_HEAD_BYTES = 64 * 1024;
   private static final int MAX_HEADERS = 128;
-  private static final Logger LOG = LoggerFactory.getLogger(HttpsFetcher.class);
 
   /** Opens TCP connections; replaceable in tests. */
   @FunctionalInterface
@@ -234,12 +232,13 @@ public final class HttpsFetcher {
               OfeCode.DOWNLOAD_TIMEOUT,
               start.describe() + ": the time limit of the order passed before the next try");
         }
-        LOG.info(
-            "download.retry: {} (try {} of {}, {})",
-            start.describe(),
-            attempt + 2,
-            MAX_RETRIES + 1,
-            e.code());
+        OfeEvent.DOWNLOAD_RETRY
+            .line()
+            .with("url", start.describe())
+            .with("attempt", attempt + 2)
+            .with("attempts", MAX_RETRIES + 1)
+            .with("code", e.code().name())
+            .log();
         try {
           sleeper.sleep(delay);
         } catch (InterruptedException interrupted) {
