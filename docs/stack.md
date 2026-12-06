@@ -17,6 +17,7 @@
   - `org.xerial:sqlite-jdbc` for GeoPackage, opened read-only, extension loading and `ATTACH` disabled; no geometry parsing in v1;
   - JSON Schema validation through off-core (networknt 3.x, remote `$ref` off). Exception (decided in #44, PROJ-9): off-core 0.1.0 has no public validator for arbitrary schemas, so `off-engine-checks` uses networknt `json-schema-validator` directly, at the same version as off-core (`json-schema-validator.version`), with the 2020-12 dialect, remote fetching off and every external load blocked, `format` annotation-only, and without the YAML module;
   - SLF4J 2.0 with Logback, JSON lines through the project's own Logback encoder (PROJ-15): Logback's `JsonEncoder` has fixed field names, and `logstash-logback-encoder` needs Jackson 2;
+  - Prometheus Java client 1.10.0 (`io.prometheus:prometheus-metrics-core`, `prometheus-metrics-exposition-textformats`, `prometheus-metrics-instrumentation-jvm`) for `/metrics` on the management port (PROJ-15, decided in #63);
   - JSpecify (`@Nullable`).
 - **JWT / JWS:** the JDK's crypto plus strict parsers, as in off-core (report signing through off-core's `Signer`, gateway JWT verification in `off-engine-server`). No JOSE library at runtime; Nimbus JOSE+JWT in test scope only.
 - **Tests:**

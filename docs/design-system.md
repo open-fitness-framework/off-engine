@@ -47,12 +47,14 @@ Follows off-core's API guide:
   - `GET /v1/jobs/{id}/report` → the compact JWS as `application/vc+jwt`.
   - A job belongs to the subject that created it; other subjects get `404`, never `403`, so that job ids leak nothing.
 - **Errors:** RFC 9457 `application/problem+json` with `type`, `title`, `status`, a stable `code` and, for invalid input, `violations` (`code`, `pointer`, `message`). Error text never contains file paths, internal host names, record contents or tokens.
-- **Public endpoints:** the issuer JWKS (path from the issuer configuration, default `/.well-known/jwks.json`), `/openapi.json`, `/evidence/{digest}` (only when the OFE hosts evidence), `/livez`, `/readyz`; `/health` with the health token (from `HEALTH_TOKEN_FILE`); `/metrics` when switched on.
+- **Public endpoints:** the issuer JWKS (path from the issuer configuration, default `/.well-known/jwks.json`), `/openapi.json`, `/evidence/{digest}` (only when the OFE hosts evidence), `/livez`, `/readyz`; `/health` with the health token (from `HEALTH_TOKEN_FILE`); `/metrics` when switched on, on its own management port (default `9464`), never on the API port (PROJ-15).
 - Limits (request size, number of files, download size) are part of the OpenAPI document and answered with `413` / `422` and a problem code.
 
 ## Logs
 
-- JSON lines on stdout: `ts` (UTC, RFC 3339), `level`, `event` (stable dotted name, e.g. `job.started`, `check.timeout`), `jobId`, `client` (subject only), plus event fields.
+- `serve` and `runner`: JSON lines on stdout: `ts` (UTC, RFC 3339), `level`, `event` (stable dotted name, e.g. `job.started`, `check.timeout`), the context fields `requestId` and `jobId`, plus the event's fields (e.g. `client`, the subject only), all top-level members. Other commands: readable text lines on stderr, JSON lines with `--log-format json`.
+- Every line is an event of the catalogue in `docs/operations.md` (`OfeEvent` in the code); new log lines add an event there first. Levels `ERROR`, `WARN`, `INFO` (default), `DEBUG` (`--log-level`, `OFE_LOG_LEVEL`, `log.level`).
+- Exceptions are logged as class names only, never with their messages; library lines (`library.log`) keep only the logger name.
 - Never record contents, tokens, key material, URL query strings or credentials. URLs are logged as scheme, host and path.
 - Exception (PROJ-11 AC-6): up to 64 KiB of an external check's stderr is logged (`external_check.stderr`) so that check authors can diagnose failures; it never goes into a report. Check authors must not write record contents or secrets to stderr.
 

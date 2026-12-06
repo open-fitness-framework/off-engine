@@ -18,7 +18,7 @@ The test environment runs two services from the same image: `ofe` (`ofe serve`, 
 - user `10002:10001` (`ofe-runner`, primary group `ofe`); `ofe serve` runs as `10001:10001` (`ofe`), the image's default. Both users exist in the image with fixed ids;
 - `network_mode: none`, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges`, a small tmpfs at `/tmp`, memory, CPU and process limits (test environment: 1 GiB, 1 CPU, 256 processes), `restart: unless-stopped`;
 - no secrets and no secret mounts; only the check settings (plug-in and external-checks directories, `checksDisable`, check configuration, artifact directories, check limits). Any other `OFE_…` setting makes `ofe runner` exit with `RUNNER_CONFIG_NOT_ALLOWED` (exit code 2);
-- mounts: the job volume (read-write), the plug-in, external-checks and artifact directories and the check configuration file read-only, with the same content as in the `ofe` service. A different content gives a `hello` mismatch (`RUNNER_MISMATCH` in the OFE's log, `/readyz` 503 until both match);
+- mounts: the job volume (read-write), the plug-in, external-checks and artifact directories and the check configuration file read-only, with the same content as in the `ofe` service. A different content gives a `hello` mismatch (`runner.mismatch` in the OFE's log, `/readyz` 503 until both match);
 - the process limit of external checks (`OFE_EXTERNAL_CHECK_MAX_PROCESSES`, default 64) is the kernel's per-user limit and counts every thread of `ofe-runner`, the runner JVM's included; raise it for checks that start subprocesses;
 - health check `ofe runner --probe` (exit 0 when the runner process is alive and has loaded its registry; it uses neither network nor the socket). The `ofe` service's container health check requests `/livez` (with the image's Python 3; the image has no curl).
 
@@ -106,8 +106,8 @@ Components that are not configured are not listed in `/health`. `/readyz` fails 
 
 ## 5. Observability and watchdog
 
-- **Logs and host metrics:** not shipped from this project (no host). The application writes JSON lines to stdout (`ts`, `level`, `event`, `jobId`, `client`), never record contents, tokens, key material or URL query strings, so that Grafana Alloy in the combined deployment can collect them without changes (PROJ-15).
-- **App metrics (`/metrics`):** available behind a configuration switch (Prometheus format: jobs, queue length, check durations and failures, downloads), off by default (PROJ-15). `observability.metrics` in `.factory/delivery.json` stays `false` because nothing is deployed here.
+- **Logs and host metrics:** not shipped from this project (no host). `ofe serve` and `ofe runner` write JSON lines to stdout so that Grafana Alloy in the combined deployment can collect them without changes (PROJ-15, see "Log lines" below).
+- **App metrics (`/metrics`):** off by default; when on, served on a separate management port (PROJ-15, see "Metrics" below). `observability.metrics` in `.factory/delivery.json` stays `false` because nothing is deployed here.
 - **Watchdog:** none in this project (`watchdog.provider: none`). Heartbeats, backup and restore-test checks belong to the combined deployment.
 - **GitHub Actions probe:** off.
 - **External HTTP check:** none.
@@ -116,6 +116,108 @@ Instead, for this project:
 - **CI failures on `main`** notify the maintainers through GitHub.
 - **Dependabot alerts and security updates** for Maven, GitHub Actions, Docker and uv; the image is scanned in CI (`image.scan`).
 - **Security reports** through GitHub private vulnerability reporting (switched on by the human, section 11).
+
+### Log lines (PROJ-15)
+
+- **Where:** `ofe serve` and `ofe runner` write one JSON object per line to stdout. Every other command (and `ofe runner --probe`) writes readable text lines to stderr, or JSON lines with `--log-format json`; stdout stays for results.
+- **Format:** `ts` (UTC, RFC 3339 with milliseconds), `level`, `event`, then the context fields, then the event's fields, all top-level members. Numbers and booleans are JSON numbers and booleans; lists are arrays of strings. Example: `{"ts":"2026-12-06T10:15:02.120Z","level":"INFO","event":"job.finished","requestId":"0b1c…","jobId":"7f9e…","client":"github|1001","status":"succeeded","durationMs":5120,"statements":3,"reportId":"https://…"}`.
+- **Level:** `ERROR`, `WARN`, `INFO` (default) or `DEBUG`; lines below it are not written. `--log-level`, `OFE_LOG_LEVEL` or `log.level` in the configuration file. `http.request` is written only at `DEBUG`.
+- **Context fields:** `requestId` on every line of a request and of the job it created, including the runner's lines for that job (`X-Request-Id` of the request if it has 1 to 128 characters of `[A-Za-z0-9._-]`, otherwise a new id; the response returns it in `X-Request-Id`); `jobId` on every line of a job (`job.*`, `download.*`, `check.*`, `report.issued`, the runner's lines).
+- **Never logged:** record contents (parameters, values, details, limitations), evidence contents, a check's stdout, tokens, claims, key material, URL query strings and fragments, exception messages (only class names). The only exceptions are up to 64 KiB of an external check's stderr (`external_check.stderr`, PROJ-11) and the URL's scheme, host and path. `LogLeakIT` checks this with the runnable JAR.
+- **Logging failures** (stdout closed) never stop the service or a job.
+
+**Event catalogue.** Every line is one of these events, with exactly these fields; `?` marks a field that is left out when it has no value. `OfeEvent` in `off-engine-core` is the source; `EventCatalogueDocTest` keeps this table and the code equal.
+
+| Event | Level | Fields | When |
+|---|---|---|---|
+| `service.started` | INFO | `service`, `version`, `host?`, `port?`, `gateway?`, `checksRunner?`, `metricsPort?` | `serve` or `runner` is up (`host`, `port`, `gateway`, `checksRunner`, `metricsPort` only for `serve`) |
+| `service.stopping` | INFO | `service`, `queuedCancelled?`, `running?`, `graceSeconds?` | shutdown begins (`serve`: queued jobs cancelled, jobs still running, grace period) |
+| `service.stopped` | INFO | `service` | shutdown done |
+| `config.loaded` | INFO | `service`, `file`, `settings` | configuration read: whether a file was used and the names of the settings, never their values |
+| `service.loopback_only` | INFO | `subject`, `host` | no gateway configured: the job API binds to loopback only |
+| `jwks.external` | INFO | `issuer`, `jwksPath` | the issuer JWKS is served by someone else at the given path |
+| `evidence.external` | INFO | – | evidence is served by someone else (`evidenceBaseUrl`) |
+| `checks.local` | WARN | – | checks run inside the `serve` process (`checks.runner=local`, not for production) |
+| `checks.remote` | INFO | `socket`, `runnerWaitSeconds` | checks run in the runner, reached through the socket |
+| `checks.loaded` | INFO | `checks`, `registryDigest`, `checkConfigurationDigest`, `parallelism`, `timeoutSeconds`, `artifactDirectories` | check registry loaded: check count, digests, parallelism, timeout |
+| `assess.configured` | INFO | `checkConfiguration?`, `artifactDirectories` | check configuration and artifact directories of `serve` |
+| `keys.loaded` | INFO | `kid`, `thumbprint`, `previousKeys` | signing key loaded: `kid`, thumbprint, number of previous keys (never key material) |
+| `keys.permissions_unchecked` | WARN | `what`, `file` | file permissions could not be checked on this file system |
+| `health.no_token` | INFO | – | no health token: `/health` answers 401 |
+| `health.empty_token` | WARN | – | the health token file is empty: `/health` answers 401 |
+| `health.token_loaded` | INFO | – | health token read (never its value) |
+| `http.request` | DEBUG | `method`, `route`, `status`, `durationMs` | one HTTP request: method, route template (never a concrete id), status, duration |
+| `request.error` | ERROR | `method`, `route`, `exception` | a request failed with an internal error (exception class names only) |
+| `auth.rejected` | INFO | `reason`, `forwardedFor?` | a job request was refused (401, or 403 `ROLE_MISSING`): reason code and `X-Forwarded-For`, never the token or a claim |
+| `gateway_jwks.fetched` | INFO | `keys`, `url` | gateway JWKS fetched (URL without query) |
+| `gateway_jwks.fetch_failed` | WARN | `url`, `exception`, `keysAvailable` | gateway JWKS fetch failed; whether older keys are still available |
+| `health.check_failed` | WARN | `component`, `exception` | a health component could not be checked |
+| `health.up` | INFO | `component` | a health component changed to up |
+| `health.down` | WARN | `component`, `error`, `critical` | a health component changed to down, with its fixed error text |
+| `job.accepted` | INFO | `jobId`, `client`, `statements` | a job was queued |
+| `job.started` | INFO | `jobId`, `client`, `queuedMs` | a worker took the job; time spent in the queue |
+| `job.finished` | INFO | `jobId`, `client`, `status`, `durationMs`, `statements`, `reportId?`, `code?` | the job ended: status, run time from start to end (0 if it never started), statements, report id or problem code |
+| `job.error` | ERROR | `jobId`, `client`, `exception` | internal error while running a job |
+| `job.cancel_slow` | WARN | `jobId`, `client`, `waitSeconds` | a cancelled job's worker did not stop in time |
+| `jobdir.leftovers_deleted` | INFO | `directories` | job directories left from an earlier run were deleted at startup |
+| `jobdir.cleanup_failed` | WARN | `exception` | a job directory could not be deleted |
+| `report.discard_failed` | WARN | `exception` | a report of a cancelled job could not be deleted |
+| `assess.started` | INFO | `statements`, `profile?` | an assessment begins: statements, profile id |
+| `assess.rejected` | INFO | `codes` | the assessment was refused before any check ran: problem codes |
+| `download.started` | INFO | `file`, `url` | a download begins (URL: scheme, host and path only) |
+| `download.retry` | INFO | `url`, `attempt`, `attempts`, `code` | a download is retried after a transient error |
+| `download.finished` | INFO | `file`, `bytes`, `durationMs` | a download completed: bytes, duration |
+| `download.failed` | WARN | `file`, `code`, `bytes`, `durationMs` | a download failed: problem code, bytes so far, duration |
+| `download.pool_not_stopped` | WARN | – | the download threads did not stop in time |
+| `check.missing` | INFO | `statement`, `definition` | no check is registered for a statement's definition |
+| `check.timeout` | WARN | `statement`, `check`, `definition`, `timeoutSeconds` | a check ran into its timeout |
+| `check.failed` | WARN | `statement`, `check`, `definition`, `cause` | a check failed without a result |
+| `check.output_invalid` | WARN | `statement`, `check`, `definition`, `violations` | a check's output was invalid: violation codes |
+| `check.finished` | INFO | `statement`, `check`, `result`, `replaced`, `durationMs?` | a statement was judged: check id, result, replacement code (`none`) and, when known, run time (in remote mode the runner's) |
+| `evidence.limit_exceeded` | WARN | `record`, `violations` | a record's evidence exceeded a limit |
+| `report.plugin_rejected` | WARN | `record`, `check`, `violations` | a plug-in's record was rejected by the report validation |
+| `evidence.stored` | INFO | `files`, `reused` | evidence files stored: new and reused |
+| `evidence.store_failed` | ERROR | `code`, `sha256` | an evidence file could not be stored |
+| `evidence.corrupt` | ERROR | `sha256` | a stored evidence file does not match its digest |
+| `report.too_large` | ERROR | `reportId`, `bytes`, `limit` | the report is larger than allowed |
+| `report.invalid` | ERROR | `part`, `codes` | the report failed validation: part and codes |
+| `report.self_verification_failed` | ERROR | `reportId` | the signed report did not verify with the OFE's own JWKS |
+| `report.issued` | INFO | `reportId`, `records`, `evidenceFiles` | a report was signed: id, records, evidence files |
+| `external_check.limits_unavailable` | WARN | – | `setsid`/`prlimit` missing: limits for external checks are not available |
+| `external_check.output_too_large` | WARN | `check` | an external check wrote more than allowed to stdout |
+| `external_check.cleanup_failed` | WARN | `exception` | an external check's process group could not be cleaned up |
+| `external_check.stderr` | INFO | `check`, `bytes`, `loggedBytes`, `stderr` | stderr of an external check, at most 64 KiB, control characters escaped (PROJ-11) |
+| `runner.connected` | INFO | `registryDigest` | the OFE is connected to a runner whose `hello` matches |
+| `runner.lost` | WARN | `reason` | the runner connection was lost (`silent` or `disconnected`) |
+| `runner.mismatch` | WARN | `peer`, `protocol`, `protocolMatches`, `registryMatches`, `checkConfigurationMatches` | the runner's `hello` differs (`RUNNER_MISMATCH`): which parts match |
+| `runner.not_connected` | INFO | – | no runner connected (yet) |
+| `runner.unavailable` | WARN | – | a job found no ready runner within `runnerWait` (`RUNNER_UNAVAILABLE`) |
+| `runner.not_sent` | WARN | `exception` | a job could not be sent to the runner |
+| `runner.job_sent` | INFO | `statements` | a job was sent to the runner |
+| `runner.job_result` | INFO | `runTimesIgnored` | the runner's result arrived; number of run times ignored as implausible |
+| `runner.failed` | WARN | `reason` | the runner failed during a job (`RUNNER_FAILED`) |
+| `runner.protocol_error` | WARN | `peer`, `reason` | a protocol message was invalid |
+| `runner.result_ignored` | WARN | `resultJobId` | a result for another job was ignored |
+| `runner.listening` | INFO | `clientUser` | the runner listens on its socket for the given user |
+| `runner.client_refused` | WARN | `reason` | a client was refused (`other_user` or `busy`) |
+| `runner.client_connected` | INFO | – | the OFE connected to the runner |
+| `runner.client_disconnected` | INFO | `exception?` | the OFE disconnected from the runner |
+| `runner.job_started` | INFO | `statements` | the runner started a job |
+| `runner.job_finished` | INFO | `durationMs` | the runner finished a job |
+| `runner.job_dropped` | INFO | `reason` | the runner dropped a job (`client_gone` or `cancelled`) |
+| `runner.job_error` | ERROR | `exception` | internal error in the runner while running a job |
+| `runner.result_not_sent` | WARN | `exception` | the runner could not send a result |
+| `runner.output_invalid` | WARN | `record`, `violations` | a check's output in the runner was invalid |
+| `runner.share_failed` | WARN | `exception` | the runner could not open a check's output to the OFE's group |
+| `library.log` | DEBUG | `logger`, `exception?` | a line of a library (Jetty, Javalin, …) at its own level (Jetty and Javalin at `WARN` or above): only the logger name and exception class names, never the message |
+
+### Metrics (PROJ-15)
+
+- **Switch:** `metrics.enabled` (`OFE_METRICS_ENABLED`, `--metrics-enabled`, default `false`). Off, no port is opened.
+- **Where:** `GET /metrics` in the Prometheus text format on the management port `metrics.port` (`OFE_METRICS_PORT`, `--metrics-port`, default `9464`), bound to the same address as the API; never on the API port. The port must differ from the API port; a port in use stops `ofe serve` with exit code 2 and a message naming the port.
+- **Metrics:** `ofe_jobs_total` (`status`, `code`, `none` without a problem), `ofe_jobs_queued`, `ofe_jobs_running`, `ofe_job_duration_seconds` (`status`; from start to end, 0 for a job that never started), `ofe_checks_total` (`check`, `result`, `replaced`), `ofe_check_duration_seconds` (`check`; in remote mode the run time the runner reports, implausible values are not recorded), `ofe_downloads_total` and `ofe_download_bytes_total` (`result`: `ok` or the problem code), `ofe_reports_issued_total`, `ofe_runner_up` (always 0 with `checks.runner=local`), `ofe_auth_rejected_total`, `ofe_build_info` (`version`, `commit`, `registry_digest`) and the standard JVM metrics (`jvm_…`, `process_…`).
+- **Labels** come only from fixed sets (statuses, codes, results) or the check registry (check ids, escaped per the text format), never from subjects, job or report ids, URLs, host names or record values.
+- **Counters follow the log:** the metrics change only through the events `job.finished`, `check.finished`, `download.finished`, `download.failed`, `report.issued` and `auth.rejected`, so logs and metrics never disagree. `ofe_checks_total` and `ofe_check_duration_seconds` appear with the first statement judged.
 
 ## 6. Secrets
 
@@ -127,7 +229,7 @@ No Infisical project in this project: nothing runs here. The secrets below are t
 | `HEALTH_TOKEN_FILE` | path of the file with the token for `/health` (the token itself is the secret; a `HEALTH_TOKEN` environment variable is refused, PROJ-3) |
 | `OFE_OFC_TOKEN_FILE` | only with publishing (PROJ-17): path of the file with the OFE's bearer token for the OFC (a gateway token with the role `ofc:publish`), read before every attempt so the deployment can rotate it; a token in an environment variable (`OFE_OFC_PUBLISH_TOKEN`) is refused |
 
-Configuration, not secret: configuration file (`OFE_CONFIG`), issuer identity (`OFE_ISSUER`, HTTPS URI), report id base (`OFE_REPORT_ID_BASE`), operator (`OFE_OPERATOR`), validity (`OFE_VALID_FOR`), key history file (`OFE_KEY_HISTORY_FILE`), gateway issuer, audience and JWKS URL, download controls (PROJ-12: allowlist `OFE_DOWNLOAD_ALLOWLIST`, extra CA file `OFE_DOWNLOAD_CA_FILE` with public CA certificates only, size limits `OFE_DOWNLOAD_MAX_FILE_BYTES` / `OFE_DOWNLOAD_MAX_ORDER_BYTES`, time limits `OFE_DOWNLOAD_CONNECT_TIMEOUT` / `OFE_DOWNLOAD_IDLE_TIMEOUT` / `OFE_DOWNLOAD_TOTAL_TIMEOUT`, `OFE_DOWNLOAD_PARALLELISM`), `checks.runner` (`OFE_CHECKS_RUNNER`, `remote` by default for `serve`, `local` runs checks inside the OFE process, PROJ-14), `runnerWait` (`OFE_RUNNER_WAIT`, default `PT5M`), HTTP service (PROJ-13: `OFE_BIND`, `OFE_GATEWAY_ISSUER` / `OFE_GATEWAY_AUDIENCE` / `OFE_GATEWAY_JWKS_URL` (all three or none), `OFE_GATEWAY_ROLE_CLAIM` default `roles`, `OFE_GATEWAY_ROLE_VALUE` default `ofe:submit`, `OFE_PUBLIC_BASE_URL`, `OFE_JOB_QUEUE_SIZE` default 100, `OFE_JOB_WORKERS` default 2, `OFE_JOBS_PER_SUBJECT` default 10, `OFE_JOB_RETENTION` default `PT24H`, `OFE_SHUTDOWN_GRACE_PERIOD` default `PT30S`), data, key, job and plug-in directories, external checks (PROJ-11: `OFE_EXTERNAL_CHECKS_DIR`, `OFE_CHECKS_DISABLE`, limits `OFE_EXTERNAL_CHECK_MAX_MEMORY_BYTES` default 2 GiB and `OFE_EXTERNAL_CHECK_MAX_PROCESSES` default 64; the file size limit of a check is `OFE_MAX_EVIDENCE_FILE_BYTES`). External check processes never see the OFE's environment: they get exactly `PATH`, `LANG`, `TZ`, `HOME` and `TMPDIR`.
+Configuration, not secret: configuration file (`OFE_CONFIG`), issuer identity (`OFE_ISSUER`, HTTPS URI), report id base (`OFE_REPORT_ID_BASE`), operator (`OFE_OPERATOR`), validity (`OFE_VALID_FOR`), key history file (`OFE_KEY_HISTORY_FILE`), gateway issuer, audience and JWKS URL, download controls (PROJ-12: allowlist `OFE_DOWNLOAD_ALLOWLIST`, extra CA file `OFE_DOWNLOAD_CA_FILE` with public CA certificates only, size limits `OFE_DOWNLOAD_MAX_FILE_BYTES` / `OFE_DOWNLOAD_MAX_ORDER_BYTES`, time limits `OFE_DOWNLOAD_CONNECT_TIMEOUT` / `OFE_DOWNLOAD_IDLE_TIMEOUT` / `OFE_DOWNLOAD_TOTAL_TIMEOUT`, `OFE_DOWNLOAD_PARALLELISM`), `checks.runner` (`OFE_CHECKS_RUNNER`, `remote` by default for `serve`, `local` runs checks inside the OFE process, PROJ-14), `runnerWait` (`OFE_RUNNER_WAIT`, default `PT5M`), HTTP service (PROJ-13: `OFE_BIND`, `OFE_GATEWAY_ISSUER` / `OFE_GATEWAY_AUDIENCE` / `OFE_GATEWAY_JWKS_URL` (all three or none), `OFE_GATEWAY_ROLE_CLAIM` default `roles`, `OFE_GATEWAY_ROLE_VALUE` default `ofe:submit`, `OFE_PUBLIC_BASE_URL`, `OFE_JOB_QUEUE_SIZE` default 100, `OFE_JOB_WORKERS` default 2, `OFE_JOBS_PER_SUBJECT` default 10, `OFE_JOB_RETENTION` default `PT24H`, `OFE_SHUTDOWN_GRACE_PERIOD` default `PT30S`), data, key, job and plug-in directories, external checks (PROJ-11: `OFE_EXTERNAL_CHECKS_DIR`, `OFE_CHECKS_DISABLE`, limits `OFE_EXTERNAL_CHECK_MAX_MEMORY_BYTES` default 2 GiB and `OFE_EXTERNAL_CHECK_MAX_PROCESSES` default 64; the file size limit of a check is `OFE_MAX_EVIDENCE_FILE_BYTES`). Logs and metrics (PROJ-15): `OFE_LOG_LEVEL` (default `INFO`), `OFE_METRICS_ENABLED` (default `false`), `OFE_METRICS_PORT` (default `9464`). External check processes never see the OFE's environment: they get exactly `PATH`, `LANG`, `TZ`, `HOME` and `TMPDIR`.
 
 **Dependency on Infisical:** none in this project. The combined deployment decides how it provides the files and variables above.
 

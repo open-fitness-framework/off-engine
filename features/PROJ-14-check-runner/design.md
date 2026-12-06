@@ -15,7 +15,7 @@ off-engine-core (engine, knows neither HTTP nor CLI)
 |   |                          checks.runner=local, and inside the runner itself
 |   +-- CheckTask              one statement to run, with its output directory
 +-- runner
-    +-- RunnerProtocol         the protocol id …/ofe/runner-protocol/v1, socket path, limits
+    +-- RunnerProtocol         the protocol id …/ofe/runner-protocol/v2 (v1 until PROJ-15 added `requestId` and run times), socket path, limits
     +-- RunnerHello            protocol version, registry digest, check-configuration digest
     +-- RemoteChecks           the OFE's side: one connection, hello, ping, one job at a time,
     |                          readiness for /readyz, waiting, deadlines; a CheckRunner
