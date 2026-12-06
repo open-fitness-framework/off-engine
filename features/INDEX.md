@@ -19,7 +19,7 @@ Next free ID: PROJ-18
 | PROJ-11 | External check protocol v1 and Python reference check | Product | Done | [PROJ-11-external-check-protocol](PROJ-11-external-check-protocol/) |
 | PROJ-12 | Snapshot downloads: HTTPS file list, SSRF controls, private-host allowlist, binding check | Product | Done | [PROJ-12-snapshot-downloads](PROJ-12-snapshot-downloads/) |
 | PROJ-13 | HTTP service: job API, OpenAPI 3.1, gateway JWT, JWKS and evidence endpoints | Product | Done | [PROJ-13-http-service](PROJ-13-http-service/) |
-| PROJ-14 | Check runner (`ofe runner`, Unix socket, job volume) | Product | Planned | [PROJ-14-check-runner](PROJ-14-check-runner/) |
+| PROJ-14 | Check runner (`ofe runner`, Unix socket, job volume) | Product | Done | [PROJ-14-check-runner](PROJ-14-check-runner/) |
 | PROJ-15 | Application observability: JSON logs, `/metrics` | Product | Planned | [PROJ-15-observability](PROJ-15-observability/) |
 | PROJ-16 | Release: Maven Central, runnable JAR, GHCR image | Product | Planned | [PROJ-16-release](PROJ-16-release/) |
 | PROJ-17 | Publishing to the OFC (`publish`) | Product | Roadmap | |
