@@ -157,6 +157,18 @@ class ServeCommandTest {
     assertThat(publish.retryFor()).isEqualTo(java.time.Duration.ofHours(24));
     assertThat(publish.parallelism()).isEqualTo(5);
     assertThat(logged("publish.evidence_url_mismatch")).isFalse();
+
+    env.put("OFE_EVIDENCE_BASE_URL", "https://files.example/evidence/");
+    serve(
+            "serve",
+            "--checks-runner",
+            "local",
+            "--ofc",
+            "https://ofc.example/",
+            "--token-file",
+            token)
+        .prepare();
+    assertThat(logged("publish.evidence_url_mismatch")).isTrue();
   }
 
   @Test
