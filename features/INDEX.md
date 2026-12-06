@@ -2,7 +2,7 @@
 
 > Central overview. `/init` created the feature map, `/write-spec` writes the specs, the factory maintains the status.
 
-Next free ID: PROJ-18
+Next free ID: PROJ-19
 
 | ID | Feature | Type | Status | Folder |
 |----|---------|------|--------|--------|
@@ -22,17 +22,18 @@ Next free ID: PROJ-18
 | PROJ-14 | Check runner (`ofe runner`, Unix socket, job volume) | Product | Done | [PROJ-14-check-runner](PROJ-14-check-runner/) |
 | PROJ-15 | Application observability: JSON logs, `/metrics` | Product | Planned | [PROJ-15-observability](PROJ-15-observability/) |
 | PROJ-16 | Release: Maven Central, runnable JAR, GHCR image | Product | Planned | [PROJ-16-release](PROJ-16-release/) |
-| PROJ-17 | Publishing to the OFC (`publish`) | Product | Roadmap | |
+| PROJ-17 | Publishing to the OFC (`publish`): reports and evidence, from `ofe publish` and after every job of `serve` | Product | Planned | [PROJ-17-ofc-publishing](PROJ-17-ofc-publishing/) |
+| PROJ-18 | Publishing the OFE's own artifacts to the OFC (method document, manifest and order formats, definitions) | Product | Roadmap | |
 
 **Build order:**
 ```
 P0: PROJ-1 → PROJ-2 → PROJ-4 ∥ PROJ-5 ∥ PROJ-6 → PROJ-7 → PROJ-8 ∥ PROJ-12 → PROJ-9 → PROJ-10
 P1: PROJ-11 (after PROJ-10) ∥ PROJ-13 (after PROJ-8, PROJ-12) → PROJ-14 (after PROJ-11, PROJ-13) → PROJ-3 ∥ PROJ-15 → PROJ-16
-P2: PROJ-17 (waits for the off-catalogue publisher API)
+P2: PROJ-17 (after PROJ-15 and off-catalogue PROJ-7, report ingest) ∥ PROJ-18 (waits for off-catalogue PROJ-6, definition publication)
 Product features start as soon as PROJ-2 is done.
 ```
 
-Dependencies in detail (summary of each spec's own Dependencies section, which decides; check it before every handover): PROJ-2 ← 1 · PROJ-3 ← 2, 5, 8, 13, 14 · PROJ-7 ← 4, 5, 6 · PROJ-8 ← 5, 6, 7 · PROJ-9 ← 6, 7, 8 · PROJ-10 ← 4, 5, 6, 7, 8, 9 · PROJ-11 ← 6, 7, 8, 9, 10 · PROJ-12 ← 4, 7 · PROJ-13 ← 2, 5, 7, 8, 12 · PROJ-14 ← 6, 8, 11, 13 · PROJ-15 ← 13, 14 · PROJ-16 ← 2, 10, 14 · PROJ-17 ← 8 and the OFC publisher API
+Dependencies in detail (summary of each spec's own Dependencies section, which decides; check it before every handover): PROJ-2 ← 1 · PROJ-3 ← 2, 5, 8, 13, 14 · PROJ-7 ← 4, 5, 6 · PROJ-8 ← 5, 6, 7 · PROJ-9 ← 6, 7, 8 · PROJ-10 ← 4, 5, 6, 7, 8, 9 · PROJ-11 ← 6, 7, 8, 9, 10 · PROJ-12 ← 4, 7 · PROJ-13 ← 2, 5, 7, 8, 12 · PROJ-14 ← 6, 8, 11, 13 · PROJ-15 ← 13, 14 · PROJ-16 ← 2, 10, 14 · PROJ-17 ← 3, 5, 7, 8, 13, 15 and off-catalogue PROJ-5, PROJ-7, PROJ-16 · PROJ-18 ← off-catalogue PROJ-6, PROJ-16
 
 The JSON shapes of the manifest format (PROJ-4) and the external check protocol (PROJ-11) are decided in their `/write-spec` interviews.
 
