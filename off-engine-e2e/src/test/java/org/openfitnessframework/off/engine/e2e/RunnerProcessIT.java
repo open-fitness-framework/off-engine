@@ -164,7 +164,7 @@ class RunnerProcessIT {
   @Order(2)
   void aRunnerWithOtherChecksIsAMismatch() throws Exception {
     runner = startRunner(false); // without the plug-in: another registry digest
-    awaitLog(serveLog, "RUNNER_MISMATCH");
+    awaitLog(serveLog, "runner.mismatch");
     assertThat(send("GET", "/readyz", null).statusCode()).isEqualTo(503);
     stop(runner);
   }
