@@ -17,6 +17,7 @@ public final class ApiException extends RuntimeException {
 
   /** The problem code. */
   private final ServiceCode code;
+
   private final transient List<EngineViolation> violations;
   private final transient Map<String, String> headers;
 
