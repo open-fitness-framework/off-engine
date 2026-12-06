@@ -48,7 +48,7 @@ public record ServicePaths(@Nullable String issuerPath, @Nullable String evidenc
       }
       if (issuerPath.equals(WELL_KNOWN_JWKS)) {
         issuerPath = null;
-      } else if (collides(issuerPath) || !servable(issuerPath)) {
+      } else if (collides(issuerPath)) {
         return Checked.failed(
             OfeCode.PATH_COLLISION,
             "configuration",
@@ -56,7 +56,7 @@ public record ServicePaths(@Nullable String issuerPath, @Nullable String evidenc
                 + issuerPath
                 + " below publicBaseUrl collides with a path of the API ("
                 + String.join(", ", API_PATHS)
-                + ") or cannot be served; choose another issuer URI");
+                + "); choose another issuer URI");
       }
     }
     String evidencePrefix = evidenceBaseUrl == null ? null : below(publicBaseUrl, evidenceBaseUrl);
@@ -65,7 +65,6 @@ public record ServicePaths(@Nullable String issuerPath, @Nullable String evidenc
       boolean clash =
           evidencePrefix.equals("/")
               || collides(trimmed)
-              || !servable(evidencePrefix)
               || (issuerPath != null
                   && (issuerPath.equals(trimmed) || issuerPath.startsWith(evidencePrefix)));
       if (clash) {
@@ -125,9 +124,5 @@ public record ServicePaths(@Nullable String issuerPath, @Nullable String evidenc
       }
     }
     return false;
-  }
-
-  private static boolean servable(String path) {
-    return path.chars().noneMatch(c -> c == '{' || c == '}' || c == '<' || c == '>' || c == '*');
   }
 }
