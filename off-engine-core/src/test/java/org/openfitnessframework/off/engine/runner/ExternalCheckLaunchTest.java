@@ -362,7 +362,8 @@ class ExternalCheckLaunchTest {
   void stderrGoesToTheLogAndNeverToTheReport() throws IOException {
     StatementResult result =
         run(
-            "sys.stderr.write('diagnostic-marker ' + 'y' * 100000)\nsys.stderr.flush()\n"
+            "sys.stderr.write('diagnostic-marker\\n2026 forged line\\x1b[31m ' + 'y' * 100000)\n"
+                + "sys.stderr.flush()\n"
                 + MEASURED,
             M1);
     assertThat(result.record().toString()).doesNotContain("diagnostic-marker");
@@ -372,8 +373,12 @@ class ExternalCheckLaunchTest {
             .filter(m -> m.contains("stderr"))
             .toList();
     assertThat(messages).hasSize(1);
-    assertThat(messages.get(0)).contains("diagnostic-marker").contains("first 65536 logged");
-    assertThat(messages.get(0).length()).isLessThan(66_000);
+    // line breaks and control characters are escaped: a check cannot forge log lines
+    assertThat(messages.get(0))
+        .contains("diagnostic-marker\\n2026 forged line\\u001b[31m")
+        .doesNotContain("\n")
+        .contains("first 65536 logged");
+    assertThat(messages.get(0).length()).isLessThan(67_000);
   }
 
   // ------------------------------------------------------------------------------------- AC-9
@@ -571,6 +576,8 @@ class ExternalCheckLaunchTest {
 
   @Test
   void exceedingTheProcessLimitIsCheckFailed() throws IOException {
+    // Linux does not enforce RLIMIT_NPROC for root
+    org.junit.jupiter.api.Assumptions.assumeFalse("root".equals(System.getProperty("user.name")));
     assertReplaced(
         run(
             "kids = []\n"
