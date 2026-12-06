@@ -40,6 +40,7 @@ class OpenApiE2EIT {
         .contains(
             "/livez",
             "/readyz",
+            "/health",
             "/openapi.json",
             "/.well-known/jwks.json",
             "/v1/jobs",

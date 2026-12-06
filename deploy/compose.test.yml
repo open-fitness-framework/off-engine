@@ -1,7 +1,8 @@
 # deploy/compose.test.yml: test environment in CI (environments.test in .factory/delivery.json).
 # Based on factory-pipelines templates/compose.test.yml (v0.3.1), adapted: no database (EC-1), two
 # services from the freshly built image (IMAGE). Every value here is a test value, not a secret.
-# The OFE is reachable at environments.test.url (http://localhost:8080).
+# The OFE is reachable at environments.test.url (http://localhost:8080); OFE_PORT changes the host
+# port (HealthContainerE2EIT starts a second project from this file).
 services:
   runner:
     image: ${IMAGE}
@@ -34,11 +35,17 @@ services:
   ofe:
     image: ${IMAGE}
     # The issuer's signing key is generated at every container start (in the tmpfs), so no key is
-    # ever committed (PROJ-13); `serve` refuses to start without one.
+    # ever committed (PROJ-13); `serve` refuses to start without one. The health token comes as a
+    # Compose secret (PROJ-3 AC-16); a bind-mounted secret keeps the checkout's mode (readable by
+    # others), which serve refuses (KEY_FILE_PERMISSIONS, AC-14), so it is copied to the tmpfs with
+    # mode 0600 first.
     command:
       - sh
       - -c
-      - ofe keys generate --issuer "$$OFE_ISSUER" --out "$$OFE_SIGNING_KEY_FILE" && exec ofe serve
+      - >-
+        ofe keys generate --issuer "$$OFE_ISSUER" --out "$$OFE_SIGNING_KEY_FILE"
+        && (umask 077 && cat /run/secrets/health_token > "$$HEALTH_TOKEN_FILE")
+        && exec ofe serve
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -60,16 +67,35 @@ services:
       # Checks run in the runner (PROJ-14 AC-3, the default); /readyz is 200 only after the
       # runner's hello matches.
       OFE_CHECKS_RUNNER: remote
-      # Recognizable test value; /health uses it from PROJ-3 on.
-      HEALTH_TOKEN: test-health-token
+      # The token for /health (PROJ-3) is read from this file, never from a variable: a
+      # HEALTH_TOKEN variable stops serve with HEALTH_TOKEN_IN_ENVIRONMENT (AC-15).
+      HEALTH_TOKEN_FILE: /tmp/health-token
+    secrets:
+      - health_token
     volumes:
       - data:/var/lib/ofe/data
       - jobs:/var/lib/ofe/jobs
     ports:
-      - "8080:8080"
+      - "${OFE_PORT:-8080}:8080"
+    healthcheck:
+      # Liveness only (PROJ-3 AC-11); the image has no curl, so its Python 3 makes the request.
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/livez', timeout=3)"
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
     depends_on:
       runner:
         condition: service_healthy
+
+secrets:
+  # Recognizable test token (not a secret), the file deploy/test-health-token.
+  health_token:
+    file: ./test-health-token
 
 volumes:
   data:
