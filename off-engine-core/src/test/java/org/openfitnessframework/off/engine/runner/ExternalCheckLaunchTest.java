@@ -567,7 +567,11 @@ class ExternalCheckLaunchTest {
   void exceedingTheFileSizeIsCheckFailed() throws IOException {
     assertReplaced(
         run(
-            "open(os.path.join(req['outputDir'], 'big'), 'wb').write(b'x' * 200000)\n" + MEASURED,
+            // CPython ignores SIGXFSZ, so the limit surfaces as OSError (EFBIG); a check
+            // that writes and closes its file normally fails with it
+            "with open(os.path.join(req['outputDir'], 'big'), 'wb') as f:\n"
+                + "    f.write(b'x' * 200000)\n"
+                + MEASURED,
             M1,
             Duration.ofSeconds(30),
             new LaunchSettings(1L << 30, 64, 100_000)),
