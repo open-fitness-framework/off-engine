@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: OFF Engine (OFE) HTTP API
-  version: 0.2.0
+  version: 0.3.0
   summary: Job API of the OFF Engine. Produces evidence only; never decides fitness.
   description: |
     Hand-written contract of the OFE's HTTP API. An endpoint that is not in this document does not
@@ -329,7 +329,9 @@ paths:
       summary: Readiness
       description: >-
         Answers 200 if the OFE can accept work: the data directory and the job directory are
-        writable. Answers 503 otherwise. The response never contains details. The gateway's JWKS
+        writable and, with `checks.runner=remote` (the default), the check runner is connected
+        and its `hello` matches the OFE's protocol, registry and check configuration. Answers 503
+        otherwise; jobs are still accepted then and wait for the runner. The response never contains details. The gateway's JWKS
         does not count.
       responses:
         "200":
@@ -617,10 +619,15 @@ components:
             - REPORT_TOO_LARGE
             - EVIDENCE_STORE_CORRUPT
             - EVIDENCE_STORE_FAILED
+            - RUNNER_UNAVAILABLE
+            - RUNNER_FAILED
             - INTERNAL_ERROR
           description: >-
             `ASSESSMENT_REJECTED`: the order was rejected while it ran (downloads, binding
-            mismatch, …), see `violations`; the others: no report could be issued.
+            mismatch, …), see `violations`; `RUNNER_UNAVAILABLE`: no ready check runner within
+            the configured wait (default 5 minutes); `RUNNER_FAILED`: the check runner died, the
+            connection to it dropped, or it did not answer by the job's deadline plus 30 s; the
+            others: no report could be issued. No report is issued in any of these cases.
         detail:
           type: string
         violations:

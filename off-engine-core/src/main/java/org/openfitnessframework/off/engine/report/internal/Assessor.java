@@ -68,7 +68,9 @@ import org.openfitnessframework.off.engine.evidence.StoredEvidence;
 import org.openfitnessframework.off.engine.evidence.internal.EvidenceAssembly;
 import org.openfitnessframework.off.engine.evidence.internal.UsedFile;
 import org.openfitnessframework.off.engine.execution.CheckExecutor;
+import org.openfitnessframework.off.engine.execution.CheckRunner;
 import org.openfitnessframework.off.engine.execution.CheckStatement;
+import org.openfitnessframework.off.engine.execution.LocalChecks;
 import org.openfitnessframework.off.engine.execution.StatementResult;
 import org.openfitnessframework.off.engine.execution.internal.GenericChecks;
 import org.openfitnessframework.off.engine.execution.internal.Limitations;
@@ -98,6 +100,7 @@ public final class Assessor {
 
   private final AssessmentSetup setup;
   private final SnapshotStage snapshots;
+  private final CheckRunner runner;
 
   /**
    * Creates the assessor.
@@ -106,7 +109,26 @@ public final class Assessor {
    * @param setup the setup
    */
   public Assessor(OffEngine engine, AssessmentSetup setup) {
+    this(engine, setup, null);
+  }
+
+  /**
+   * Creates the assessor with a check runner.
+   *
+   * @param engine the engine whose {@code bind} and {@code verifyBinding} are used
+   * @param setup the setup
+   * @param runner where the checks run, or {@code null} for this process
+   */
+  public Assessor(OffEngine engine, AssessmentSetup setup, @Nullable CheckRunner runner) {
     this.setup = Objects.requireNonNull(setup, "setup");
+    this.runner =
+        runner != null
+            ? runner
+            : new LocalChecks(
+                setup.registry(),
+                setup.execution(),
+                setup.clock(),
+                setup.artifactDirectories().artifactAccess());
     this.snapshots =
         new SnapshotStage(
             Objects.requireNonNull(engine, "engine"), new SnapshotDownloader(setup.downloads()));
@@ -238,12 +260,7 @@ public final class Assessor {
 
   private EngineValidation<AssessmentResult> run(
       Order order, Plan plan, SnapshotStage.Bound bound, String reportId, Path work) {
-    CheckExecutor executor =
-        new CheckExecutor(
-            setup.registry(),
-            setup.execution(),
-            setup.clock(),
-            setup.artifactDirectories().artifactAccess());
+    CheckExecutor executor = new CheckExecutor(setup.registry(), setup.execution(), runner);
     Instant startedAt = setup.clock().instant();
     Validation<List<StatementResult>> results =
         executor.execute(bound.snapshot(), plan.statements(), work);

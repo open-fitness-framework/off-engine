@@ -1,7 +1,9 @@
 package org.openfitnessframework.off.engine.runner.internal;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
@@ -9,6 +11,7 @@ import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.Validation;
 import org.openfitnessframework.off.core.ViolationCode;
 import org.openfitnessframework.off.core.json.JsonArray;
+import org.openfitnessframework.off.core.json.JsonBoolean;
 import org.openfitnessframework.off.core.json.JsonLimits;
 import org.openfitnessframework.off.core.json.JsonObject;
 import org.openfitnessframework.off.core.json.JsonString;
@@ -20,6 +23,7 @@ import org.openfitnessframework.off.core.model.Outcome;
 import org.openfitnessframework.off.core.model.ResultReason;
 import org.openfitnessframework.off.core.value.TypedValue;
 import org.openfitnessframework.off.core.value.TypedValues;
+import org.openfitnessframework.off.core.value.ValueType;
 import org.openfitnessframework.off.engine.runner.CheckProtocol;
 import org.openfitnessframework.off.engine.runner.LaunchOutcome;
 import org.openfitnessframework.off.engine.spi.CheckResult;
@@ -71,6 +75,76 @@ public final class Responses {
       return invalid(codes.isEmpty() ? List.of(ViolationCode.INVALID_VALUE.name()) : codes);
     }
     return new LaunchOutcome.Completed(result);
+  }
+
+  /**
+   * Writes a check result as a protocol v1 response, the form in which the check runner reports the
+   * raw result of a Java check (PROJ-14 AC-7). Nothing is validated here: {@link #read} on the
+   * other side does that.
+   *
+   * @param result the result
+   * @return the response document
+   */
+  public static JsonObject write(CheckResult result) {
+    Map<String, JsonValue> root = new LinkedHashMap<>();
+    root.put("protocol", new JsonString(CheckProtocol.ID));
+    Map<String, JsonValue> body = new LinkedHashMap<>();
+    switch (result) {
+      case CheckResult.Test test -> {
+        body.put("kind", new JsonString("test"));
+        body.put("outcome", new JsonString(test.outcome().specName()));
+        ResultReason reason = test.reason();
+        if (reason != null) {
+          body.put("reason", new JsonString(reason.specName()));
+        }
+      }
+      case CheckResult.Measurement measurement -> {
+        body.put("kind", new JsonString("measurement"));
+        body.put("executionStatus", new JsonString(measurement.status().specName()));
+        TypedValue value = measurement.value();
+        if (value != null) {
+          Map<String, JsonValue> typed = new LinkedHashMap<>();
+          typed.put("type", new JsonString(value.type().specName()));
+          typed.put(
+              "value",
+              value.type() == ValueType.BOOLEAN
+                  ? new JsonBoolean(value.booleanValue())
+                  : new JsonString(value.value()));
+          String unit = value.unit();
+          if (unit != null) {
+            typed.put("unit", new JsonString(unit));
+          }
+          body.put("value", new JsonObject(typed));
+        }
+      }
+    }
+    root.put("result", new JsonObject(body));
+    JsonObject details = result.details();
+    if (details != null) {
+      root.put("details", details);
+    }
+    List<JsonValue> evidence = new ArrayList<>();
+    for (EvidenceFile file : result.evidence()) {
+      Map<String, JsonValue> item = new LinkedHashMap<>();
+      item.put("path", new JsonString(file.path()));
+      item.put("mediaType", new JsonString(file.mediaType()));
+      item.put("role", new JsonString(file.role().specName()));
+      String description = file.description();
+      if (description != null) {
+        item.put("description", new JsonString(description));
+      }
+      evidence.add(new JsonObject(item));
+    }
+    if (!evidence.isEmpty()) {
+      root.put("evidence", new JsonArray(evidence));
+    }
+    if (!result.limitations().isEmpty()) {
+      root.put(
+          "limitations",
+          new JsonArray(
+              result.limitations().stream().map(l -> (JsonValue) new JsonString(l)).toList()));
+    }
+    return new JsonObject(root);
   }
 
   private static LaunchOutcome invalid(List<String> codes) {

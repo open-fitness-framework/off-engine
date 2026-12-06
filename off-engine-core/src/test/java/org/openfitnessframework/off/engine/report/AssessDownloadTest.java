@@ -227,8 +227,7 @@ class AssessDownloadTest {
                 + "\"}}");
     assertThat(result.isValid()).as(result.violations().toString()).isTrue();
     assertThat(result.value().bindingOrigin()).isEqualTo(BindingOrigin.VERIFIED);
-    assertThat(seen)
-        .containsExactly("snapshot [buildings.csv, docs/readme.txt]", "id,height\n1,10\n");
+    assertThat(seen).containsExactly("in [buildings.csv, docs/readme.txt]", "id,height\n1,10\n");
     assertJobDirectoriesDeleted();
   }
 

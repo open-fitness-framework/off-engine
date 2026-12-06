@@ -2,11 +2,7 @@ package org.openfitnessframework.off.engine.server.internal;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileVisitResult;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -29,6 +25,7 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.engine.AssessmentFailedException;
 import org.openfitnessframework.off.engine.order.Order;
+import org.openfitnessframework.off.engine.runner.JobVolume;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -126,8 +123,15 @@ public final class JobService {
     this.limits = Objects.requireNonNull(limits, "limits");
   }
 
-  /** Starts the workers. */
+  /**
+   * Deletes the job directories an earlier run left behind (PROJ-14 EC-4: the OFE lost those jobs
+   * when it stopped) and starts the workers.
+   */
   public void start() {
+    int leftovers = JobVolume.deleteLeftovers(jobDirectory);
+    if (leftovers > 0) {
+      LOG.info("job.leftovers_deleted: {} job director(ies) of an earlier run", leftovers);
+    }
     lock.lock();
     try {
       for (int i = 0; i < limits.workers(); i++) {
@@ -387,7 +391,7 @@ public final class JobService {
     Exception failure = null;
     String stored = null;
     try {
-      Files.createDirectories(dir);
+      JobVolume.createClosed(dir);
       outcome = runner.run(order, dir);
       if (outcome instanceof JobRunner.Issued issued && !isCancelled(job)) {
         reports.store(issued.digest().value(), issued.jws());
@@ -526,30 +530,7 @@ public final class JobService {
   }
 
   static void deleteTree(Path dir) {
-    if (!Files.exists(dir)) {
-      return;
-    }
-    try {
-      Files.walkFileTree(
-          dir,
-          new SimpleFileVisitor<>() {
-            @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs)
-                throws IOException {
-              Files.deleteIfExists(file);
-              return FileVisitResult.CONTINUE;
-            }
-
-            @Override
-            public FileVisitResult postVisitDirectory(Path d, @Nullable IOException e)
-                throws IOException {
-              Files.deleteIfExists(d);
-              return FileVisitResult.CONTINUE;
-            }
-          });
-    } catch (IOException e) {
-      LOG.warn("job.cleanup_failed: ({})", e.getClass().getSimpleName());
-    }
+    JobVolume.delete(dir);
   }
 
   /** The position of a job in the listing; the cursor is its opaque encoding. */

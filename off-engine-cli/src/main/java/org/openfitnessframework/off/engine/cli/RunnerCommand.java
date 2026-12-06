@@ -1,28 +1,62 @@
 package org.openfitnessframework.off.engine.cli;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import org.jspecify.annotations.Nullable;
-import org.openfitnessframework.off.engine.runner.RunnerClient;
-import org.openfitnessframework.off.engine.runner.RunnerEndpoint;
-import org.openfitnessframework.off.engine.runner.RunnerProtocol;
+import org.openfitnessframework.off.engine.OfeCode;
+import org.openfitnessframework.off.engine.Problem;
+import org.openfitnessframework.off.engine.config.ConfigKey;
+import org.openfitnessframework.off.engine.config.EffectiveConfig;
+import org.openfitnessframework.off.engine.config.Setting;
+import org.openfitnessframework.off.engine.execution.ExecutionSettings;
+import org.openfitnessframework.off.engine.execution.LocalChecks;
+import org.openfitnessframework.off.engine.registry.CheckRegistry;
+import org.openfitnessframework.off.engine.report.ArtifactDirectories;
+import org.openfitnessframework.off.engine.report.CheckConfiguration;
+import org.openfitnessframework.off.engine.runner.JobVolume;
+import org.openfitnessframework.off.engine.runner.RunnerHello;
+import org.openfitnessframework.off.engine.runner.RunnerProbe;
+import org.openfitnessframework.off.engine.runner.RunnerServer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import picocli.CommandLine.Command;
+import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Model.CommandSpec;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.Spec;
 
 /**
- * {@code ofe runner}: runs the check runner on the Unix socket {@code runner.sock} in the job
- * directory until the process is stopped. With {@code --ping} it only asks a running runner whether
- * it is alive (exit code 0 or 1), e.g. as a container health check.
+ * {@code ofe runner}: the check runner (PROJ-14). It loads the checks exactly like the OFE
+ * (built-in checks, plug-in directory, external checks, {@code checks.disable}, check
+ * configuration, artifact directories, limits) and serves the runner protocol on {@code
+ * run/runner.sock} on the job volume until the process is stopped. Every setting that is not
+ * check-related (issuer, signing key, key history, gateway, evidence, downloads, service settings)
+ * ends it with exit code 2 and {@code RUNNER_CONFIG_NOT_ALLOWED}.
+ *
+ * <p>With {@code --probe} it only checks, without network and without the socket, whether a runner
+ * process in this container is alive and has loaded its registry (exit code 0 or 1): the
+ * container's health check.
  */
 @Command(
     name = "runner",
     description = {
-      "Run the check runner on the Unix socket runner.sock in the job directory.",
-      "Environment: OFE_JOB_DIR (default /var/lib/ofe/jobs)."
+      "Run the check runner on the Unix socket run/runner.sock on the job volume.",
+      "Takes only check settings (plug-in and external-checks directories, checks.disable, check"
+          + " configuration, artifact directories, check limits).",
+      "Environment: OFE_JOB_DIR (default /var/lib/ofe/jobs) and the check-related OFE_…"
+          + " configuration."
     })
 final class RunnerCommand implements Callable<Integer> {
+
+  private static final Logger LOG = LoggerFactory.getLogger(RunnerCommand.class);
 
   /** Environment variable with the job directory, shared with {@code ofe serve}. */
   static final String ENV_JOB_DIR = "OFE_JOB_DIR";
@@ -30,12 +64,29 @@ final class RunnerCommand implements Callable<Integer> {
   /** Job directory used when {@value #ENV_JOB_DIR} is not set. */
   static final String DEFAULT_JOB_DIR = "/var/lib/ofe/jobs";
 
+  /** The only settings the runner takes (AC-2). */
+  static final Set<ConfigKey> ALLOWED =
+      EnumSet.of(
+          ConfigKey.PLUGIN_DIRECTORY,
+          ConfigKey.EXTERNAL_CHECKS_DIRECTORY,
+          ConfigKey.CHECKS_DISABLE,
+          ConfigKey.EXTERNAL_CHECK_MAX_MEMORY_BYTES,
+          ConfigKey.EXTERNAL_CHECK_MAX_PROCESSES,
+          ConfigKey.CHECK_PARALLELISM,
+          ConfigKey.CHECK_TIMEOUT,
+          ConfigKey.ARTIFACT_DIRECTORIES,
+          ConfigKey.CHECK_CONFIGURATION);
+
   @Spec CommandSpec spec = CommandSpec.create();
 
+  @Mixin ConfigOptions options = new ConfigOptions();
+
   @Option(
-      names = "--ping",
-      description = "Only check that a runner answers on the socket; exit 0 if it does, else 1.")
-  boolean ping;
+      names = "--probe",
+      description =
+          "Only check that a runner in this container is alive and has loaded its registry;"
+              + " exit 0 if it is, else 1. Uses neither network nor the socket.")
+  boolean probe;
 
   @Option(
       names = "--job-dir",
@@ -43,26 +94,92 @@ final class RunnerCommand implements Callable<Integer> {
       description = "Job directory (overrides OFE_JOB_DIR).")
   @Nullable Path jobDirectory;
 
+  @Option(
+      names = "--state-dir",
+      paramLabel = "<dir>",
+      description =
+          "Directory of the runner's ready file, read by --probe (default: the temporary"
+              + " directory).")
+  @Nullable Path stateDirectory;
+
   @Override
   public Integer call() throws InterruptedException {
-    Path socket = jobDirectory().resolve(RunnerProtocol.SOCKET_FILE_NAME);
-    if (ping) {
-      boolean alive = RunnerClient.ping(socket);
-      spec.commandLine().getOut().println(alive ? RunnerProtocol.PONG : "no runner answered");
+    if (probe) {
+      boolean alive = RunnerProbe.probe(readyFile(), CliSupport.root(spec).clock());
+      spec.commandLine().getOut().println(alive ? "runner alive" : "no runner ready");
       return alive ? 0 : 1;
     }
-    RunnerEndpoint endpoint = RunnerEndpoint.start(socket);
-    Runtime.getRuntime().addShutdownHook(new Thread(endpoint::close, "ofe-runner-shutdown"));
-    spec.commandLine().getErr().println("ofe runner: listening on " + socket.getFileName());
-    endpoint.awaitClose();
+    EffectiveConfig effective = CliSupport.loadConfig(spec, options);
+    refuseOtherSettings(effective);
+    ExecutionSettings execution = CliSupport.orFail(ExecutionSettings.from(effective));
+    CheckRegistry registry = CliSupport.checkRegistry(effective);
+    Optional<CheckConfiguration> checkConfiguration =
+        CliSupport.orFail(CheckConfiguration.from(effective, registry));
+    ArtifactDirectories artifacts = CliSupport.orFail(ArtifactDirectories.from(effective));
+    RunnerHello hello = RunnerHello.of(registry, checkConfiguration.orElse(null));
+    LocalChecks checks =
+        new LocalChecks(
+            registry, execution, CliSupport.root(spec).clock(), artifacts.artifactAccess());
+    Path privateRoot;
+    try {
+      privateRoot = Files.createTempDirectory("ofe-runner-");
+    } catch (IOException e) {
+      throw new UncheckedIOException("cannot create the runner's temporary directory", e);
+    }
+    RunnerServer server =
+        RunnerServer.start(jobDirectory(), registry, checks, hello, privateRoot, null);
+    RunnerProbe probeFile = RunnerProbe.start(readyFile());
+    Runtime.getRuntime()
+        .addShutdownHook(
+            new Thread(
+                () -> {
+                  probeFile.close();
+                  server.close();
+                  JobVolume.delete(privateRoot);
+                },
+                "ofe-runner-shutdown"));
+    LOG.info(
+        "runner.started: {} check(s), registry digest {}, check configuration {}, parallelism {},"
+            + " timeout {}, {} artifact director(ies)",
+        registry.checks().size(),
+        hello.registryDigest(),
+        hello.checkConfigurationDigest(),
+        execution.parallelism(),
+        execution.timeout(),
+        artifacts.directories().size());
+    server.awaitClose();
     return 0;
+  }
+
+  /** Every setting that is not check-related stops the runner (AC-2). */
+  static void refuseOtherSettings(EffectiveConfig effective) {
+    List<Problem> problems = new ArrayList<>();
+    for (ConfigKey key : ConfigKey.values()) {
+      Setting setting = effective.get(key);
+      if (setting != null && !ALLOWED.contains(key)) {
+        problems.add(
+            new Problem(
+                OfeCode.RUNNER_CONFIG_NOT_ALLOWED,
+                setting.source(),
+                key.fileName()
+                    + " is not a check setting; the check runner takes only check settings and"
+                    + " never the issuer, keys, gateway or evidence settings"));
+      }
+    }
+    if (!problems.isEmpty()) {
+      throw new ProblemsException(problems);
+    }
+  }
+
+  private Path readyFile() {
+    return stateDirectory == null ? RunnerProbe.defaultFile() : RunnerProbe.file(stateDirectory);
   }
 
   private Path jobDirectory() {
     if (jobDirectory != null) {
       return jobDirectory;
     }
-    String env = System.getenv(ENV_JOB_DIR);
+    String env = CliSupport.root(spec).environment().get(ENV_JOB_DIR);
     return Path.of(env == null || env.isBlank() ? DEFAULT_JOB_DIR : env.strip());
   }
 }

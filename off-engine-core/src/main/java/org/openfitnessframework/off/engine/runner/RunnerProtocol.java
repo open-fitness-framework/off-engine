@@ -1,46 +1,82 @@
 package org.openfitnessframework.off.engine.runner;
 
-import java.io.BufferedReader;
-import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Duration;
 
 /**
- * Constants of the preliminary runner protocol: one request line, one response line.
+ * The runner protocol {@value #ID} (PROJ-14) between the OFE and its check runner ({@code ofe
+ * runner}).
  *
- * <p>Only the liveness ping exists until PROJ-14 defines the versioned runner protocol.
+ * <p>One JSON object per line (UTF-8, at most {@value #MAX_MESSAGE_BYTES} bytes per line) over the
+ * Unix socket {@code run/runner.sock} on the job volume. Every message has the members {@code
+ * protocol} ({@value #ID}) and {@code type}; there are exactly four types:
+ *
+ * <ul>
+ *   <li>{@value #HELLO} (both ways, the OFE first): {@code registryDigest} and {@code
+ *       checkConfigurationDigest}; the OFE sends no job unless all three values match its own;
+ *   <li>{@value #PING} (OFE to runner, every few seconds): the runner answers each ping with a
+ *       ping;
+ *   <li>{@value #RUN} (OFE to runner): one job, with {@code jobId}, {@code deadline}, {@code
+ *       snapshot} ({@code root} and {@code files}) and {@code statements} (each {@code id}, {@code
+ *       definition}, {@code parameters}, optional {@code configuration} and {@code outputDir});
+ *       paths are relative to the job volume;
+ *   <li>{@value #RESULT} (runner to OFE): {@code jobId} and {@code statements}, each {@code id} and
+ *       either {@code response} (the check's raw result as an external check protocol v1 response)
+ *       or {@code status} ({@value #CRASHED}, {@value #TIMED_OUT} or {@value #NO_RESULT}).
+ * </ul>
+ *
+ * <p>The OFE tells the runner to drop a job by closing the connection.
  */
 public final class RunnerProtocol {
 
-  /** File name of the runner's Unix socket in the job directory. */
+  /** The protocol id and version. */
+  public static final String ID = "https://open-fitness-framework.org/ofe/runner-protocol/v1";
+
+  /** Directory of the socket on the job volume. */
+  public static final String SOCKET_DIRECTORY = "run";
+
+  /** File name of the socket in {@link #SOCKET_DIRECTORY}. */
   public static final String SOCKET_FILE_NAME = "runner.sock";
 
-  /** Request line asking whether the runner is alive. */
+  /** The largest message: 16 MiB (EC-5). */
+  public static final int MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
+
+  /** Message type {@code hello}. */
+  public static final String HELLO = "hello";
+
+  /** Message type {@code run}. */
+  public static final String RUN = "run";
+
+  /** Message type {@code result}. */
+  public static final String RESULT = "result";
+
+  /** Message type {@code ping}. */
   public static final String PING = "ping";
 
-  /** Response line to {@link #PING}. */
-  public static final String PONG = "pong";
+  /** Status of a statement whose check threw, could not start or exited with another code. */
+  public static final String CRASHED = "crashed";
 
-  /** Response line to any request the runner does not know. */
-  public static final String UNKNOWN_REQUEST = "error unknown-request";
+  /** Status of a statement whose check did not finish by its deadline. */
+  public static final String TIMED_OUT = "timedOut";
 
-  /** Longest request line that is read; longer input is cut off and treated as unknown. */
-  static final int MAX_LINE_LENGTH = 256;
+  /** Status of a statement whose check returned nothing usable. */
+  public static final String NO_RESULT = "noResult";
+
+  /** {@code checkConfigurationDigest} of a runner or OFE without a check configuration. */
+  public static final String NO_CHECK_CONFIGURATION = "none";
+
+  /** How long after a job's deadline the OFE still waits for its result (AC-16). */
+  public static final Duration RESULT_GRACE = Duration.ofSeconds(30);
 
   private RunnerProtocol() {}
 
   /**
-   * Reads one line of at most {@link #MAX_LINE_LENGTH} characters, without the line break.
+   * The socket on a job volume.
    *
-   * @return the line, or an empty string if the stream ended first
+   * @param jobVolume the job volume ({@code OFE_JOB_DIR})
+   * @return {@code <job volume>/run/runner.sock}
    */
-  static String readLine(BufferedReader in) throws IOException {
-    StringBuilder line = new StringBuilder();
-    int c;
-    while ((c = in.read()) != -1 && c != '\n') {
-      if (line.length() >= MAX_LINE_LENGTH) {
-        return UNKNOWN_REQUEST;
-      }
-      line.append((char) c);
-    }
-    return line.toString();
+  public static Path socket(Path jobVolume) {
+    return jobVolume.resolve(SOCKET_DIRECTORY).resolve(SOCKET_FILE_NAME);
   }
 }

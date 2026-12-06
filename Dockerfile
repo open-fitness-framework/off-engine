@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
 # Image of the OFF Engine (OFE): one image for `ofe serve` (default), `ofe runner` and every CLI command.
+# `ofe runner` runs as the user ofe-runner (10002:10001), see deploy/compose.test.yml.
 
 # --- Stage 1: build the runnable JAR (off-engine-cli/target/ofe.jar) from source ---
 FROM eclipse-temurin:21-jdk-noble@sha256:43151467884a80872f6b3683c08969a8d07188ce3d0c357da52bb7e931c350c1 AS build
@@ -38,10 +39,20 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 \
     && rm -rf /var/lib/apt/lists/*
 
+# Two fixed users (PROJ-14): `ofe` (10001) runs `ofe serve`, `ofe-runner` (10002) runs `ofe runner`
+# and with it every check. Both have the primary group `ofe` (10001), so the OFE can open a job's
+# directory to the runner and read and delete its outputs without any capability. The job volume
+# is owned by `ofe` and only traversable for the group (0710); `run/` holds the runner's socket.
 RUN groupadd --system --gid 10001 ofe \
     && useradd --system --uid 10001 --gid ofe --home-dir /var/lib/ofe --shell /usr/sbin/nologin ofe \
-    && mkdir -p /opt/ofe /var/lib/ofe/data /var/lib/ofe/jobs \
-    && chown -R ofe:ofe /var/lib/ofe
+    && useradd --system --uid 10002 --gid ofe --no-create-home --home-dir /nonexistent \
+       --shell /usr/sbin/nologin ofe-runner \
+    && mkdir -p /opt/ofe /var/lib/ofe/data /var/lib/ofe/jobs/run \
+    && chown -R ofe:ofe /var/lib/ofe \
+    && chown ofe-runner:ofe /var/lib/ofe/jobs/run \
+    && chmod 0750 /var/lib/ofe/data \
+    && chmod 0710 /var/lib/ofe/jobs \
+    && chmod 0750 /var/lib/ofe/jobs/run
 
 COPY --from=build /src/off-engine-cli/target/ofe.jar /opt/ofe/ofe.jar
 

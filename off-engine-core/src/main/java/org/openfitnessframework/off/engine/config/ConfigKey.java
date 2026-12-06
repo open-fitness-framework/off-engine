@@ -127,6 +127,11 @@ public enum ConfigKey {
    * PROJ-14; the default) or {@code local} (in the service process, explicit opt-in).
    */
   CHECKS_RUNNER("checksRunner", "OFE_CHECKS_RUNNER", "--checks-runner", false),
+  /**
+   * How long a job of the HTTP service waits for a ready check runner, an ISO 8601 duration
+   * (PROJ-14); default 5 minutes. A job that waited longer fails with {@code RUNNER_UNAVAILABLE}.
+   */
+  RUNNER_WAIT("runnerWait", "OFE_RUNNER_WAIT", "--runner-wait", false),
   /** The largest number of queued jobs of the HTTP service (PROJ-13); default 100. */
   JOB_QUEUE_SIZE("jobQueueSize", "OFE_JOB_QUEUE_SIZE", "--job-queue-size", false),
   /** The number of jobs the HTTP service runs at the same time (PROJ-13); default 2. */

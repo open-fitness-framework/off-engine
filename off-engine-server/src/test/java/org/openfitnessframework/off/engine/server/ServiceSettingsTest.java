@@ -55,8 +55,16 @@ class ServiceSettingsTest {
   }
 
   @Test
-  void theRunnerIsRemoteByDefaultAndRefusedUntilItExists() {
-    assertThat(codes(settings(Map.of()))).containsExactly("RUNNER_NOT_AVAILABLE");
+  void theRunnerIsRemoteByDefault() {
+    Checked<ServiceSettings> defaults = settings(Map.of());
+    assertThat(defaults.isOk()).isTrue();
+    assertThat(defaults.value().checksRunner()).isEqualTo(ServiceSettings.RUNNER_REMOTE);
+    assertThat(defaults.value().runnerWait()).isEqualTo(Duration.ofMinutes(5));
+    Map<ConfigKey, String> wait = local();
+    wait.put(ConfigKey.RUNNER_WAIT, "PT10S");
+    assertThat(settings(wait).value().runnerWait()).isEqualTo(Duration.ofSeconds(10));
+    wait.put(ConfigKey.RUNNER_WAIT, "later");
+    assertThat(codes(settings(wait))).containsExactly("INVALID_DURATION");
     Map<ConfigKey, String> other = local();
     other.put(ConfigKey.CHECKS_RUNNER, "elsewhere");
     assertThat(codes(settings(other))).containsExactly("INVALID_CONFIG");
@@ -164,11 +172,42 @@ class ServiceSettingsTest {
   void theRecordRefusesImpossibleValues() {
     assertThatThrownBy(() ->
             new ServiceSettings(
-                "127.0.0.1", null, null, "local", 0, 1, 1, Duration.ofHours(1), Duration.ZERO))
+                "127.0.0.1",
+                null,
+                null,
+                "local",
+                0,
+                1,
+                1,
+                Duration.ofHours(1),
+                Duration.ZERO,
+                Duration.ZERO))
         .isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(() ->
             new ServiceSettings(
-                "127.0.0.1", null, null, "local", 1, 1, 1, Duration.ZERO, Duration.ZERO))
+                "127.0.0.1",
+                null,
+                null,
+                "local",
+                1,
+                1,
+                1,
+                Duration.ZERO,
+                Duration.ZERO,
+                Duration.ZERO))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() ->
+            new ServiceSettings(
+                "127.0.0.1",
+                null,
+                null,
+                "local",
+                1,
+                1,
+                1,
+                Duration.ofHours(1),
+                Duration.ZERO,
+                Duration.ofSeconds(-1)))
         .isInstanceOf(IllegalArgumentException.class);
   }
 }

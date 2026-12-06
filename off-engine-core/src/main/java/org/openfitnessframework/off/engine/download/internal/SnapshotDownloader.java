@@ -40,8 +40,8 @@ import org.slf4j.LoggerFactory;
  */
 public final class SnapshotDownloader {
 
-  /** The folder of the downloaded snapshot inside the job directory. */
-  public static final String SNAPSHOT_FOLDER = "snapshot";
+  /** The folder of the downloaded snapshot inside the job directory ({@code in/}, PROJ-14). */
+  public static final String SNAPSHOT_FOLDER = "in";
 
   /** The file name of a downloaded manifest inside the job directory. */
   public static final String MANIFEST_FILE = "manifest.json";

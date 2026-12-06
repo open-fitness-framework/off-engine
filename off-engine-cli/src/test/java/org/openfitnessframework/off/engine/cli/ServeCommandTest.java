@@ -14,6 +14,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.HashMap;
@@ -90,10 +91,27 @@ class ServeCommandTest {
   }
 
   @Test
-  void refusesToStartWithoutTheLocalRunnerOptIn() {
+  void usesTheCheckRunnerByDefault() {
     key();
-    assertThat(run("serve")).isEqualTo(2);
-    assertThat(err).contains("RUNNER_NOT_AVAILABLE");
+    ServeCommand.Prepared prepared = serve("serve", "--runner-wait", "PT10S").prepare();
+    try {
+      assertThat(prepared.setup().settings().checksRunner()).isEqualTo("remote");
+      assertThat(prepared.setup().settings().runnerWait()).isEqualTo(Duration.ofSeconds(10));
+      assertThat(prepared.setup().runner()).isNotNull();
+      assertThat(prepared.setup().runner().isReady()).isFalse();
+      assertThat(logged("checks.remote")).isTrue();
+      assertThat(logged("checks.local")).isFalse();
+    } finally {
+      prepared.setup().runner().close();
+    }
+  }
+
+  @Test
+  void theLocalOptInKeepsChecksInTheProcess() {
+    key();
+    ServeCommand.Prepared prepared = serve("serve", "--checks-runner", "local").prepare();
+    assertThat(prepared.setup().runner()).isNull();
+    assertThat(logged("checks.local")).isTrue();
   }
 
   @Test

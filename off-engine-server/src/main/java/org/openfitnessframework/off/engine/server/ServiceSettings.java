@@ -27,12 +27,15 @@ import org.openfitnessframework.off.engine.config.Setting;
  *     every job request runs as subject {@value #LOCAL_SUBJECT} and the service binds to loopback)
  * @param publicBaseUrl the external base URL ending with {@code /}, or {@code null} without a
  *     gateway and without a configured value (then the local address is used)
- * @param checksRunner where checks run: {@value #RUNNER_LOCAL} (the only mode until PROJ-14)
+ * @param checksRunner where checks run: {@value #RUNNER_REMOTE} (the check runner, PROJ-14; the
+ *     default) or {@value #RUNNER_LOCAL} (in the service process, explicit opt-in)
  * @param jobQueueSize the largest number of queued jobs
  * @param jobWorkers the number of jobs running at the same time
  * @param jobsPerSubject the largest number of queued or running jobs of one subject
  * @param jobRetention how long finished jobs are kept
  * @param shutdownGracePeriod how long running jobs may finish after {@code SIGTERM}
+ * @param runnerWait how long a job waits for a ready check runner before it fails with {@code
+ *     RUNNER_UNAVAILABLE} (PROJ-14 AC-13)
  */
 public record ServiceSettings(
     String bind,
@@ -43,7 +46,8 @@ public record ServiceSettings(
     int jobWorkers,
     int jobsPerSubject,
     Duration jobRetention,
-    Duration shutdownGracePeriod) {
+    Duration shutdownGracePeriod,
+    Duration runnerWait) {
 
   /** The subject of job requests without a gateway. */
   public static final String LOCAL_SUBJECT = "local";
@@ -80,6 +84,9 @@ public record ServiceSettings(
 
   /** Default grace period of running jobs after {@code SIGTERM}. */
   public static final Duration DEFAULT_GRACE_PERIOD = Duration.ofSeconds(30);
+
+  /** Default time a job waits for a ready check runner (PROJ-14 AC-13). */
+  public static final Duration DEFAULT_RUNNER_WAIT = Duration.ofMinutes(5);
 
   private static final int MAX_QUEUE_SIZE = 100_000;
   private static final int MAX_WORKERS = 256;
@@ -118,6 +125,10 @@ public record ServiceSettings(
     Objects.requireNonNull(checksRunner, "checksRunner");
     Objects.requireNonNull(jobRetention, "jobRetention");
     Objects.requireNonNull(shutdownGracePeriod, "shutdownGracePeriod");
+    Objects.requireNonNull(runnerWait, "runnerWait");
+    if (runnerWait.isNegative()) {
+      throw new IllegalArgumentException("runnerWait must not be negative");
+    }
     if (jobQueueSize < 1 || jobWorkers < 1 || jobsPerSubject < 1) {
       throw new IllegalArgumentException("queue size, workers and jobs per subject must be >= 1");
     }
@@ -142,7 +153,8 @@ public record ServiceSettings(
         DEFAULT_WORKERS,
         DEFAULT_JOBS_PER_SUBJECT,
         DEFAULT_RETENTION,
-        DEFAULT_GRACE_PERIOD);
+        DEFAULT_GRACE_PERIOD,
+        DEFAULT_RUNNER_WAIT);
   }
 
   /**
@@ -151,8 +163,7 @@ public record ServiceSettings(
    * <p>Problems: {@link OfeCode#INVALID_CONFIG} (an incomplete gateway, a JWKS URL that is not
    * HTTPS outside loopback, a missing or invalid {@code publicBaseUrl}, a number or duration out of
    * range, an unknown {@code checks.runner}), {@link OfeCode#BIND_NOT_ALLOWED} (a non-loopback
-   * {@code bind} without a gateway) and {@link OfeCode#RUNNER_NOT_AVAILABLE} ({@code
-   * checks.runner=remote}, the default, until the check runner exists).
+   * {@code bind} without a gateway).
    *
    * @param config the merged configuration
    * @return the settings, or every problem
@@ -182,16 +193,7 @@ public record ServiceSettings(
     if (runner == null) {
       runner = RUNNER_REMOTE;
     }
-    if (runner.equals(RUNNER_REMOTE)) {
-      problems.add(
-          problem(
-              OfeCode.RUNNER_NOT_AVAILABLE,
-              config,
-              ConfigKey.CHECKS_RUNNER,
-              "checks.runner is remote (the default), but the check runner is not available yet;"
-                  + " set checks.runner=local (OFE_CHECKS_RUNNER=local) to run checks in the"
-                  + " service process"));
-    } else if (!runner.equals(RUNNER_LOCAL)) {
+    if (!runner.equals(RUNNER_REMOTE) && !runner.equals(RUNNER_LOCAL)) {
       problems.add(
           problem(
               OfeCode.INVALID_CONFIG,
@@ -210,13 +212,24 @@ public record ServiceSettings(
         duration(config, ConfigKey.JOB_RETENTION, DEFAULT_RETENTION, false, problems);
     Duration grace =
         duration(config, ConfigKey.SHUTDOWN_GRACE_PERIOD, DEFAULT_GRACE_PERIOD, true, problems);
+    Duration runnerWait =
+        duration(config, ConfigKey.RUNNER_WAIT, DEFAULT_RUNNER_WAIT, true, problems);
 
     if (!problems.isEmpty()) {
       return Checked.failed(problems);
     }
     return Checked.ok(
         new ServiceSettings(
-            bind, gateway, publicBaseUrl, runner, queue, workers, perSubject, retention, grace));
+            bind,
+            gateway,
+            publicBaseUrl,
+            runner,
+            queue,
+            workers,
+            perSubject,
+            retention,
+            grace,
+            runnerWait));
   }
 
   /**

@@ -195,10 +195,26 @@ public enum OfeCode {
    */
   NO_CHECK,
   /**
-   * {@code serve} (PROJ-13): checks would run in the check runner ({@code checks.runner=remote}),
-   * which does not exist yet (PROJ-14); {@code checks.runner=local} is the explicit opt-in.
+   * {@code runner} (PROJ-14): a setting that is not check-related was given to the check runner
+   * (issuer, signing key, key history, gateway, evidence, download or service settings); the runner
+   * does not start.
    */
-  RUNNER_NOT_AVAILABLE,
+  RUNNER_CONFIG_NOT_ALLOWED,
+  /**
+   * {@code serve} (PROJ-14): the check runner's {@code hello} names another protocol version,
+   * registry digest or check-configuration digest; the runner is not ready and gets no job.
+   */
+  RUNNER_MISMATCH,
+  /**
+   * {@code serve} (PROJ-14): a job waited longer than {@code runnerWait} for a ready check runner;
+   * the job fails without a report.
+   */
+  RUNNER_UNAVAILABLE,
+  /**
+   * {@code serve} (PROJ-14): the check runner died, the connection dropped, a message broke the
+   * protocol, or no result came by the job's deadline plus 30 s; the job fails without a report.
+   */
+  RUNNER_FAILED,
   /**
    * {@code serve} (PROJ-13): a non-loopback bind address without a gateway; without a gateway the
    * job API is reachable from this host only.

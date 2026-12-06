@@ -6,25 +6,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.Validation;
 import org.openfitnessframework.off.core.Violation;
 import org.openfitnessframework.off.core.ViolationCode;
-import org.openfitnessframework.off.core.model.ArtifactRef;
 import org.openfitnessframework.off.core.model.AssertionDefinition;
 import org.openfitnessframework.off.core.model.AssertionRecord;
 import org.openfitnessframework.off.core.model.ExecutionStatus;
@@ -41,7 +31,6 @@ import org.openfitnessframework.off.engine.registry.RegisteredCheck;
 import org.openfitnessframework.off.engine.runner.ExternalCheck;
 import org.openfitnessframework.off.engine.runner.LaunchOutcome;
 import org.openfitnessframework.off.engine.spi.ArtifactAccess;
-import org.openfitnessframework.off.engine.spi.CheckContext;
 import org.openfitnessframework.off.engine.spi.CheckResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -86,9 +75,8 @@ public final class CheckExecutor {
   private static final Logger LOG = LoggerFactory.getLogger(CheckExecutor.class);
 
   private final CheckRegistry registry;
-  private final ExecutionSettings settings;
-  private final Clock clock;
-  private final ArtifactAccess artifacts;
+  private final CheckRunner runner;
+  private final Duration timeout;
 
   /**
    * Creates the executor without artifact access: every artifact a check asks for is not available.
@@ -102,7 +90,7 @@ public final class CheckExecutor {
   }
 
   /**
-   * Creates the executor.
+   * Creates the executor that runs checks in this process ({@link LocalChecks}).
    *
    * @param registry the registered checks
    * @param settings parallelism and timeout
@@ -112,10 +100,21 @@ public final class CheckExecutor {
    */
   public CheckExecutor(
       CheckRegistry registry, ExecutionSettings settings, Clock clock, ArtifactAccess artifacts) {
+    this(registry, settings, new LocalChecks(registry, settings, clock, artifacts));
+  }
+
+  /**
+   * Creates the executor with the given check runner (PROJ-14), e.g. the check runner of the HTTP
+   * service. Whatever the runner reports is judged exactly like the result of a local check.
+   *
+   * @param registry the registered checks (the same the runner has)
+   * @param settings parallelism and timeout (the timeout only appears in log lines)
+   * @param runner where the checks run
+   */
+  public CheckExecutor(CheckRegistry registry, ExecutionSettings settings, CheckRunner runner) {
     this.registry = Objects.requireNonNull(registry, "registry");
-    this.settings = Objects.requireNonNull(settings, "settings");
-    this.clock = Objects.requireNonNull(clock, "clock");
-    this.artifacts = Objects.requireNonNull(artifacts, "artifacts");
+    this.timeout = Objects.requireNonNull(settings, "settings").timeout();
+    this.runner = Objects.requireNonNull(runner, "runner");
   }
 
   /**
@@ -141,46 +140,39 @@ public final class CheckExecutor {
     if (!violations.isEmpty()) {
       return Validation.invalid(violations);
     }
-    int threads = Math.min(settings.parallelism(), copy.size());
-    AtomicInteger counter = new AtomicInteger();
-    ExecutorService supervisors =
-        Executors.newFixedThreadPool(
-            threads,
-            runnable -> {
-              Thread thread =
-                  new Thread(runnable, "ofe-check-supervisor-" + counter.incrementAndGet());
-              thread.setDaemon(true);
-              return thread;
-            });
-    try {
-      List<Future<StatementResult>> futures = new ArrayList<>();
-      for (int i = 0; i < copy.size(); i++) {
-        int index = i;
-        CheckStatement statement = copy.get(i);
-        futures.add(supervisors.submit(() -> run(index, statement, snapshot, workDirectory)));
+    List<@Nullable StatementResult> results = new ArrayList<>();
+    List<CheckTask> tasks = new ArrayList<>();
+    for (int i = 0; i < copy.size(); i++) {
+      CheckStatement statement = copy.get(i);
+      results.add(null);
+      if (registry.find(statement.definition()).isEmpty()) {
+        LOG.info("check.missing: statement {}, definition {}", i, statement.definition().id());
+        results.set(i, replaced(statement, statement.kind(), OfeCode.NO_CHECK, List.of()));
+        continue;
       }
-      List<StatementResult> results = new ArrayList<>();
-      for (Future<StatementResult> future : futures) {
-        results.add(await(future));
+      Path output = runner.outputDirectory(workDirectory, i, statement);
+      try {
+        Files.createDirectories(output);
+      } catch (IOException e) {
+        throw new UncheckedIOException("cannot create the output directory of statement " + i, e);
       }
-      return Validation.valid(results);
-    } finally {
-      supervisors.shutdownNow();
+      tasks.add(new CheckTask(i, statement, output));
     }
-  }
-
-  private static StatementResult await(Future<StatementResult> future) {
-    try {
-      return future.get();
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new IllegalStateException("interrupted while executing checks", e);
-    } catch (ExecutionException e) {
-      if (e.getCause() instanceof UncheckedIOException io) {
-        throw io;
+    if (!tasks.isEmpty()) {
+      List<LaunchOutcome> outcomes = runner.run(snapshot, tasks, workDirectory);
+      if (outcomes.size() != tasks.size()) {
+        throw new IllegalStateException("the check runner returned a wrong number of outcomes");
       }
-      throw new IllegalStateException("check supervisor failed", e.getCause());
+      for (int t = 0; t < tasks.size(); t++) {
+        CheckTask task = tasks.get(t);
+        results.set(task.index(), judge(task, outcomes.get(t)));
+      }
     }
+    List<StatementResult> done = new ArrayList<>();
+    for (StatementResult result : results) {
+      done.add(Objects.requireNonNull(result));
+    }
+    return Validation.valid(done);
   }
 
   // ---------------------------------------------------------------------------------- validation
@@ -244,106 +236,15 @@ public final class CheckExecutor {
         .orElse(statement.kind());
   }
 
-  // ---------------------------------------------------------------------------------- execution
+  // ---------------------------------------------------------------------------------- judging
 
-  private StatementResult run(
-      int index, CheckStatement statement, CheckSnapshot snapshot, Path workDirectory) {
-    ArtifactRef ref = statement.definition();
-    RegisteredCheck check = registry.find(ref).orElse(null);
-    if (check == null) {
-      LOG.info("check.missing: statement {}, definition {}", index, ref.id());
-      return replaced(statement, statement.kind(), OfeCode.NO_CHECK, List.of());
-    }
-    AssertionDefinition definition = registry.definition(ref).orElseThrow();
-    RecordKind kind = definition.kind();
-    Path output = workDirectory.resolve("statement-" + index);
-    try {
-      Files.createDirectory(output);
-    } catch (IOException e) {
-      throw new UncheckedIOException("cannot create the output directory of statement " + index, e);
-    }
-    Duration timeout =
-        check.check() instanceof ExternalCheck external
-            ? external.effectiveTimeout(settings.timeout())
-            : settings.timeout();
-    Instant deadline = clock.instant().plus(timeout);
-    CheckContext context =
-        new CheckContext(
-            snapshot.root(),
-            snapshot.files(),
-            statement.parameters(),
-            ref,
-            definition,
-            statement.configuration(),
-            output,
-            deadline,
-            artifacts);
-    if (check.check() instanceof ExternalCheck external) {
-      return runExternal(
-          index, check, external, statement, definition, context, timeout, workDirectory);
-    }
-    CompletableFuture<@Nullable CheckResult> outcome = new CompletableFuture<>();
-    CheckResult result;
-    Thread worker = null;
-    try {
-      worker =
-          new Thread(
-              () -> {
-                try {
-                  outcome.complete(check.check().execute(context));
-                } catch (Throwable t) {
-                  outcome.completeExceptionally(t);
-                }
-              },
-              "ofe-check-" + index);
-      worker.setDaemon(true);
-      worker.start();
-      try {
-        result = outcome.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
-      } catch (TimeoutException e) {
-        worker.interrupt();
-        LOG.warn(
-            "check.timeout: statement {}, check {}, definition {}, timeout {}",
-            index,
-            check.id(),
-            ref.id(),
-            timeout);
-        EvidenceFiles.cleanUp(output, Set.of());
-        return replaced(statement, kind, OfeCode.CHECK_TIMEOUT, List.of());
-      }
-    } catch (ExecutionException e) {
-      Throwable cause = e.getCause() == null ? e : e.getCause();
-      return failed(index, check, statement, kind, output, cause.getClass().getName());
-    } catch (InterruptedException e) {
-      // the assessment is cancelled (e.g. a job of the HTTP service): stop the check as well
-      if (worker != null) {
-        worker.interrupt();
-      }
-      Thread.currentThread().interrupt();
-      return failed(index, check, statement, kind, output, e.getClass().getName());
-    } catch (RuntimeException | OutOfMemoryError e) {
-      // the worker thread could not be started
-      return failed(index, check, statement, kind, output, e.getClass().getName());
-    }
-    if (result == null) {
-      return failed(index, check, statement, kind, output, "no result");
-    }
-    return accept(index, check, statement, definition, output, result);
-  }
-
-  /** An external check: the launcher owns the deadline and kills the process tree (PROJ-11). */
-  private StatementResult runExternal(
-      int index,
-      RegisteredCheck check,
-      ExternalCheck external,
-      CheckStatement statement,
-      AssertionDefinition definition,
-      CheckContext context,
-      Duration timeout,
-      Path workDirectory) {
-    Path output = context.outputDirectory();
-    LaunchOutcome outcome =
-        external.launch(context, timeout, workDirectory.resolve("external-" + index));
+  /** Turns a raw outcome into the statement's record (PROJ-6 failure mapping, AC-8 of PROJ-14). */
+  private StatementResult judge(CheckTask task, LaunchOutcome outcome) {
+    int index = task.index();
+    CheckStatement statement = task.statement();
+    RegisteredCheck check = registry.find(statement.definition()).orElseThrow();
+    AssertionDefinition definition = registry.definition(statement.definition()).orElseThrow();
+    Path output = task.outputDirectory();
     return switch (outcome) {
       case LaunchOutcome.Completed completed ->
           accept(index, check, statement, definition, output, completed.result());
@@ -355,7 +256,9 @@ public final class CheckExecutor {
             index,
             check.id(),
             statement.definition().id(),
-            timeout);
+            check.check() instanceof ExternalCheck external
+                ? external.effectiveTimeout(timeout)
+                : timeout);
         EvidenceFiles.cleanUp(output, Set.of());
         yield replaced(statement, definition.kind(), OfeCode.CHECK_TIMEOUT, List.of());
       }

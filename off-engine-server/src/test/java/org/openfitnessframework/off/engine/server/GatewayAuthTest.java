@@ -94,7 +94,8 @@ class GatewayAuthTest {
         2,
         10,
         Duration.ofHours(24),
-        Duration.ofSeconds(5));
+        Duration.ofSeconds(5),
+        ServiceSettings.DEFAULT_RUNNER_WAIT);
   }
 
   private GatewayJwks gatewayJwks() {

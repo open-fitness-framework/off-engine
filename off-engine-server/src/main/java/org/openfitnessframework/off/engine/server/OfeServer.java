@@ -7,6 +7,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.engine.evidence.EvidenceStore;
+import org.openfitnessframework.off.engine.runner.RemoteChecks;
 import org.openfitnessframework.off.engine.server.internal.DirectoryProbe;
 import org.openfitnessframework.off.engine.server.internal.EngineJobRunner;
 import org.openfitnessframework.off.engine.server.internal.EvidenceFiles;
@@ -35,7 +36,8 @@ import org.slf4j.LoggerFactory;
  *       publicBaseUrl}, at the issuer's path;
  *   <li>the evidence files at the path of {@code evidenceBaseUrl} when it lies under {@code
  *       publicBaseUrl};
- *   <li>{@code /livez}, {@code /readyz} (data and job directories writable) and {@code
+ *   <li>{@code /livez}, {@code /readyz} (data and job directories writable and, with {@code
+ *       checks.runner=remote}, a check runner with a matching {@code hello}) and {@code
  *       /openapi.json}.
  * </ul>
  */
@@ -46,12 +48,15 @@ public final class OfeServer implements AutoCloseable {
   private final Javalin app;
   private final JobService jobs;
   private final ServiceSettings settings;
+  private final @Nullable RemoteChecks runner;
   private boolean closed;
 
-  private OfeServer(Javalin app, JobService jobs, ServiceSettings settings) {
+  private OfeServer(
+      Javalin app, JobService jobs, ServiceSettings settings, @Nullable RemoteChecks runner) {
     this.app = app;
     this.jobs = jobs;
     this.settings = settings;
+    this.runner = runner;
   }
 
   /**
@@ -128,7 +133,9 @@ public final class OfeServer implements AutoCloseable {
             setup.paths(),
             setup.issuerJwks().getBytes(java.nio.charset.StandardCharsets.UTF_8),
             OpenApiDocument.json(),
-            () -> storage.stream().allMatch(DirectoryProbe::isWritable),
+            () ->
+                storage.stream().allMatch(DirectoryProbe::isWritable)
+                    && (setup.runner() == null || setup.runner().isReady()),
             new EvidenceFiles(EvidenceStore.inDataDirectory(config.dataDirectory()).directory()),
             config.jobDirectory());
     Javalin app =
@@ -151,7 +158,7 @@ public final class OfeServer implements AutoCloseable {
         app.port(),
         gateway == null ? "no gateway (subject local)" : "gateway " + gateway.issuer(),
         base[0]);
-    return new OfeServer(app, jobs, settings);
+    return new OfeServer(app, jobs, settings, setup.runner());
   }
 
   private static String urlHost(String host) {
@@ -192,6 +199,9 @@ public final class OfeServer implements AutoCloseable {
     }
     closed = true;
     jobs.shutdown(settings.shutdownGracePeriod());
+    if (runner != null) {
+      runner.close();
+    }
     app.stop();
     LOG.info("service.stopped");
   }
