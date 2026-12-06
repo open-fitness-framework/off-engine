@@ -59,7 +59,7 @@
 - [ ] AC-25: Given the OpenAPI document, then it describes every endpoint, status code, header, body and limit of this spec; a test fails if the server has an endpoint the document lacks or the reverse, and every E2E response validates against it.
 
 **Test environment**
-- [ ] AC-26: Given the test environment (`deploy/compose.test.yml`), then the `ofe` service runs with a gateway configuration of recognizable test values whose JWKS URL cannot be reached, a test `publicBaseUrl` and `checks.runner=local`; from `BASE_URL`, `/livez`, `/readyz` (PROJ-2 AC-5), `/openapi.json` and `/.well-known/jwks.json` answer `200`, and `POST /v1/jobs` answers `503` (EC-6).
+- [ ] AC-26: Given the test environment (`deploy/compose.test.yml`), then the `ofe` service runs with a gateway configuration of recognizable test values whose JWKS URL cannot be reached, a test `publicBaseUrl` and `checks.runner=local` (PROJ-14 AC-3 replaces it with `remote`); from `BASE_URL`, `/livez`, `/readyz` (PROJ-2 AC-5), `/openapi.json` and `/.well-known/jwks.json` answer `200`, and `POST /v1/jobs` answers `503` (EC-6).
 - [ ] AC-27: Given the job API end-to-end tests, then they start the runnable JAR as a separate process (as in PROJ-10) with a gateway JWKS served by the test itself and ES256 and RS256 gateway keys generated at test time, and cover every job endpoint with real tokens: submit, poll, list, report download, cancel, `401`, `403` and another subject's `404`; no private key is committed.
 
 ## Edge Cases
