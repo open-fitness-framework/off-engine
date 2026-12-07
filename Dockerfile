@@ -3,7 +3,10 @@
 # `ofe runner` runs as the user ofe-runner (10002:10001), see deploy/compose.test.yml.
 
 # --- Stage 1: build the runnable JAR (off-engine-cli/target/ofe.jar) from source ---
-FROM eclipse-temurin:21-jdk-noble@sha256:43151467884a80872f6b3683c08969a8d07188ce3d0c357da52bb7e931c350c1 AS build
+# Runs on the build machine's platform (BUILDPLATFORM): the JAR does not depend on the CPU, so a
+# multi-platform build (release, PROJ-16: amd64 + arm64) puts the same JAR into every image and
+# does not run Maven under emulation.
+FROM --platform=$BUILDPLATFORM eclipse-temurin:21-jdk-noble@sha256:43151467884a80872f6b3683c08969a8d07188ce3d0c357da52bb7e931c350c1 AS build
 WORKDIR /src
 COPY .mvn/ .mvn/
 COPY mvnw pom.xml LICENSE .java-version ./
