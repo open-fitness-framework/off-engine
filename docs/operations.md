@@ -314,12 +314,12 @@ They are referenced only in the job "Publish to Maven Central" of `.github/workf
 
 ## 11. One-time steps (human)
 
-- [ ] GitHub Actions allowed, including reusable workflows from `thorsten-reitz/factory-pipelines` (Settings → Actions → General)
+- [x] GitHub Actions allowed, including reusable workflows from `thorsten-reitz/factory-pipelines` (Settings → Actions → General)
 - [ ] GitHub Packages (GHCR) not blocked for the repository or organization
-- [ ] Dependabot alerts and security updates on (Settings → Code security)
-- [ ] Private vulnerability reporting on (Settings → Code security)
-- [ ] For PROJ-16: GitHub environment `release` (required reviewer: you, tags `v*` only) with the release secrets of section 6
-- [ ] For PROJ-16: Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests" (the snapshot PR after a release)
+- [x] Dependabot alerts and security updates on (Settings → Code security)
+- [x] Private vulnerability reporting on (Settings → Code security)
+- [x] For PROJ-16: GitHub environment `release` (required reviewer: you, tags `v*` only) with the release secrets of section 6
+- [x] For PROJ-16: Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests" (the snapshot PR after a release)
 - [ ] For PROJ-16, after the first release: the GHCR package `off-engine` is public and linked to the repository
 
 ## 12. Check by the factory
