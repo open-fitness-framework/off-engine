@@ -4,8 +4,9 @@
  * <p>A check author implements {@link org.openfitnessframework.off.engine.spi.Check} and registers
  * the class in {@code META-INF/services/org.openfitnessframework.off.engine.spi.Check}. The OFE
  * finds built-in checks and checks in the JARs of its configured plug-in directory through {@link
- * java.util.ServiceLoader}; no other source of code is used. Every plug-in JAR also carries a plug-in
- * manifest (below), from which the OFE registers its checks without running any of its code.
+ * java.util.ServiceLoader}; no other source of code is used. Every plug-in JAR also carries a
+ * plug-in manifest (below), from which the OFE registers its checks without running any of its
+ * code.
  *
  * <h2>The plug-in manifest</h2>
  *
@@ -58,8 +59,9 @@
  *       service file must have exactly one entry and every entry exactly one check; otherwise
  *       {@code PLUGIN_MANIFEST_MISMATCH}, naming the JAR and the check. Run {@code ofe checks list
  *       --verify --plugin-dir <dir>} to test a JAR before installing it (this runs its code).
- *   <li>A {@code DefinitionPlugin} that throws replaces only its record: {@code CHECK_OUTPUT_INVALID}
- *       with the code {@code DEFINITION_PLUGIN_FAILED}; the report is still issued.
+ *   <li>A {@code DefinitionPlugin} that throws replaces only its record: {@code
+ *       CHECK_OUTPUT_INVALID} with the code {@code DEFINITION_PLUGIN_FAILED}; the report is still
+ *       issued.
  * </ul>
  *
  * <p>The registry digest covers the SHA-256 of every plug-in JAR file, so the OFE and the check
@@ -69,10 +71,10 @@
  *
  * <p>With the check runner ({@code ofe serve}, the default {@code checks.runner=remote}), plug-in
  * code runs only in the runner: the OFE process reads the manifests and definition documents as zip
- * entries and never loads a plug-in class; the runner also runs the {@code DefinitionPlugin}s on the
- * final report. In the CLI ({@code ofe assess}, {@code ofe checks list --verify}) and with {@code
- * checks.runner=local}, all plug-in code runs in the process that holds the signing key, and the
- * OFE logs the warning {@code checks.plugins_in_process}. Installing a plug-in JAR is a trust
+ * entries and never loads a plug-in class; the runner also runs the {@code DefinitionPlugin}s on
+ * the final report. In the CLI ({@code ofe assess}, {@code ofe checks list --verify}) and with
+ * {@code checks.runner=local}, all plug-in code runs in the process that holds the signing key, and
+ * the OFE logs the warning {@code checks.plugins_in_process}. Installing a plug-in JAR is a trust
  * decision.
  *
  * <h2>Rules for a check</h2>
@@ -105,8 +107,8 @@
  *       {@code definition}, {@code parameters} or {@code assertedBy}: the OFE builds the record.
  *   <li>The SPI reuses off-core's model types. A check may additionally supply an off-core {@link
  *       org.openfitnessframework.off.core.definition.DefinitionPlugin} per definition and declares
- *       it in its manifest entry ({@code definitionPlugin}); the OFE has it run on the final
- *       report when the report is built (in the runner when one is used), not when the check runs.
+ *       it in its manifest entry ({@code definitionPlugin}); the OFE has it run on the final report
+ *       when the report is built (in the runner when one is used), not when the check runs.
  *   <li>A check must not use the network, start processes or keep global mutable state, and must be
  *       safe to call from several threads at the same time.
  * </ul>

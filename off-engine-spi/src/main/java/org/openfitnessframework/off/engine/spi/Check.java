@@ -57,9 +57,9 @@ public interface Check {
   /**
    * Opens the bytes of the definition document for one of {@link #definitions()}, usually a
    * resource next to the check class ({@code getClass().getResourceAsStream(…)}). The OFE reads the
-   * stream up to its size limit, closes it and verifies the bytes against the digest. For a check in
-   * a plug-in JAR the OFE reads the document at the manifest's {@code path} instead and never calls
-   * this method.
+   * stream up to its size limit, closes it and verifies the bytes against the digest. For a check
+   * in a plug-in JAR the OFE reads the document at the manifest's {@code path} instead and never
+   * calls this method.
    *
    * @param definition one of {@link #definitions()}
    * @return the stream, or {@code null} if the document is not available ({@code
