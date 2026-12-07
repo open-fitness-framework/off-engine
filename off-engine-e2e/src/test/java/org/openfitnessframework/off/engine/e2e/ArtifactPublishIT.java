@@ -61,7 +61,7 @@ class ArtifactPublishIT {
   private String healthToken;
   private StandInOfc ofc;
   private @Nullable Process ofe;
-  private Path log;
+  private Path log = Path.of("serve.log");
   private int port;
   private @Nullable ApiContract contract;
 
