@@ -38,6 +38,9 @@ optional HTTP job API, built on off-core 0.1.0.
 - Structured JSON logs and Prometheus metrics on a management port.
 - Publishing reports and evidence to the off-catalogue (`ofe publish`, and after every job of
   `ofe serve`).
+- Publishing the OFE's own artifacts to the off-catalogue (manifest format, method document,
+  shipped definitions, check configuration) at every start of `ofe serve` and with
+  `ofe publish --artifacts`; nothing is sent when an id already holds other content.
 - Release: signed Maven modules on Maven Central, the runnable JAR and the Python reference
   check on GitHub Releases, and a multi-platform image (`linux/amd64`, `linux/arm64`) on GHCR,
   each with checksums, SBOMs and build provenance.
