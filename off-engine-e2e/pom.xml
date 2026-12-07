@@ -170,8 +170,9 @@
             </configuration>
           </execution>
           <!--
-            The publishing end-to-end test (PROJ-17 AC-22) starts `ofe serve` and `ofe publish` from
-            the runnable JAR against a stand-in OFC the test itself provides; it needs no BASE_URL.
+            The publishing end-to-end tests (PROJ-17 AC-22, PROJ-18 AC-14) start `ofe serve` and
+            `ofe publish` from the runnable JAR against a stand-in OFC the test itself provides; they
+            need no BASE_URL.
           -->
           <execution>
             <id>publish</id>
@@ -182,6 +183,7 @@
             <configuration>
               <includes>
                 <include>**/PublishIT.java</include>
+                <include>**/ArtifactPublishIT.java</include>
               </includes>
               <failIfNoTests>true</failIfNoTests>
               <reportsDirectory>${project.build.directory}/failsafe-reports-publish</reportsDirectory>
