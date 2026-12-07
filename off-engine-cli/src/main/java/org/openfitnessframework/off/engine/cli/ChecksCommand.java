@@ -37,6 +37,8 @@ final class ChecksCommand {
    */
   @Command(
       name = "list",
+      mixinStandardHelpOptions = true,
+      versionProvider = Ofe.Version.class,
       description = {
         "List every registered check with id, version, definitions (id and digest) and source",
         "(built-in, plug-in JAR file name with its SHA-256, or external: <check directory>),",
