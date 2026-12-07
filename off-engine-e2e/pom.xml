@@ -15,6 +15,10 @@
 
   <properties>
     <maven.javadoc.skip>true</maven.javadoc.skip>
+    <!-- Not published (PROJ-16 AC-1): no sources, SBOM or signature in the release profile either -->
+    <maven.source.skip>true</maven.source.skip>
+    <cyclonedx.skip>true</cyclonedx.skip>
+    <gpg.skip>true</gpg.skip>
   </properties>
 
   <dependencies>
