@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.engine.OffEngine;
+import org.openfitnessframework.off.engine.publish.ArtifactSet;
 import org.openfitnessframework.off.engine.publish.PublishSettings;
 import org.openfitnessframework.off.engine.runner.RemoteChecks;
 
@@ -23,6 +24,8 @@ import org.openfitnessframework.off.engine.runner.RemoteChecks;
  * @param health the health token, version, commit and signing-key probe of {@code /health} (PROJ-3)
  * @param metrics whether and where {@code /metrics} is served (PROJ-15)
  * @param publish the settings of publishing to the OFC (PROJ-17), or {@code null} without
+ * @param artifacts the OFE's own artifact set, published in the background at every start when
+ *     {@code publish} is set (PROJ-18), or {@code null} to publish none
  */
 public record ServiceSetup(
     ServiceSettings settings,
@@ -34,7 +37,37 @@ public record ServiceSetup(
     @Nullable RemoteChecks runner,
     HealthSetup health,
     MetricsSetup metrics,
-    @Nullable PublishSettings publish) {
+    @Nullable PublishSettings publish,
+    @Nullable ArtifactSet artifacts) {
+
+  /**
+   * A setup that publishes reports but no artifact set.
+   *
+   * @param settings the service settings
+   * @param engine the engine
+   * @param issuer the issuer URI
+   * @param issuerJwks the issuer's public JWKS
+   * @param paths the JWKS and evidence paths
+   * @param clock the clock
+   * @param runner the check runner connection, or {@code null}
+   * @param health the {@code /health} setup
+   * @param metrics the {@code /metrics} setup
+   * @param publish the publishing settings, or {@code null}
+   */
+  public ServiceSetup(
+      ServiceSettings settings,
+      OffEngine engine,
+      String issuer,
+      String issuerJwks,
+      ServicePaths paths,
+      Clock clock,
+      @Nullable RemoteChecks runner,
+      HealthSetup health,
+      MetricsSetup metrics,
+      @Nullable PublishSettings publish) {
+    this(
+        settings, engine, issuer, issuerJwks, paths, clock, runner, health, metrics, publish, null);
+  }
 
   /**
    * A setup without publishing.
@@ -59,7 +92,7 @@ public record ServiceSetup(
       @Nullable RemoteChecks runner,
       HealthSetup health,
       MetricsSetup metrics) {
-    this(settings, engine, issuer, issuerJwks, paths, clock, runner, health, metrics, null);
+    this(settings, engine, issuer, issuerJwks, paths, clock, runner, health, metrics, null, null);
   }
 
   /** Checks and copies the components. */

@@ -1,5 +1,10 @@
 package org.openfitnessframework.off.engine.checks;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import org.openfitnessframework.off.core.model.ArtifactRef;
 import org.openfitnessframework.off.core.model.Digest;
 
@@ -38,4 +43,28 @@ public final class OfeDefinitions {
       "/artifacts/attribute-completeness-1.0.json";
 
   private OfeDefinitions() {}
+
+  /**
+   * The definitions the OFE ships with their exact bytes, for its own artifact set (PROJ-18 AC-1).
+   *
+   * @return schema conformity 1.0 and attribute completeness 1.0, each with a fresh copy of its
+   *     bytes
+   */
+  public static Map<ArtifactRef, byte[]> documents() {
+    Map<ArtifactRef, byte[]> out = new LinkedHashMap<>();
+    out.put(SCHEMA_CONFORMITY, resource(SCHEMA_CONFORMITY_RESOURCE));
+    out.put(ATTRIBUTE_COMPLETENESS, resource(ATTRIBUTE_COMPLETENESS_RESOURCE));
+    return out;
+  }
+
+  private static byte[] resource(String name) {
+    try (InputStream in = OfeDefinitions.class.getResourceAsStream(name)) {
+      if (in == null) {
+        throw new IllegalStateException("resource " + name + " is missing from the checks");
+      }
+      return in.readAllBytes();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
 }

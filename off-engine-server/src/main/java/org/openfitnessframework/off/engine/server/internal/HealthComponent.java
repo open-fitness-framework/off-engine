@@ -12,11 +12,11 @@ import org.jspecify.annotations.Nullable;
  * @param name the name, e.g. {@code signing-key}
  * @param critical whether the component is critical
  * @param check the check
- * @param details extra numbers of the component's entry in {@code /health} (e.g. the {@code
+ * @param details extra members of the component's entry in {@code /health} (e.g. the {@code
  *     pending} and {@code failed} publications of {@code ofc}), read for every response
  */
 public record HealthComponent(
-    String name, boolean critical, Check check, Supplier<Map<String, Long>> details) {
+    String name, boolean critical, Check check, Supplier<Map<String, Object>> details) {
 
   /** The check of a component. */
   @FunctionalInterface
@@ -39,7 +39,7 @@ public record HealthComponent(
   }
 
   /**
-   * A component without extra numbers.
+   * A component without extra members.
    *
    * @param name the name
    * @param critical whether it is critical

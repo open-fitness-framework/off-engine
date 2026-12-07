@@ -8,9 +8,11 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.engine.events.OfeEvent;
 import org.openfitnessframework.off.engine.evidence.EvidenceStore;
+import org.openfitnessframework.off.engine.publish.ArtifactSet;
 import org.openfitnessframework.off.engine.publish.PublishSettings;
 import org.openfitnessframework.off.engine.publish.Publisher;
 import org.openfitnessframework.off.engine.runner.RemoteChecks;
+import org.openfitnessframework.off.engine.server.internal.ArtifactSetPublishing;
 import org.openfitnessframework.off.engine.server.internal.DirectoryProbe;
 import org.openfitnessframework.off.engine.server.internal.EngineJobRunner;
 import org.openfitnessframework.off.engine.server.internal.EvidenceFiles;
@@ -58,6 +60,7 @@ public final class OfeServer implements AutoCloseable {
   private final @Nullable OfeMetrics metrics;
   private final @Nullable ManagementServer management;
   private final @Nullable Publications publications;
+  private final @Nullable ArtifactSetPublishing artifacts;
   private boolean closed;
 
   private OfeServer(
@@ -67,8 +70,10 @@ public final class OfeServer implements AutoCloseable {
       @Nullable RemoteChecks runner,
       @Nullable OfeMetrics metrics,
       @Nullable ManagementServer management,
-      @Nullable Publications publications) {
+      @Nullable Publications publications,
+      @Nullable ArtifactSetPublishing artifacts) {
     this.publications = publications;
+    this.artifacts = artifacts;
     this.app = app;
     this.jobs = jobs;
     this.settings = settings;
@@ -131,6 +136,11 @@ public final class OfeServer implements AutoCloseable {
             ? null
             : new Publications(
                 new Publisher(publish, setup.clock()), config.dataDirectory(), setup.clock());
+    ArtifactSet artifactSet = setup.artifacts();
+    ArtifactSetPublishing artifacts =
+        publications == null || artifactSet == null
+            ? null
+            : new ArtifactSetPublishing(publications.publisher(), artifactSet, setup.clock());
     JobService jobs =
         new JobService(
             runner,
@@ -166,7 +176,8 @@ public final class OfeServer implements AutoCloseable {
                     storage.get(1),
                     setup.runner(),
                     gatewayKeys,
-                    publications)),
+                    publications,
+                    artifacts)),
             new HealthToken(health.token()),
             health.version(),
             health.commit(),
@@ -237,6 +248,10 @@ public final class OfeServer implements AutoCloseable {
           .with("resumed", resumed)
           .log();
     }
+    if (artifacts != null) {
+      // PROJ-18 AC-7: in the background; nothing waits for it or depends on it
+      artifacts.start();
+    }
     OfeEvent.SERVICE_STARTED
         .line()
         .with("service", "serve")
@@ -247,7 +262,8 @@ public final class OfeServer implements AutoCloseable {
         .with("checksRunner", settings.checksRunner())
         .withNumber("metricsPort", management == null ? null : (long) management.port())
         .log();
-    return new OfeServer(app, jobs, settings, setup.runner(), metrics, management, publications);
+    return new OfeServer(
+        app, jobs, settings, setup.runner(), metrics, management, publications, artifacts);
   }
 
   private static String urlHost(String host) {
@@ -297,6 +313,9 @@ public final class OfeServer implements AutoCloseable {
     }
     closed = true;
     jobs.shutdown(settings.shutdownGracePeriod());
+    if (artifacts != null) {
+      artifacts.close();
+    }
     if (publications != null) {
       // pending publications keep their records and resume after the next start (EC-5)
       publications.close();

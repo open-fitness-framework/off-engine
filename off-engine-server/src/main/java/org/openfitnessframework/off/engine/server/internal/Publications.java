@@ -239,7 +239,7 @@ public final class Publications implements AutoCloseable {
    *
    * @return {@code pending} and {@code failed}
    */
-  public Map<String, Long> healthDetails() {
+  public Map<String, Object> healthDetails() {
     return Map.of("pending", (long) pending(), "failed", failed());
   }
 

@@ -106,7 +106,7 @@ public final class HealthEndpoints {
       }
       result.details().entrySet().stream()
           .sorted(Map.Entry.comparingByKey())
-          .forEach(d -> entry.put(d.getKey(), d.getValue()));
+          .forEach(d -> entry.set(d.getKey(), Json.MAPPER.valueToTree(d.getValue())));
     }
     ctx.status(status == HealthChecks.Status.DOWN ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.OK)
         .header("Cache-Control", NO_STORE)
