@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Imports the CI signing subkey from GPG_PRIVATE_KEY into a fresh GPG home (PROJ-16 AC-13).
+# Release job only. Prints the line to source:
+#
+#   eval "$(scripts/release/import-signing-key)"   # sets GNUPGHOME
+#
+# If the key includes the primary secret key (it is not a subkey-only export), a warning
+# naming the fingerprint is logged; the runbook says only the signing subkey belongs in CI.
+set -euo pipefail
+
+if [ -z "${GPG_PRIVATE_KEY:-}" ]; then
+  echo "ERROR: GPG_PRIVATE_KEY is empty" >&2
+  exit 1
+fi
+home=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/off-release-gpg.XXXXXX")
+chmod 700 "$home"
+printf '%s\n' "$GPG_PRIVATE_KEY" | GNUPGHOME="$home" gpg --batch --quiet --import 2>/dev/null
+listing=$(GNUPGHOME="$home" gpg --batch --with-colons --list-secret-keys 2>/dev/null)
+fingerprint=$(awk -F: '$1 == "fpr" { print $10; exit }' <<<"$listing")
+if [ -z "$fingerprint" ]; then
+  echo "ERROR: GPG_PRIVATE_KEY contains no secret key" >&2
+  exit 1
+fi
+# Field 15 of the "sec" record is "#" when only a stub of the primary key is present (subkey only).
+primary_serial=$(awk -F: '$1 == "sec" { print $15; exit }' <<<"$listing")
+if [ "$primary_serial" != "#" ]; then
+  message="GPG_PRIVATE_KEY contains the primary secret key $fingerprint, not only the signing subkey. Only the signing subkey belongs in CI (docs/operations.md section 6; off-core docs/operations.md section 3)."
+  echo "WARNING: $message" >&2
+  [ "${GITHUB_ACTIONS:-}" = true ] && echo "::warning::$message" >&2
+fi
+if ! awk -F: '$1 == "ssb" && $12 ~ /s/ { found = 1 } $1 == "sec" && $15 != "#" && $12 ~ /s/ { found = 1 } END { exit !found }' <<<"$listing"; then
+  echo "ERROR: GPG_PRIVATE_KEY has no usable signing key" >&2
+  exit 1
+fi
+echo "signing key imported: primary fingerprint $fingerprint" >&2
+printf 'export GNUPGHOME=%q\n' "$home"

@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Packs the Python reference check (PROJ-11) for the GitHub Release (PROJ-16 AC-4).
+
+    scripts/release/python-tarball <version> <output folder>
+
+Writes <output folder>/python-attribute-completeness-<version>.tar.gz with the folder
+python-attribute-completeness-<version>/: the files of
+checks/python-attribute-completeness/ except its tests, caches and hidden files (check.py, check.json, definitions/,
+pyproject.toml, uv.lock, README.md) plus the repository's LICENSE. The archive is reproducible:
+sorted entries, owner 0, the timestamp of project.build.outputTimestamp, no gzip timestamp.
+"""
+
+import argparse
+import datetime
+import gzip
+import io
+import sys
+import tarfile
+from pathlib import Path
+
+from release_lib import TIMESTAMP, fail, require_release_version, root
+
+CHECK = "checks/python-attribute-completeness"
+EXCLUDED = ("tests/",)
+
+
+def check_files(base: Path) -> list[str]:
+    """The files of the check folder, without tests, caches and hidden files (.venv, ...)."""
+    folder = base / CHECK
+    files = []
+    for path in sorted(folder.rglob("*")):
+        relative = path.relative_to(folder).as_posix()
+        parts = relative.split("/")
+        if not path.is_file() or relative.startswith(EXCLUDED):
+            continue
+        if any(part.startswith(".") or part == "__pycache__" for part in parts):
+            continue
+        files.append(relative)
+    return files
+
+
+def build_timestamp(base: Path) -> int:
+    match = TIMESTAMP.search((base / "pom.xml").read_text(encoding="utf-8"))
+    if not match:
+        fail("pom.xml has no project.build.outputTimestamp")
+    value = datetime.datetime.strptime(match.group(2), "%Y-%m-%dT%H:%M:%SZ")
+    return int(value.replace(tzinfo=datetime.timezone.utc).timestamp())
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("version")
+    parser.add_argument("out", type=Path)
+    args = parser.parse_args()
+    require_release_version(args.version)
+    base = root()
+    files = check_files(base)
+    for required in ("check.py", "check.json", "pyproject.toml"):
+        if required not in files:
+            fail(f"{CHECK}/{required} is missing")
+    mtime = build_timestamp(base)
+    prefix = f"python-attribute-completeness-{args.version}"
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        entries = [(f"{prefix}/{name}", base / CHECK / name) for name in files]
+        entries.append((f"{prefix}/LICENSE", base / "LICENSE"))
+        for arcname, path in sorted(entries):
+            data = path.read_bytes()
+            info = tarfile.TarInfo(arcname)
+            info.size = len(data)
+            info.mtime = mtime
+            info.mode = 0o755 if path.stat().st_mode & 0o111 else 0o644
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            tar.addfile(info, io.BytesIO(data))
+    args.out.mkdir(parents=True, exist_ok=True)
+    target = args.out / f"{prefix}.tar.gz"
+    with open(target, "wb") as handle:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=handle, mtime=0) as compressed:
+            compressed.write(raw.getvalue())
+    print(f"{target}: {len(entries)} files", file=sys.stderr)
+    print(target)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
