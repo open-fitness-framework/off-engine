@@ -20,6 +20,7 @@ import org.openfitnessframework.off.engine.testchecks.TestDefinitions;
 import org.openfitnessframework.off.engine.testchecks.TestDefinitions.Definition;
 import org.openfitnessframework.off.engine.testchecks.TestJars;
 import org.openfitnessframework.off.engine.testchecks.TestJars.PluginCheck;
+import org.openfitnessframework.off.engine.testchecks.TestManifests;
 import picocli.CommandLine;
 
 class ChecksCommandTest {
@@ -83,7 +84,7 @@ class ChecksCommandTest {
     assertThat(run("checks", "list", "--plugin-dir", pluginDirectory().toString())).isZero();
     assertThat(out.toString())
         .contains("3 check(s)")
-        .contains("https://example.org/checks/topology 2.0.0  [plug-in topology.jar]")
+        .contains("https://example.org/checks/topology 2.0.0  [plug-in topology.jar sha-256:")
         .contains("  " + D.ref().id() + "  sha-256 " + D.ref().digest().value())
         .doesNotContain(EMPTY_DIGEST);
   }
@@ -99,6 +100,7 @@ class ChecksCommandTest {
         .contains("\"version\":\"2.0.0\"")
         .contains("\"source\":\"plug-in\"")
         .contains("\"jar\":\"topology.jar\"")
+        .contains("\"jarDigest\":{\"algorithm\":\"sha-256\",\"value\":\"")
         .contains(
             "\"definitions\":[{\"digest\":{\"algorithm\":\"sha-256\",\"value\":\""
                 + D.ref().digest().value()
@@ -111,6 +113,101 @@ class ChecksCommandTest {
     out.getBuffer().setLength(0);
     assertThat(run("checks", "list", "--json")).isZero();
     assertThat(out.toString().strip()).isEqualTo(first);
+  }
+
+  private static final Definition V = TestDefinitions.test("https://example.org/def/verify");
+
+  /** A JAR whose check sets a system property for each of its methods that runs. */
+  private Path markedPlugin(String version, String manifestVersion, String prefix)
+      throws IOException {
+    Path plugins = Files.createDirectories(temp.resolve("marked"));
+    String resource = "defs/v.json";
+    TestJars.jar(
+        plugins,
+        "marked.jar",
+        Map.of(
+            "org.example.mk.Marked",
+            TestJars.checkSource(
+                "org.example.mk.Marked",
+                "https://example.org/checks/marked",
+                version,
+                V.ref(),
+                resource,
+                null,
+                "System.setProperty(\"" + prefix + "\" + what, \"1\");")),
+        Map.of(resource, V.bytes()),
+        List.of("org.example.mk.Marked"),
+        TestManifests.manifest(
+            List.of(
+                new TestManifests.Entry(
+                    "https://example.org/checks/marked",
+                    manifestVersion,
+                    List.of(new TestManifests.Def(V.ref(), resource, false))))));
+    return plugins;
+  }
+
+  private static boolean anyMark(String prefix) {
+    return System.getProperties().stringPropertyNames().stream()
+        .anyMatch(n -> n.startsWith(prefix));
+  }
+
+  @Test
+  void listRunsNoPluginCodeAndVerifyDoes() throws IOException {
+    // PROJ-19 AC-16, AC-17
+    String prefix = "ofe.cli.mark.verify.";
+    Path plugins = markedPlugin("1.0.0", "1.0.0", prefix);
+    assertThat(run("checks", "list", "--plugin-dir", plugins.toString())).isZero();
+    assertThat(anyMark(prefix)).isFalse();
+    String listed = out.toString();
+    out.getBuffer().setLength(0);
+    assertThat(run("checks", "list", "--verify", "--plugin-dir", plugins.toString())).isZero();
+    assertThat(anyMark(prefix)).isTrue();
+    // the same registry digest either way
+    assertThat(out.toString()).isEqualTo(listed);
+  }
+
+  @Test
+  void verifyFindsAMismatch() throws IOException {
+    String prefix = "ofe.cli.mark.mismatch.";
+    Path plugins = markedPlugin("2.0.0", "1.0.0", prefix);
+    assertThat(run("checks", "list", "--plugin-dir", plugins.toString())).isZero();
+    assertThat(run("checks", "list", "--verify", "--plugin-dir", plugins.toString())).isEqualTo(2);
+    assertThat(err.toString()).contains("PLUGIN_MANIFEST_MISMATCH").contains("marked.jar");
+  }
+
+  @Test
+  void theHelpOfVerifySaysItRunsPluginCode() {
+    assertThat(run("checks", "list", "--help")).isZero();
+    assertThat(out.toString().replaceAll("\\s+", " "))
+        .contains("--verify")
+        .contains("RUNS PLUGIN CODE");
+  }
+
+  @Test
+  void aJarWithoutManifestIsRefused() throws IOException {
+    Path plugins = Files.createDirectories(temp.resolve("bare"));
+    TestJars.pluginJar(
+        plugins,
+        "bare.jar",
+        List.of("org.example.bare.Bare"),
+        (byte[]) null,
+        new PluginCheck("org.example.bare.Bare", "https://example.org/checks/bare", D));
+    assertThat(run("checks", "list", "--plugin-dir", plugins.toString())).isEqualTo(2);
+    assertThat(err.toString()).contains("PLUGIN_MANIFEST_INVALID").contains("bare.jar");
+  }
+
+  @Test
+  void pluginManifestWritesTheSchemaOrItsRef() throws IOException {
+    // PROJ-19 AC-1
+    Path schema = temp.resolve("schema.json");
+    assertThat(run("plugin-manifest", "--out", schema.toString())).isZero();
+    assertThat(Files.readAllBytes(schema))
+        .isEqualTo(org.openfitnessframework.off.engine.registry.PluginManifestFormat.v1().bytes());
+    Path ref = temp.resolve("ref.json");
+    assertThat(run("plugin-manifest", "--ref", "--out", ref.toString())).isZero();
+    assertThat(Files.readString(ref))
+        .contains("\"id\":\"https://open-fitness-framework.org/ofe/plugin-manifest/v1\"")
+        .contains("\"algorithm\":\"sha-256\"");
   }
 
   @Test

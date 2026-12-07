@@ -256,12 +256,28 @@ class ForgedRunnerTest {
   static final class FakeRunner implements AutoCloseable {
 
     final List<RunnerMessages.Run> runs = new CopyOnWriteArrayList<>();
+    final List<RunnerMessages.Validate> validations = new CopyOnWriteArrayList<>();
     final CountDownLatch disconnected = new CountDownLatch(1);
     private final ServerSocketChannel server;
     private final Thread thread;
+    private final Function<RunnerMessages.Validate, String> validateAnswer;
 
     FakeRunner(Path socket, RunnerHello hello, Function<RunnerMessages.Run, String> answer)
         throws IOException {
+      this(socket, hello, answer, v -> null);
+    }
+
+    /**
+     * A fake runner that also answers {@code validate} (protocol v3) with {@code validateAnswer};
+     * {@code null} from it means no answer.
+     */
+    FakeRunner(
+        Path socket,
+        RunnerHello hello,
+        Function<RunnerMessages.Run, String> answer,
+        Function<RunnerMessages.Validate, String> validateAnswer)
+        throws IOException {
+      this.validateAnswer = validateAnswer;
       Files.createDirectories(socket.getParent());
       Files.deleteIfExists(socket);
       server = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
@@ -293,6 +309,15 @@ class ForgedRunnerTest {
               RunnerMessages.Run run = RunnerMessages.readRun(message);
               runs.add(run);
               String line = answer.apply(run);
+              if (line != null) {
+                out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+                out.flush();
+              }
+            }
+            case RunnerProtocol.VALIDATE -> {
+              RunnerMessages.Validate validate = RunnerMessages.readValidate(message);
+              validations.add(validate);
+              String line = validateAnswer.apply(validate);
               if (line != null) {
                 out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
                 out.flush();

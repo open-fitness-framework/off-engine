@@ -114,6 +114,51 @@ class ServeCommandTest {
     assertThat(logged("checks.local")).isTrue();
   }
 
+  private void pluginDirectory() throws java.io.IOException {
+    Path plugins = java.nio.file.Files.createDirectories(dir.resolve("plugins"));
+    org.openfitnessframework.off.engine.testchecks.TestJars.pluginJar(
+        plugins,
+        "topology.jar",
+        java.util.List.of("org.example.topo.TopologyCheck"),
+        new org.openfitnessframework.off.engine.testchecks.TestJars.PluginCheck(
+            "org.example.topo.TopologyCheck",
+            "https://example.org/checks/topology",
+            org.openfitnessframework.off.engine.testchecks.TestDefinitions.test(
+                "https://example.org/def/topology")));
+    env.put("OFE_PLUGIN_DIR", plugins.toString());
+  }
+
+  @Test
+  void localChecksWithPluginsWarnThatPluginCodeRunsInTheProcess() throws Exception {
+    // PROJ-19 AC-18
+    key();
+    pluginDirectory();
+    ServeCommand.Prepared prepared = serve("serve", "--checks-runner", "local").prepare();
+    assertThat(prepared.setup().runner()).isNull();
+    assertThat(
+            logs.list.stream()
+                .filter(e -> e.getFormattedMessage().startsWith("checks.plugins_in_process"))
+                .findFirst()
+                .orElseThrow()
+                .getKeyValuePairs()
+                .toString())
+        .contains("topology.jar sha-256:");
+  }
+
+  @Test
+  void theRunnerModeRegistersPluginsFromTheirManifestWithoutAWarning() throws Exception {
+    // PROJ-19 AC-5, AC-18
+    key();
+    pluginDirectory();
+    ServeCommand.Prepared prepared = serve("serve").prepare();
+    try {
+      assertThat(logged("checks.plugins_in_process")).isFalse();
+      assertThat(prepared.setup().runner()).isNotNull();
+    } finally {
+      prepared.setup().runner().close();
+    }
+  }
+
   private Path tokenFile(String content, String mode) throws java.io.IOException {
     Path file = dir.resolve("health-token");
     java.nio.file.Files.writeString(file, content);

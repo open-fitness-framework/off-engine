@@ -25,8 +25,8 @@ import org.openfitnessframework.off.engine.spi.EvidenceFile;
 import org.openfitnessframework.off.engine.testchecks.TestDefinitions;
 
 /**
- * The four messages of runner protocol v2 (PROJ-14 AC-4, AC-6, AC-7; PROJ-15 AC-14) and the
- * response writer.
+ * The six messages of runner protocol v3 (PROJ-14 AC-4, AC-6, AC-7; PROJ-15 AC-14; PROJ-19 AC-10,
+ * AC-11, AC-15) and the response writer.
  */
 class RunnerMessagesTest {
 
@@ -200,5 +200,72 @@ class RunnerMessagesTest {
       LaunchOutcome read = Responses.read(bytes);
       assertThat(read).as("%s", written).isEqualTo(new LaunchOutcome.Completed(result));
     }
+  }
+
+  @Test
+  void theProtocolIsV3() {
+    assertThat(P).isEqualTo("https://open-fitness-framework.org/ofe/runner-protocol/v3");
+  }
+
+  private static String validated(String records) {
+    return "{\"protocol\":\""
+        + P
+        + "\",\"type\":\"validated\",\"jobId\":\""
+        + JOB
+        + "\",\"records\":"
+        + records
+        + "}";
+  }
+
+  @Test
+  void validatedRoundTripsAndIsReadStrictly() throws Exception {
+    RunnerMessages.Validated answer =
+        new RunnerMessages.Validated(
+            JOB,
+            List.of(
+                new RunnerMessages.Verdict("a", List.of()),
+                new RunnerMessages.Verdict("b", List.of("DEFINITION_PLUGIN_FAILED")),
+                new RunnerMessages.Verdict("c", List.of("INVALID_VALUE", "OUT_OF_RANGE"))));
+    JsonObject message = RunnerMessages.validated(answer);
+    assertThat(RunnerMessages.type(message)).isEqualTo("validated");
+    assertThat(RunnerMessages.readValidated(message)).isEqualTo(answer);
+    assertThat(RunnerMessages.readValidated(json(validated("[]"))).records()).isEmpty();
+    for (String bad :
+        List.of(
+            "[{\"id\":\"a\",\"verdict\":\"accepted\",\"violations\":[]}]",
+            "[{\"id\":\"a\",\"verdict\":\"rejected\",\"violations\":[]}]",
+            "[{\"id\":\"a\",\"verdict\":\"rejected\"}]",
+            "[{\"id\":\"a\",\"verdict\":\"rejected\",\"violations\":[\"NOT_A_CODE\"]}]",
+            "[{\"id\":\"a\",\"verdict\":\"rejected\","
+                + "\"violations\":[\"INVALID_VALUE\",\"INVALID_VALUE\"]}]",
+            "[{\"id\":\"a\",\"verdict\":\"maybe\"}]",
+            "[{\"id\":\"a\",\"verdict\":\"accepted\"},{\"id\":\"a\",\"verdict\":\"accepted\"}]",
+            "[{\"verdict\":\"accepted\"}]",
+            "[\"a\"]",
+            "{}")) {
+      assertThatThrownBy(() -> RunnerMessages.readValidated(json(validated(bad))))
+          .as(bad)
+          .isInstanceOf(ProtocolException.class);
+    }
+    assertThatThrownBy(
+            () -> RunnerMessages.readValidated(json(validated("[]").replace("}", ",\"x\":1}"))))
+        .isInstanceOf(ProtocolException.class);
+  }
+
+  @Test
+  void malformedValidatesAreProtocolErrors() {
+    String frame =
+        "{\"protocol\":\""
+            + P
+            + "\",\"type\":\"validate\",\"jobId\":\""
+            + JOB
+            + "\",\"subject\":{},\"assessment\":{},\"evidence\":[],\"records\":[]}";
+    assertThatThrownBy(() -> RunnerMessages.readValidate(json(frame)))
+        .isInstanceOf(ProtocolException.class);
+    assertThatThrownBy(() -> RunnerMessages.readValidate(json(frame.replace(JOB, "not-a-uuid"))))
+        .isInstanceOf(ProtocolException.class);
+    assertThatThrownBy(
+            () -> RunnerMessages.readValidate(json(frame.replace("\"records\":[]", "\"x\":[]"))))
+        .isInstanceOf(ProtocolException.class);
   }
 }
