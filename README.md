@@ -49,7 +49,9 @@ Gradle (Groovy DSL):
 implementation 'org.open-fitness-framework:off-engine-core:0.1.0'
 ```
 
-For a plug-in, use `off-engine-spi` the same way.
+For a plug-in, use `off-engine-spi` the same way. Every plug-in JAR carries a plug-in manifest `META-INF/ofe/plugin-manifest.json` (format: `ofe plugin-manifest`; how to write it: the Javadoc of the package `org.openfitnessframework.off.engine.spi`). `ofe checks list` shows each plug-in check with the SHA-256 of its JAR; `ofe checks list --verify` also loads the classes and checks them against the manifest (this runs plug-in code).
+
+**Plug-in trust model.** With the runner (`ofe serve`, the default), plug-in code runs only in the runner: the OFE reads only the manifests. In the CLI (`ofe assess`, `ofe checks list --verify`) and with `checks.runner=local`, all plug-in code runs in the process that holds the signing key, and the OFE warns with `checks.plugins_in_process`. Installing a plug-in JAR is a trust decision.
 
 ### The runnable JAR
 
@@ -66,11 +68,11 @@ java -jar "ofe-$VERSION.jar" assess --issuer https://issuer.example.org/ofe --si
   --profile-file profile.json --data buildings.gpkg --binding binding.json --out report.jws
 ```
 
-`ofe assess` runs the checks locally (in the CLI's own process); `ofe --help` lists every command. The same JAR is on Maven Central as `off-engine-cli-<version>-all.jar`.
+`ofe assess` runs the checks locally (in the CLI's own process, plug-in code included); `ofe --help` lists every command. The same JAR is on Maven Central as `off-engine-cli-<version>-all.jar`.
 
 ### The image: `ofe serve` with the runner
 
-The image runs `ofe serve` by default and `ofe runner` (the check runner) from the same image. When the OFE serves HTTP, checks run only in the runner: a second container without network, sharing the job volume. `deploy/compose.test.yml` is a complete example with test values (a generated signing key, a test health token, a gateway that cannot be reached):
+The image runs `ofe serve` by default and `ofe runner` (the check runner) from the same image. When the OFE serves HTTP, check execution and all plug-in code run only in the runner: a second container without network, sharing the job volume (runner protocol v3; the `ofe` container registers plug-ins from their manifests and runs none of their code). `deploy/compose.test.yml` is a complete example with test values (a generated signing key, a test health token, a gateway that cannot be reached):
 
 ```
 IMAGE=ghcr.io/open-fitness-framework/off-engine:0.1.0 docker compose -f deploy/compose.test.yml up -d

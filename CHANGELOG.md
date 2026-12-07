@@ -8,6 +8,36 @@ While the OFF specification is a draft, versions stay at `0.x`.
 
 ## [Unreleased]
 
+### Changed
+- **Breaking: every plug-in JAR needs a plug-in manifest** `META-INF/ofe/plugin-manifest.json`
+  (plug-in manifest format v1, `ofe plugin-manifest` prints its schema). A JAR without one, or
+  with an invalid one, stops startup with `PLUGIN_MANIFEST_INVALID`; classes that do not match
+  their manifest stop it with `PLUGIN_MANIFEST_MISMATCH` (PROJ-19).
+- With the check runner, the OFE registers plug-in checks from their manifests only and runs no
+  plug-in code; the plug-ins' `DefinitionPlugin`s run in the runner (runner protocol v3 with the
+  new messages `validate` and `validated`). An OFE and a runner of different versions do not
+  match (`RUNNER_MISMATCH`): update both together.
+- The registry digest covers the SHA-256 of each plug-in JAR, so it changes for every plug-in
+  setup; `ofe checks list` shows each plug-in JAR's SHA-256.
+
+### Added
+- `ofe plugin-manifest` (schema or `--ref`) and `ofe checks list --verify` (loads the plug-in
+  classes and checks them against their manifests; this runs plug-in code).
+- WARN log line `checks.plugins_in_process` when plug-in code runs next to the signing key
+  (`ofe assess`, `checks.runner=local`), and the code `DEFINITION_PLUGIN_FAILED` for a
+  `DefinitionPlugin` that throws: only its record is replaced, the report is issued.
+
+### Migrating a plug-in built for 0.1.0
+1. For each check in the JAR, write one entry in `META-INF/ofe/plugin-manifest.json`: its `id`,
+   `version` and, per definition, the `definition` (`ArtifactRef`), the `path` of the definition
+   document inside the JAR (the resource `openDefinition` returned) and `definitionPlugin`
+   (`true` if `definitionPlugin` returns a plug-in for it). Set `format` to
+   `https://open-fitness-framework.org/ofe/plugin-manifest/v1`. Generating the file in the build
+   from the check classes keeps it in step with them.
+2. Rebuild the JAR and run `ofe checks list --verify --plugin-dir <dir>`: exit 0 means the
+   manifest matches the classes.
+3. Deploy the same JAR to the `ofe` service and the runner, and update both to this version.
+
 ## [0.1.0] - 2026-12-07
 
 The first release: the OFF core of specification `0.3-draft` as an engine with a CLI and an
