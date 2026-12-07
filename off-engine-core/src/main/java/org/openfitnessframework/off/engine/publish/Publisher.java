@@ -202,18 +202,22 @@ public final class Publisher implements AutoCloseable {
    * @param retryAfter the OFC's {@code Retry-After}, or {@code null}
    * @param artifacts every artifact of the set with its result, in order
    * @param collisions the colliding ids, in order
+   * @param violations the codes of the {@code violations} of the OFC's permanent refusal (e.g. a
+   *     {@code 422} for a definition), only the codes; empty otherwise
    */
   public record SetAttempt(
       Kind kind,
       @Nullable String code,
       @Nullable Duration retryAfter,
       List<ArtifactPart> artifacts,
-      List<String> collisions) {
+      List<String> collisions,
+      List<String> violations) {
     /** Copies the lists. */
     public SetAttempt {
       Objects.requireNonNull(kind, "kind");
       artifacts = List.copyOf(artifacts);
       collisions = List.copyOf(collisions);
+      violations = List.copyOf(violations);
     }
   }
 
@@ -344,7 +348,8 @@ public final class Publisher implements AutoCloseable {
             artifacts,
             List.of(),
             -1,
-            null);
+            null,
+            List.of());
       }
       if (lookup.digests().contains(artifact.sha256())) {
         results.add(ArtifactResult.HELD);
@@ -361,7 +366,7 @@ public final class Publisher implements AutoCloseable {
         parts.add(new ArtifactPart(artifacts.get(i), results.get(i), null));
       }
       return new SetAttempt(
-          Kind.PERMANENT, OfeCode.ARTIFACT_ID_COLLISION.name(), null, parts, collisions);
+          Kind.PERMANENT, OfeCode.ARTIFACT_ID_COLLISION.name(), null, parts, collisions, List.of());
     }
     String token = null;
     for (int i = 0; i < artifacts.size(); i++) {
@@ -378,7 +383,8 @@ public final class Publisher implements AutoCloseable {
               artifacts,
               results,
               -1,
-              null);
+              null,
+              List.of());
         }
         token = read.get();
       }
@@ -405,7 +411,8 @@ public final class Publisher implements AutoCloseable {
             artifacts,
             results,
             i,
-            kind == Kind.PERMANENT ? code : null);
+            kind == Kind.PERMANENT ? code : null,
+            kind == Kind.PERMANENT ? answer.violationCodes() : List.of());
       }
       results.set(i, ArtifactResult.STORED);
     }
@@ -413,12 +420,13 @@ public final class Publisher implements AutoCloseable {
     for (int i = 0; i < artifacts.size(); i++) {
       parts.add(new ArtifactPart(artifacts.get(i), results.get(i), null));
     }
-    return new SetAttempt(Kind.PUBLISHED, null, null, parts, List.of());
+    return new SetAttempt(Kind.PUBLISHED, null, null, parts, List.of(), List.of());
   }
 
   /**
    * A failed set attempt: the artifacts held or stored so far keep their result, the others are
-   * {@code not sent}; the artifact at {@code refusedAt} carries {@code refusedCode}.
+   * {@code not sent}; the artifact at {@code refusedAt} carries {@code refusedCode}; {@code
+   * violations} are the codes of the refusal's violations.
    */
   private static SetAttempt setFailure(
       Kind kind,
@@ -427,7 +435,8 @@ public final class Publisher implements AutoCloseable {
       List<OfeArtifact> artifacts,
       List<ArtifactResult> results,
       int refusedAt,
-      @Nullable String refusedCode) {
+      @Nullable String refusedCode,
+      List<String> violations) {
     List<ArtifactPart> parts = new ArrayList<>();
     for (int i = 0; i < artifacts.size(); i++) {
       ArtifactResult result =
@@ -436,7 +445,7 @@ public final class Publisher implements AutoCloseable {
               : ArtifactResult.NOT_SENT;
       parts.add(new ArtifactPart(artifacts.get(i), result, i == refusedAt ? refusedCode : null));
     }
-    return new SetAttempt(kind, code, retryAfter, parts, List.of());
+    return new SetAttempt(kind, code, retryAfter, parts, List.of(), violations);
   }
 
   /** Uploads one evidence file; returns the attempt's end if it was not accepted. */

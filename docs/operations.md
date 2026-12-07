@@ -219,7 +219,7 @@ Instead, for this project:
 | `artifacts.published` | INFO | `held`, `stored`, `durationMs` | the OFE's own artifact set is in the OFC (PROJ-18): artifacts the OFC already held with their digest, artifacts stored now, duration since the first attempt |
 | `artifacts.retrying` | INFO | `attempt`, `code`, `waitMs` | publishing the artifact set failed transiently (no answer, `5xx`, `429`, `401`, unreadable token) and is repeated after the wait |
 | `artifacts.collision` | WARN | `ids`, `message` | ids of the artifact set hold only other digests in the OFC; nothing of the set was sent. For the check configuration the message says that a changed configuration needs a new id |
-| `artifacts.failed` | WARN | `code` | publishing the artifact set ended without success: `ARTIFACT_ID_COLLISION`, the OFC's code of a permanent refusal, or the last code when the retry period passed |
+| `artifacts.failed` | WARN | `code`, `violations?` | publishing the artifact set ended without success: `ARTIFACT_ID_COLLISION`, the OFC's code of a permanent refusal, or the last code when the retry period passed; `violations` lists the codes of the refusal's violations (e.g. a `422` for a definition), only the codes, never pointers or messages |
 | `library.log` | DEBUG | `logger`, `exception?` | a line of a library (Jetty, Javalin, …) at its own level (Jetty and Javalin at `WARN` or above): only the logger name and exception class names, never the message |
 
 ### Metrics (PROJ-15)

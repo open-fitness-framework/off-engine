@@ -20,8 +20,10 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
@@ -77,6 +79,9 @@ public final class OfcClient implements AutoCloseable {
       @Nullable String location,
       @Nullable Duration retryAfter) {
 
+    /** The most violation codes {@link #violationCodes()} passes on (they reach a log line). */
+    public static final int MAX_VIOLATION_CODES = 20;
+
     static Answer failed(Failure failure) {
       return new Answer(0, failure, null, null, null);
     }
@@ -103,7 +108,36 @@ public final class OfcClient implements AutoCloseable {
       }
       String text = code.asString();
       // only a plain code is passed on (it reaches logs, metrics labels never)
-      return text.matches("[A-Z][A-Z0-9_]{0,63}") ? text : null;
+      return plainCode(text) ? text : null;
+    }
+
+    /**
+     * The {@code code} of each entry of a problem body's {@code violations}, in order and without
+     * repeats; only plain codes, never pointers or messages (they may quote the document).
+     *
+     * @return the codes, at most {@value #MAX_VIOLATION_CODES}; empty when there are none
+     */
+    public List<String> violationCodes() {
+      JsonNode b = body;
+      JsonNode list = b == null ? null : b.get("violations");
+      if (list == null || !list.isArray()) {
+        return List.of();
+      }
+      Set<String> codes = new LinkedHashSet<>();
+      for (JsonNode violation : list) {
+        JsonNode code = violation.get("code");
+        if (code != null && code.isString() && plainCode(code.asString())) {
+          codes.add(code.asString());
+          if (codes.size() == MAX_VIOLATION_CODES) {
+            break;
+          }
+        }
+      }
+      return List.copyOf(codes);
+    }
+
+    private static boolean plainCode(String text) {
+      return text.matches("[A-Z][A-Z0-9_]{0,63}");
     }
   }
 

@@ -185,7 +185,12 @@ public final class ArtifactPublication {
   }
 
   private Step failed(Status status, String code, Publisher.SetAttempt attempt) {
-    OfeEvent.ARTIFACTS_FAILED.line().with("code", code).log();
+    OfeEvent.Line line = OfeEvent.ARTIFACTS_FAILED.line().with("code", code);
+    if (!attempt.violations().isEmpty()) {
+      // EC-6: the codes of the OFC's violations, never their pointers or messages
+      line.with("violations", attempt.violations());
+    }
+    line.log();
     return new Done(new Outcome(status, code, attempt.artifacts(), List.of(), null));
   }
 }

@@ -322,7 +322,31 @@ class ArtifactPublicationTest {
     assertThat(events.count("artifacts.retrying")).isZero();
     assertThat(ofc.count(Op.LOOKUP)).isEqualTo(4);
     assertThat(ofc.digests(ManifestFormat.ID)).hasSize(1);
-    assertThat(events.last("artifacts.failed")).containsEntry("code", "VERSION_TAKEN");
+    assertThat(events.last("artifacts.failed"))
+        .containsEntry("code", "VERSION_TAKEN")
+        .doesNotContainKey("violations");
+  }
+
+  @Test
+  void aRefusedDefinitionLogsTheCodesOfTheViolationsOnlyAndKeepsWhatWasStored() throws Exception {
+    ofc.script(
+        Op.DEFINITION, 422, "INVALID_DEFINITION", null, List.of("X_BAD", "SCHEMA_VIOLATION"));
+    ArtifactPublication.Outcome outcome = run(set(false), Duration.ofSeconds(30));
+    assertThat(outcome.status()).isEqualTo(ArtifactPublication.Status.REFUSED);
+    assertThat(outcome.code()).isEqualTo("INVALID_DEFINITION");
+    assertThat(outcome.artifacts())
+        .extracting(Publisher.ArtifactPart::result)
+        .containsExactly(
+            Publisher.ArtifactResult.STORED,
+            Publisher.ArtifactResult.STORED,
+            Publisher.ArtifactResult.NOT_SENT,
+            Publisher.ArtifactResult.NOT_SENT);
+    assertThat(events.last("artifacts.failed"))
+        .containsEntry("code", "INVALID_DEFINITION")
+        .containsEntry("violations", List.of("X_BAD", "SCHEMA_VIOLATION"));
+    // only the codes: never the violation's message or pointer
+    assertThat(events.last("artifacts.failed").toString()).doesNotContain("stand-in:");
+    assertThat(events.count("artifacts.retrying")).isZero();
   }
 
   @Test

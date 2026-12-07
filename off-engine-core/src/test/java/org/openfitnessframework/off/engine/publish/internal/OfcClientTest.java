@@ -71,6 +71,26 @@ class OfcClientTest {
   }
 
   @Test
+  void onlyWellFormedViolationCodesAreTakenWithoutPointersOrMessages() {
+    JsonMapper json = JsonMapper.builder().build();
+    String body =
+        "{\"code\":\"INVALID_DEFINITION\",\"violations\":["
+            + "{\"code\":\"X_BAD\",\"pointer\":\"/secret\",\"message\":\"quoted text\"},"
+            + "{\"code\":\"bad code\"},{\"code\":3},{\"pointer\":\"\"},"
+            + "{\"code\":\"X_BAD\"},{\"code\":\"SCHEMA_VIOLATION\"}]}";
+    assertThat(answer(json, body).violationCodes()).containsExactly("X_BAD", "SCHEMA_VIOLATION");
+    assertThat(answer(json, "{\"code\":\"X\"}").violationCodes()).isEmpty();
+    assertThat(answer(json, "{\"violations\":{}}").violationCodes()).isEmpty();
+    assertThat(new OfcClient.Answer(422, null, null, null, null).violationCodes()).isEmpty();
+    StringBuilder many = new StringBuilder("{\"violations\":[");
+    for (int i = 0; i < 50; i++) {
+      many.append(i == 0 ? "" : ",").append("{\"code\":\"C_").append(i).append("\"}");
+    }
+    assertThat(answer(json, many.append("]}").toString()).violationCodes())
+        .hasSize(OfcClient.Answer.MAX_VIOLATION_CODES);
+  }
+
+  @Test
   void redirectsAreNotFollowed() throws Exception {
     AtomicInteger elsewhere = new AtomicInteger();
     HttpServer server =

@@ -106,7 +106,8 @@ public final class StandInOfc implements AutoCloseable {
     }
   }
 
-  private record Scripted(int status, String code, @Nullable Integer retryAfter) {}
+  private record Scripted(
+      int status, String code, @Nullable Integer retryAfter, List<String> violations) {}
 
   private record Stored(
       String artifactType,
@@ -220,9 +221,24 @@ public final class StandInOfc implements AutoCloseable {
    * @return this stand-in
    */
   public StandInOfc script(Op op, int status, String code, @Nullable Integer retryAfter) {
+    return script(op, status, code, retryAfter, List.of());
+  }
+
+  /**
+   * Answers the next request of an operation with a problem that lists violations.
+   *
+   * @param op the operation
+   * @param status the status, documented for the operation
+   * @param code the problem code
+   * @param retryAfter the {@code Retry-After} seconds, or {@code null}
+   * @param violations the codes of the problem's {@code violations}
+   * @return this stand-in
+   */
+  public StandInOfc script(
+      Op op, int status, String code, @Nullable Integer retryAfter, List<String> violations) {
     synchronized (scripted) {
       java.util.Objects.requireNonNull(scripted.get(op))
-          .addLast(new Scripted(status, code, retryAfter));
+          .addLast(new Scripted(status, code, retryAfter, List.copyOf(violations)));
     }
     return this;
   }
@@ -425,6 +441,9 @@ public final class StandInOfc implements AutoCloseable {
     }
     if (next != null) {
       Answer a = problem(next.status(), next.code());
+      if (!next.violations().isEmpty()) {
+        addViolations(a, next.violations());
+      }
       if (next.retryAfter() != null) {
         a.headers.put("Retry-After", Integer.toString(next.retryAfter()));
       }
@@ -747,12 +766,18 @@ public final class StandInOfc implements AutoCloseable {
   }
 
   private static void addViolation(Answer a, String code) {
+    addViolations(a, List.of(code));
+  }
+
+  private static void addViolations(Answer a, List<String> codes) {
     ObjectNode node = (ObjectNode) OfcContract.JSON.readTree(a.body);
     ArrayNode list = node.putArray("violations");
-    ObjectNode v = list.addObject();
-    v.put("code", code);
-    v.put("pointer", "");
-    v.put("message", "stand-in: " + code);
+    for (String code : codes) {
+      ObjectNode v = list.addObject();
+      v.put("code", code);
+      v.put("pointer", "");
+      v.put("message", "stand-in: " + code);
+    }
     a.body = OfcContract.JSON.writeValueAsBytes(node);
   }
 

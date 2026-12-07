@@ -66,7 +66,7 @@ It checks every request and every answer against the pinned OFC `openapi.yaml`. 
 - ✅ EC-3: A definition given twice with the same bytes is one artifact (`ArtifactSet.of` removes the duplicate, as tested in core).
 - ✅ EC-4: With the OFC unreachable, `serve` is ready, the set stays `pending` and is retried (server test).
 - ✅ EC-5: A token without the publisher role leads to `403 PUBLISHER_ROLE_REQUIRED`, which is permanent (core test).
-- ✅ EC-6: `422 INVALID_DEFINITION` ends the run as `failed` with that code. The artifacts stored before it stay.
+- ✅ EC-6: `422 INVALID_DEFINITION` ends the run as `failed` with that code, and `artifacts.failed` logs the codes of the OFC's `violations` in its `violations` field (only the codes, no pointers or messages). The artifacts stored before it stay. (Fixed after acceptance round 1: the violation codes were not logged before; test `aRefusedDefinitionLogsTheCodesOfTheViolationsOnlyAndKeepsWhatWasStored`.)
 - ✅ EC-7: When two instances race, the loser gets `200` (same bytes), which counts as stored, or a permanent refusal. Its next start finds the artifact `held`. Checked through the code.
 
 ## Bugs
