@@ -17,8 +17,10 @@ COPY off-engine-server/ off-engine-server/
 COPY off-engine-cli/ off-engine-cli/
 COPY off-engine-e2e/pom.xml off-engine-e2e/pom.xml
 # Tests and quality gates run in CI (ci.yml, the delivery checks); here only the JAR is built.
+# WGETRC: the wrapper downloads Maven with a single wget call; .mvn/wgetrc makes wget retry when
+# Maven Central rate-limits the build machine (HTTP 429).
 RUN --mount=type=cache,target=/root/.m2 \
-    ./mvnw -B -q -pl off-engine-cli -am -DskipTests package
+    WGETRC=/src/.mvn/wgetrc ./mvnw -B -q -pl off-engine-cli -am -DskipTests package
 
 # --- Stage 2: runtime: Temurin 21 JRE + Python 3 (external checks), non-root ---
 FROM eclipse-temurin:21-jre-noble@sha256:d8c4be3c3bfbb003cf84ce7ad32dd73533cee8f21bd8a0a1f9a38eaddcdfd443
