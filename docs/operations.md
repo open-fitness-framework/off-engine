@@ -248,7 +248,8 @@ Release secrets (PROJ-16) as **GitHub environment secrets** of the environment `
 
 | Name | Environment | Purpose |
 |---|---|---|
-| `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_TOKEN` | `release` | Central Portal user token |
+| `MAVEN_CENTRAL_USERNAME` | `release` | the **username** of the Central Portal user token (central.sonatype.com → View Account → Generate User Token): the generated id, not the portal login |
+| `MAVEN_CENTRAL_TOKEN` | `release` | the **password** of that user token only, without the username and the colon: `scripts/release/upload-bundle` joins the two as `username:password` itself, so the full token string here makes the portal answer `401 Invalid token` |
 | `GPG_PRIVATE_KEY`, `GPG_PASSPHRASE` | `release` | signing the Maven artifacts with the OFF release signing subkey (offline primary key: see off-core `docs/operations.md`, section 3) |
 
 They are referenced only in the job "Publish to Maven Central" of `.github/workflows/release.yml`, the only job bound to `release`; dry runs never see them. The image is pushed to GHCR with the workflow's `GITHUB_TOKEN`. Test keys and test tokens are generated at test time (in tests, or at container start in the test environment) and never committed: the secret scan in `factory-verify` and CI blocks private keys, JWS and tokens in the repository.
@@ -300,6 +301,7 @@ They are referenced only in the job "Publish to Maven Central" of `.github/workf
   7. **GitHub Release.** Build provenance attestations for every published JAR, `ofe-X.Y.Z.jar` and the Python tarball, then the GitHub Release `vX.Y.Z`: the `CHANGELOG.md` section as notes plus the image digests (index, amd64, arm64), the note that arm64 is built but not runtime-tested and the scan's critical findings without a fix; files `ofe-X.Y.Z.jar`, `python-attribute-completeness-X.Y.Z.tar.gz`, `SHA256SUMS`.
   8. **Next `-SNAPSHOT` (pull request).** The workflow opens a PR that sets all POMs to `X.Y.(Z+1)-SNAPSHOT` and adds an empty "Unreleased" section. GitHub does not start CI for PRs opened by a workflow: close and reopen the PR to run the required checks, then merge it.
   9. **Check.** The artifacts appear on `https://central.sonatype.com/namespace/org.open-fitness-framework` (search can lag for hours; `repo.maven.apache.org` is sooner), the image under the organization's packages. Verify one JAR and the image as described in the README ("Verifying a release"). After the first release: make the GHCR package `off-engine` public and link it to this repository.
+- **Central Portal refuses the upload (`401 Invalid token`):** nothing is published and the version is still free. Correct `MAVEN_CENTRAL_USERNAME` and `MAVEN_CENTRAL_TOKEN` in the environment `release` (section 6: username and password of the user token, separately), then open the failed run, use "Re-run failed jobs" and approve again; it publishes from the same tag with the tested image, which is kept for 7 days.
 - **Release failed after the Central upload (EC-1):** a Maven Central version cannot be published again. If the image push, the GitHub Release or the snapshot PR failed, open the failed run and use "Re-run failed jobs": it repeats only the failed jobs and the ones after them (push of the saved, tested image; GitHub Release; snapshot PR) for the same tag, not the Central upload. The saved image is kept for 7 days; after that, release the next patch version instead. If the GitHub Release exists already, the job stops rather than creating a second one.
 - **Release dry run:** everything of a release except the approval, the upload and the push, with a GPG key generated for the run (never committed, never the release key) and without any secret of the environment `release`.
   - **In CI:** Actions → release → Run workflow, `dry-run` ticked, optional version (default: the POM version without `-SNAPSHOT`; with an explicit version a missing `CHANGELOG.md` section fails as in a release, without one it is a warning). It runs the checks on Java 21 and 25, the image build and tests (amd64 and arm64 built, amd64 tested), the signed bundle and its check. Pull requests that change `release.yml`, `scripts/release/`, the `Dockerfile`, `.dockerignore`, a `pom.xml` or `.mvn/` run it automatically. The checked bundle and the GitHub Release files are kept as the workflow artifact `release-<version>-dry-run` for 14 days; the job summary shows the bundle contents and a preview of the release notes.
@@ -315,12 +317,12 @@ They are referenced only in the job "Publish to Maven Central" of `.github/workf
 ## 11. One-time steps (human)
 
 - [x] GitHub Actions allowed, including reusable workflows from `thorsten-reitz/factory-pipelines` (Settings → Actions → General)
-- [ ] GitHub Packages (GHCR) not blocked for the repository or organization
+- [x] GitHub Packages (GHCR) not blocked for the repository or organization
 - [x] Dependabot alerts and security updates on (Settings → Code security)
 - [x] Private vulnerability reporting on (Settings → Code security)
 - [x] For PROJ-16: GitHub environment `release` (required reviewer: you, tags `v*` only) with the release secrets of section 6
 - [x] For PROJ-16: Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests" (the snapshot PR after a release)
-- [ ] For PROJ-16, after the first release: the GHCR package `off-engine` is public and linked to the repository
+- [x] For PROJ-16, after the first release: the GHCR package `off-engine` is public and linked to the repository
 
 ## 12. Check by the factory
 
