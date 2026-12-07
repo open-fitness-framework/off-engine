@@ -8,14 +8,18 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
+import org.openfitnessframework.off.core.model.ArtifactRef;
 import org.openfitnessframework.off.engine.checks.TestConfiguration;
 import org.openfitnessframework.off.engine.e2e.appendixa.plugin.AppendixAAttributeCompletenessCheck;
 import org.openfitnessframework.off.engine.e2e.appendixa.plugin.AppendixASchemaConformityCheck;
 import org.openfitnessframework.off.engine.e2e.appendixa.plugin.FixtureDefinitionCheck;
+import org.openfitnessframework.off.engine.registry.PluginManifestFormat;
 import org.openfitnessframework.off.engine.spi.Check;
+import org.openfitnessframework.off.engine.testchecks.TestManifests;
 
 /**
  * Writes the test-only plug-in JAR that installs the PROJ-9 test configuration into a separately
@@ -71,8 +75,28 @@ public final class AppendixAPlugin {
       for (String definition : DEFINITIONS) {
         put(out, "appendix-a/" + definition, TestConfiguration.resource(definition));
       }
+      // PROJ-19: the plug-in manifest, derived from the checks as a build step would derive it
+      put(out, PluginManifestFormat.ENTRY, manifest());
     }
     return jar;
+  }
+
+  /**
+   * The plug-in manifest of the JAR (PROJ-19 AC-21): both checks with their fixture definition and
+   * whether they supply a {@code DefinitionPlugin} (attribute completeness does).
+   *
+   * @return the manifest bytes
+   */
+  public static byte[] manifest() {
+    Map<ArtifactRef, String> paths =
+        Map.of(
+            TestConfiguration.APPENDIX_A_SCHEMA_CONFORMITY,
+            "appendix-a/" + DEFINITIONS.get(0),
+            TestConfiguration.APPENDIX_A_ATTRIBUTE_COMPLETENESS,
+            "appendix-a/" + DEFINITIONS.get(1));
+    return TestManifests.describing(
+        List.of(new AppendixASchemaConformityCheck(), new AppendixAAttributeCompletenessCheck()),
+        ref -> java.util.Objects.requireNonNull(paths.get(ref), "path"));
   }
 
   private static void put(JarOutputStream out, String name, byte[] bytes) throws IOException {

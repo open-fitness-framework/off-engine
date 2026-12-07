@@ -4,12 +4,12 @@ import java.nio.file.Path;
 import java.time.Duration;
 
 /**
- * The runner protocol {@value #ID} (PROJ-14, v2 by PROJ-15) between the OFE and its check runner
- * ({@code ofe runner}).
+ * The runner protocol {@value #ID} (PROJ-14, v2 by PROJ-15, v3 by PROJ-19) between the OFE and its
+ * check runner ({@code ofe runner}).
  *
  * <p>One JSON object per line (UTF-8, at most {@value #MAX_MESSAGE_BYTES} bytes per line) over the
  * Unix socket {@code run/runner.sock} on the job volume. Every message has the members {@code
- * protocol} ({@value #ID}) and {@code type}; there are exactly four types:
+ * protocol} ({@value #ID}) and {@code type}; there are exactly six types:
  *
  * <ul>
  *   <li>{@value #HELLO} (both ways, the OFE first): {@code registryDigest} and {@code
@@ -25,7 +25,17 @@ import java.time.Duration;
  *       either {@code response} (the check's raw result as an external check protocol v1 response)
  *       or {@code status} ({@value #CRASHED}, {@value #TIMED_OUT} or {@value #NO_RESULT}), and (v2)
  *       {@code runTimeMs}, the statement's run time in whole milliseconds measured by the runner,
- *       for markers as well.
+ *       for markers as well;
+ *   <li>{@value #VALIDATE} (v3, OFE to runner, only after the job's {@code result} and before any
+ *       other job): {@code jobId}, the report's {@code subject}, {@code assessment} and {@code
+ *       evidence} items (metadata, never file contents) and the {@code records} whose definition
+ *       belongs to a plug-in check with a {@code DefinitionPlugin}; the runner judges them with the
+ *       plug-ins' {@code DefinitionPlugin}s;
+ *   <li>{@value #VALIDATED} (v3, runner to OFE): {@code jobId} and {@code records}, each {@code id}
+ *       and {@code verdict} {@value #ACCEPTED}, or {@value #REJECTED} with a non-empty list of
+ *       {@code violations} (off-core violation codes or {@code DEFINITION_PLUGIN_FAILED}). The OFE
+ *       waits at most the check timeout plus {@link #RESULT_GRACE}; an answer that names a record
+ *       it did not send, misses one or is malformed ends the connection.
  * </ul>
  *
  * <p>The OFE tells the runner to drop a job by closing the connection.
@@ -33,7 +43,7 @@ import java.time.Duration;
 public final class RunnerProtocol {
 
   /** The protocol id and version. */
-  public static final String ID = "https://open-fitness-framework.org/ofe/runner-protocol/v2";
+  public static final String ID = "https://open-fitness-framework.org/ofe/runner-protocol/v3";
 
   /** Directory of the socket on the job volume. */
   public static final String SOCKET_DIRECTORY = "run";
@@ -55,6 +65,18 @@ public final class RunnerProtocol {
 
   /** Message type {@code ping}. */
   public static final String PING = "ping";
+
+  /** Message type {@code validate} (v3). */
+  public static final String VALIDATE = "validate";
+
+  /** Message type {@code validated} (v3). */
+  public static final String VALIDATED = "validated";
+
+  /** Verdict of a {@code validated} record the plug-ins accept. */
+  public static final String ACCEPTED = "accepted";
+
+  /** Verdict of a {@code validated} record the plug-ins reject. */
+  public static final String REJECTED = "rejected";
 
   /** Status of a statement whose check threw, could not start or exited with another code. */
   public static final String CRASHED = "crashed";

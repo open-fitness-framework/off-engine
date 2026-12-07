@@ -20,6 +20,7 @@ import org.openfitnessframework.off.engine.events.OfeEvent;
 import org.openfitnessframework.off.engine.execution.ExecutionSettings;
 import org.openfitnessframework.off.engine.execution.LocalChecks;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
+import org.openfitnessframework.off.engine.registry.PluginLoading;
 import org.openfitnessframework.off.engine.report.ArtifactDirectories;
 import org.openfitnessframework.off.engine.report.CheckConfiguration;
 import org.openfitnessframework.off.engine.runner.JobVolume;
@@ -112,7 +113,8 @@ final class RunnerCommand implements Callable<Integer> {
     refuseOtherSettings(effective);
     ServeCommand.configLoaded("runner", effective);
     ExecutionSettings execution = CliSupport.orFail(ExecutionSettings.from(effective));
-    CheckRegistry registry = CliSupport.checkRegistry(effective);
+    // the runner is where plug-in code runs: classes are loaded and must match their manifests
+    CheckRegistry registry = CliSupport.checkRegistry(effective, PluginLoading.LOAD_CLASSES);
     Optional<CheckConfiguration> checkConfiguration =
         CliSupport.orFail(CheckConfiguration.from(effective, registry));
     ArtifactDirectories artifacts = CliSupport.orFail(ArtifactDirectories.from(effective));

@@ -29,6 +29,7 @@ import org.openfitnessframework.off.engine.evidence.StoredEvidence;
 import org.openfitnessframework.off.engine.order.Order;
 import org.openfitnessframework.off.engine.order.OrderFormat;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
+import org.openfitnessframework.off.engine.registry.PluginLoading;
 import org.openfitnessframework.off.engine.report.AssessmentResult;
 import org.openfitnessframework.off.engine.report.AssessmentSetup;
 import org.openfitnessframework.off.engine.report.BindingOrigin;
@@ -165,7 +166,9 @@ final class AssessCommand implements Callable<Integer> {
     }
     Ofe root = CliSupport.root(spec);
     EffectiveConfig config = CliSupport.loadConfig(spec, options);
-    CheckRegistry registry = CliSupport.checkRegistry(config);
+    // the CLI runs checks in its own process (PROJ-19 AC-18: plug-in code runs here, and says so)
+    CheckRegistry registry = CliSupport.checkRegistry(config, PluginLoading.LOAD_CLASSES);
+    CliSupport.warnPluginsInProcess(registry);
     AssessmentSetup setup =
         CliSupport.orFail(
             AssessmentSetup.load(

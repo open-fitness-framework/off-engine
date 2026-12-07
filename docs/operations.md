@@ -138,6 +138,7 @@ Instead, for this project:
 | `jwks.external` | INFO | `issuer`, `jwksPath` | the issuer JWKS is served by someone else at the given path |
 | `evidence.external` | INFO | – | evidence is served by someone else (`evidenceBaseUrl`) |
 | `checks.local` | WARN | – | checks run inside the `serve` process (`checks.runner=local`, not for production) |
+| `checks.plugins_in_process` | WARN | `jars` | plug-in JARs (each `<file> sha-256:<hex>`) are loaded into the process that holds the signing key (`ofe assess`, `checks.runner=local`) |
 | `checks.remote` | INFO | `socket`, `runnerWaitSeconds` | checks run in the runner, reached through the socket |
 | `checks.loaded` | INFO | `checks`, `registryDigest`, `checkConfigurationDigest`, `parallelism`, `timeoutSeconds`, `artifactDirectories` | check registry loaded: check count, digests, parallelism, timeout |
 | `assess.configured` | INFO | `checkConfiguration?`, `artifactDirectories` | check configuration and artifact directories of `serve` |
@@ -176,6 +177,7 @@ Instead, for this project:
 | `check.finished` | INFO | `statement`, `check`, `result`, `replaced`, `durationMs?` | a statement was judged: check id, result, replacement code (`none`) and, when known, run time (in remote mode the runner's) |
 | `evidence.limit_exceeded` | WARN | `record`, `violations` | a record's evidence exceeded a limit |
 | `report.plugin_rejected` | WARN | `record`, `check`, `violations` | a plug-in's record was rejected by the report validation |
+| `report.plugin_failed` | WARN | `record`, `check`, `exception` | a plug-in's `DefinitionPlugin` threw; the record is replaced (`DEFINITION_PLUGIN_FAILED`); class names only |
 | `evidence.stored` | INFO | `files`, `reused` | evidence files stored: new and reused |
 | `evidence.store_failed` | ERROR | `code`, `sha256` | an evidence file could not be stored |
 | `evidence.corrupt` | ERROR | `sha256` | a stored evidence file does not match its digest |
@@ -195,6 +197,8 @@ Instead, for this project:
 | `runner.not_sent` | WARN | `exception` | a job could not be sent to the runner |
 | `runner.job_sent` | INFO | `statements` | a job was sent to the runner |
 | `runner.job_result` | INFO | `runTimesIgnored` | the runner's result arrived; number of run times ignored as implausible |
+| `runner.validate_sent` | INFO | `records` | records were sent to the runner for its plug-in `DefinitionPlugin`s (`validate`, protocol v3) |
+| `runner.validated` | INFO | `records`, `rejected` | the runner's `validated` answer arrived and was accepted |
 | `runner.failed` | WARN | `reason` | the runner failed during a job (`RUNNER_FAILED`) |
 | `runner.protocol_error` | WARN | `peer`, `reason` | a protocol message was invalid |
 | `runner.result_ignored` | WARN | `resultJobId` | a result for another job was ignored |
@@ -204,6 +208,7 @@ Instead, for this project:
 | `runner.client_disconnected` | INFO | `exception?` | the OFE disconnected from the runner |
 | `runner.job_started` | INFO | `statements` | the runner started a job |
 | `runner.job_finished` | INFO | `durationMs` | the runner finished a job |
+| `runner.validate_finished` | INFO | `records`, `rejected`, `durationMs` | the runner judged the records of a `validate` and answered |
 | `runner.job_dropped` | INFO | `reason` | the runner dropped a job (`client_gone` or `cancelled`) |
 | `runner.job_error` | ERROR | `exception` | internal error in the runner while running a job |
 | `runner.result_not_sent` | WARN | `exception` | the runner could not send a result |

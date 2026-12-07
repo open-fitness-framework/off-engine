@@ -31,6 +31,7 @@ import picocli.CommandLine.ScopeType;
       BindCommand.class,
       VerifyBindingCommand.class,
       ManifestFormatCommand.class,
+      PluginManifestCommand.class,
       CheckProtocolCommand.class,
       AssessCommand.class,
       PublishCommand.class,

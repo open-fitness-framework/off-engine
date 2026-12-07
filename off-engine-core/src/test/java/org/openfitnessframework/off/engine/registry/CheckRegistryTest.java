@@ -27,6 +27,7 @@ import org.openfitnessframework.off.core.model.Outcome;
 import org.openfitnessframework.off.engine.Checked;
 import org.openfitnessframework.off.engine.OfeCode;
 import org.openfitnessframework.off.engine.Problem;
+import org.openfitnessframework.off.engine.registry.internal.ManifestCheck;
 import org.openfitnessframework.off.engine.spi.Check;
 import org.openfitnessframework.off.engine.spi.CheckContext;
 import org.openfitnessframework.off.engine.spi.CheckResult;
@@ -255,7 +256,8 @@ class CheckRegistryTest {
         List.of("org.example.f.FreeText"),
         new PluginCheck("org.example.f.FreeText", "org.example.freetext", C));
     Checked<CheckRegistry> checked = CheckRegistry.load(List.of(), plugins);
-    assertThat(codes(checked)).containsExactly(OfeCode.INVALID_CHECK);
+    // PROJ-19: the manifest declares the id; one that is no absolute URI fails the format
+    assertThat(codes(checked)).containsExactly(OfeCode.PLUGIN_MANIFEST_INVALID);
     assertThat(checked.problems().get(0).source()).contains("plug-in free-text.jar");
   }
 
@@ -332,7 +334,6 @@ class CheckRegistryTest {
         List.of("# a comment", "org.example.plugin.TopologyCheck  # trailing comment"),
         new PluginCheck(
             "org.example.plugin.TopologyCheck", "https://example.org/checks/topology", C));
-    TestJars.pluginJar(plugins, "a-empty.jar", List.of());
     Files.writeString(plugins.resolve("readme.txt"), "not a jar");
     CheckRegistry registry = ok(CheckRegistry.load(List.of(check("urn:test:x", "1", A)), plugins));
     assertThat(registry.checks())
@@ -344,12 +345,17 @@ class CheckRegistryTest {
     assertThat(plugin.source()).hasToString("plug-in b-plugin.jar");
     assertThat(plugin.version()).isEqualTo("2.0.0");
     assertThat(registry.definition(C.ref())).contains(C.definition());
-    assertThat(plugin.check().getClass().getClassLoader())
-        .isNotSameAs(CheckRegistry.class.getClassLoader());
+    assertThat(plugin.check()).isInstanceOf(ManifestCheck.class);
+    assertThat(((ManifestCheck) plugin.check()).isLoaded()).isTrue();
+    assertThat(registry.runsPluginCode()).isTrue();
+    assertThat(registry.pluginJars())
+        .extracting(PluginJar::fileName)
+        .containsExactly("b-plugin.jar");
   }
 
   @Test
-  void sourceIsNotPartOfTheDigest() throws IOException {
+  void theJarBytesArePartOfTheDigest() throws IOException {
+    // PROJ-19 AC-9: a plug-in check differs from a built-in one with the same answers
     Path plugins = pluginDir();
     TestJars.pluginJar(
         plugins,
@@ -358,7 +364,7 @@ class CheckRegistryTest {
         new PluginCheck("org.example.p.Check1", "https://example.org/checks/one", C));
     Digest fromPlugin = ok(CheckRegistry.load(List.of(), plugins)).digest();
     TestCheck same = new TestCheck("https://example.org/checks/one", "2.0.0", c -> null, C);
-    assertThat(ok(CheckRegistry.load(List.of(same), null)).digest()).isEqualTo(fromPlugin);
+    assertThat(ok(CheckRegistry.load(List.of(same), null)).digest()).isNotEqualTo(fromPlugin);
   }
 
   @Test
@@ -385,14 +391,18 @@ class CheckRegistryTest {
         List.of("org.example.g.Good"),
         new PluginCheck("org.example.g.Good", "https://example.org/checks/good", C));
     Checked<CheckRegistry> checked = CheckRegistry.load(List.of(), plugins);
-    assertThat(codes(checked)).containsExactly(OfeCode.PLUGIN_LOAD_FAILED);
+    assertThat(codes(checked)).containsExactly(OfeCode.PLUGIN_MANIFEST_INVALID);
     assertThat(checked.problems().get(0).source()).isEqualTo("plug-in broken.jar");
   }
 
   @Test
   void serviceEntryThatFailsToLoadFailsStartup() throws IOException {
     Path plugins = pluginDir();
-    TestJars.pluginJar(plugins, "missing-class.jar", List.of("org.example.DoesNotExist"));
+    TestJars.pluginJar(
+        plugins,
+        "missing-class.jar",
+        List.of("org.example.DoesNotExist"),
+        TestJars.manifestOf(new PluginCheck("org.example.DoesNotExist", "urn:test:gone", C)));
     Checked<CheckRegistry> checked = CheckRegistry.load(List.of(), plugins);
     assertThat(codes(checked)).containsExactly(OfeCode.PLUGIN_LOAD_FAILED);
     assertThat(checked.problems().get(0).source()).isEqualTo("plug-in missing-class.jar");

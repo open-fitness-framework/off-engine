@@ -27,6 +27,7 @@ import org.openfitnessframework.off.engine.keys.SecretFile;
 import org.openfitnessframework.off.engine.publish.LogUrls;
 import org.openfitnessframework.off.engine.publish.PublishSettings;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
+import org.openfitnessframework.off.engine.registry.PluginLoading;
 import org.openfitnessframework.off.engine.report.ArtifactDirectories;
 import org.openfitnessframework.off.engine.report.AssessmentSetup;
 import org.openfitnessframework.off.engine.report.CheckConfiguration;
@@ -513,6 +514,21 @@ final class ServeCommand implements Callable<Integer> {
   }
 
   /**
+   * PROJ-19 AC-5: with the check runner ({@code checks.runner=remote}, the default) no plug-in code
+   * runs in this process, so plug-in JARs are read as data only; with {@code checks.runner=local}
+   * the classes are loaded here.
+   *
+   * @param effective the configuration
+   * @return how plug-in JARs join the registry
+   */
+  static PluginLoading pluginLoading(EffectiveConfig effective) {
+    Setting runner = effective.get(ConfigKey.CHECKS_RUNNER);
+    return runner != null && runner.value().strip().equals(ServiceSettings.RUNNER_LOCAL)
+        ? PluginLoading.LOAD_CLASSES
+        : PluginLoading.MANIFEST_ONLY;
+  }
+
+  /**
    * Loads the check registry (built-in checks and the configured plug-in directory), pins the check
    * configuration, opens the artifact directories and validates the execution settings; any problem
    * ends {@code serve} with exit code 2 before the service starts, so the engine never runs with a
@@ -523,7 +539,11 @@ final class ServeCommand implements Callable<Integer> {
   CheckRegistry loadChecks() {
     EffectiveConfig effective = config();
     ExecutionSettings settings = CliSupport.orFail(ExecutionSettings.from(effective));
-    CheckRegistry registry = CliSupport.checkRegistry(effective);
+    PluginLoading loading = pluginLoading(effective);
+    CheckRegistry registry = CliSupport.checkRegistry(effective, loading);
+    if (loading == PluginLoading.LOAD_CLASSES) {
+      CliSupport.warnPluginsInProcess(registry);
+    }
     Optional<CheckConfiguration> checkConfiguration =
         CliSupport.orFail(CheckConfiguration.from(effective, registry));
     ArtifactDirectories directories = CliSupport.orFail(ArtifactDirectories.from(effective));

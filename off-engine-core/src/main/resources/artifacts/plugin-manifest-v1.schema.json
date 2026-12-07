@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-fitness-framework.org/ofe/plugin-manifest/v1",
+  "title": "OFE plug-in manifest v1",
+  "description": "The manifest of an OFE check plug-in JAR: the file META-INF/ofe/plugin-manifest.json at the top level of the JAR (a multi-release variant or a nested JAR never counts), UTF-8 JSON of at most 1 MiB. It declares every check of the JAR, so that the OFE can register the checks without loading any class of the JAR. Rules this schema cannot express: (1) Every path names a regular file entry of the JAR (not a directory entry) whose bytes match the digest of its definition; the document must be a valid AssertionDefinition no larger than off-core's per-artifact limit. (2) Wherever the OFE loads the classes of the JAR (the check runner, ofe assess, ofe serve with checks.runner=local, ofe checks list --verify), the checks listed in META-INF/services/org.openfitnessframework.off.engine.spi.Check must equal the manifest exactly: one check class per manifest entry and one manifest entry per check class, with the same id, version and definitions, and per definition a DefinitionPlugin exactly where definitionPlugin is true; otherwise PLUGIN_MANIFEST_MISMATCH. (3) A JAR without a valid manifest is refused with PLUGIN_MANIFEST_INVALID. Version 1 of this document never changes; an incompatible change is a new format id.",
+  "type": "object",
+  "required": ["format", "checks"],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "description": "The format id; for this version exactly the $id of this document.",
+      "const": "https://open-fitness-framework.org/ofe/plugin-manifest/v1"
+    },
+    "checks": {
+      "description": "The checks of the JAR.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/check" }
+    }
+  },
+  "$defs": {
+    "absoluteUri": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:"
+    },
+    "nonBlankString": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "digest": {
+      "type": "object",
+      "required": ["algorithm", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "algorithm": { "const": "sha-256" },
+        "value": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "artifactRef": {
+      "type": "object",
+      "required": ["id", "digest"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/absoluteUri" },
+        "digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "path": {
+      "description": "A file inside the JAR: a relative path with / as separator, without empty, . or .. segments and without a backslash.",
+      "type": "string",
+      "pattern": "^(?!.*\\\\)(?!/)(?!.*//)(?!.*/$)(?!(\\.\\.?)(/|$))(?!.*/\\.\\.?(/|$)).+$"
+    },
+    "definition": {
+      "type": "object",
+      "required": ["definition", "path", "definitionPlugin"],
+      "additionalProperties": false,
+      "properties": {
+        "definition": {
+          "description": "The exact definition (id and digest of the AssertionDefinition document).",
+          "$ref": "#/$defs/artifactRef"
+        },
+        "path": {
+          "description": "Where the definition document lies inside the JAR.",
+          "$ref": "#/$defs/path"
+        },
+        "definitionPlugin": {
+          "description": "Whether the check supplies an off-core DefinitionPlugin for this definition.",
+          "type": "boolean"
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "required": ["id", "version", "definitions"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "The check id, an absolute URI (it becomes the tool id in assessment.tools).",
+          "$ref": "#/$defs/absoluteUri"
+        },
+        "version": {
+          "description": "The version of the check implementation.",
+          "$ref": "#/$defs/nonBlankString"
+        },
+        "definitions": {
+          "description": "The exact definitions the check implements.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/definition" }
+        }
+      }
+    }
+  }
+}

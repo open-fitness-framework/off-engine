@@ -32,6 +32,7 @@ import org.openfitnessframework.off.core.value.Timestamps;
 import org.openfitnessframework.off.engine.OffEngineInfo;
 import org.openfitnessframework.off.engine.keys.SigningKey;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
+import org.openfitnessframework.off.engine.registry.PluginLoading;
 import org.openfitnessframework.off.engine.registry.RegisteredCheck;
 import org.openfitnessframework.off.engine.report.ReportSigning;
 import picocli.CommandLine.Command;
@@ -92,7 +93,10 @@ final class ConformanceCommand {
 
     @Override
     public Integer call() {
-      CheckRegistry registry = CliSupport.checkRegistry(CliSupport.loadConfig(spec, options));
+      // runs no checks: plug-in JARs are read as data only (PROJ-19 AC-5)
+      CheckRegistry registry =
+          CliSupport.checkRegistry(
+              CliSupport.loadConfig(spec, options), PluginLoading.MANIFEST_ONLY);
       CliOutput.writeFile(out, CliOutput.jcs(info(registry)));
       return 0;
     }
