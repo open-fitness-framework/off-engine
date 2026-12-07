@@ -34,7 +34,7 @@
 
 ## Edge Cases
 - ✅ EC-1: no zip / oversized manifest → `PLUGIN_MANIFEST_INVALID`; reading stops at 1 MiB + 1 byte; definitions use off-core's per-artifact limit (`PluginManifestsTest`).
-- ✅ EC-2: absolute, `\`, `.`/`..` and directory paths → `PLUGIN_MANIFEST_INVALID` (`invalidPaths`, `aDirectoryEntryIsNoManifest`).
+- ✅ EC-2: absolute, `\`, `.`/`..` and directory paths → `PLUGIN_MANIFEST_INVALID` (`invalidPaths`, `aDirectoryEntryIsNoManifest`); a path without trailing slash that names a directory entry of the JAR (`canary` for `canary/`) → `PLUGIN_MANIFEST_INVALID` with the JSON pointer of the path (`aManifestPathNamingADirectoryEntryIsInvalid`; fixed after acceptance round 1).
 - ✅ EC-3: `definitionPlugin` flag differs from the class → `PLUGIN_MANIFEST_MISMATCH` (`aDefinitionPluginTheManifestDoesNotDeclareIsAMismatch`).
 - ✅ EC-4: duplicates across JARs found from the manifests (`duplicatesAcrossJarsAreFoundFromTheManifests`).
 - ✅ EC-5: `checksDisable` applies to manifest entries (`checksDisableAppliesToManifestEntries`).
@@ -47,7 +47,8 @@
 - ✅ EC-12: `definitionPlugin: false` → not sent (`aManifestEntryWithoutDefinitionPluginIsNotRemote`).
 
 ## Bugs
-None found.
+- Acceptance round 1, F-1 (fixed): `docs/operations.md` named the runner protocol v3 message types wrongly (`hello-ack`, `job`); it now names `hello`, `ping`, `run`, `result`, `validate`, `validated`.
+- Acceptance round 1, F-2 (fixed): a manifest path naming a directory entry gave `DEFINITION_NOT_FOUND` instead of `PLUGIN_MANIFEST_INVALID`.
 
 ## Security
 - With the runner, the OFE never creates a class loader for plug-in JARs; JARs are read as zip archives with exact entry names and size limits, nothing is extracted.
