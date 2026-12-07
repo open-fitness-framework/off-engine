@@ -1,8 +1,10 @@
 package org.openfitnessframework.off.engine.cli;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.canon.Jcs;
 import org.openfitnessframework.off.core.json.JsonArray;
 import org.openfitnessframework.off.core.json.JsonObject;
@@ -10,12 +12,16 @@ import org.openfitnessframework.off.core.json.JsonString;
 import org.openfitnessframework.off.core.json.JsonValue;
 import org.openfitnessframework.off.engine.Checked;
 import org.openfitnessframework.off.engine.Problem;
+import org.openfitnessframework.off.engine.checks.OfeDefinitions;
 import org.openfitnessframework.off.engine.config.ConfigKey;
 import org.openfitnessframework.off.engine.config.ConfigLoader;
 import org.openfitnessframework.off.engine.config.EffectiveConfig;
 import org.openfitnessframework.off.engine.config.IssuerConfig;
 import org.openfitnessframework.off.engine.keys.KeyStore;
+import org.openfitnessframework.off.engine.publish.ArtifactSet;
+import org.openfitnessframework.off.engine.publish.OfeArtifact;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
+import org.openfitnessframework.off.engine.report.CheckConfiguration;
 import picocli.CommandLine.Model.CommandSpec;
 
 /** Shared steps of the commands: configuration, key store, JSON output. */
@@ -89,5 +95,19 @@ final class CliSupport {
   /** JSON output: JCS, so the same result always gives the same bytes. */
   static String json(JsonValue value) {
     return new String(Jcs.write(value).value(), java.nio.charset.StandardCharsets.UTF_8);
+  }
+
+  /**
+   * The OFE's own artifact set (PROJ-18 AC-1): manifest format, method, the definitions the OFE
+   * ships and the pinned check configuration, if any.
+   *
+   * @param configuration the check configuration, or {@code null}
+   * @return the set
+   */
+  static ArtifactSet artifactSet(@Nullable CheckConfiguration configuration) {
+    List<OfeArtifact> definitions = new ArrayList<>();
+    OfeDefinitions.documents()
+        .forEach((ref, bytes) -> definitions.add(OfeArtifact.definition(ref, bytes)));
+    return ArtifactSet.of(definitions, configuration);
   }
 }
