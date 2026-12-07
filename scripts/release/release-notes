@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Writes the notes of the GitHub Release (PROJ-16 AC-4, EC-3).
+
+    scripts/release/release-notes <version> --image <name> --index-digest <sha256:...>
+        --platform-digest linux/amd64=<sha256:...> --platform-digest linux/arm64=<sha256:...>
+        [--scan <trivy JSON report>] [--fallback-unreleased]
+
+Prints Markdown: the CHANGELOG.md section of <version>, the image tags with the digest of the
+multi-platform index and of each platform image, the note that the arm64 image is built but
+not runtime-tested, and the critical vulnerabilities without a fix that the image scan found
+(they do not stop a release, EC-3). --fallback-unreleased is for dry runs.
+"""
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+from release_lib import RELEASE_VERSION, changelog_sections, fail, require_release_version, root, warn
+
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+TESTED = "linux/amd64"
+
+
+def unfixed_criticals(report: Path) -> list[str]:
+    data = json.loads(report.read_text(encoding="utf-8"))
+    found = set()
+    for result in data.get("Results") or []:
+        for vuln in result.get("Vulnerabilities") or []:
+            if vuln.get("Severity") == "CRITICAL" and not vuln.get("FixedVersion"):
+                found.add(
+                    f"{vuln.get('VulnerabilityID')} in {vuln.get('PkgName')} "
+                    f"{vuln.get('InstalledVersion')} ({result.get('Target')})"
+                )
+    return sorted(found)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("version")
+    parser.add_argument("--image", required=True)
+    parser.add_argument("--index-digest", required=True)
+    parser.add_argument("--platform-digest", action="append", default=[])
+    parser.add_argument("--scan", type=Path)
+    parser.add_argument("--fallback-unreleased", action="store_true")
+    args = parser.parse_args()
+    version = args.version
+    require_release_version(version)
+    if not DIGEST.fullmatch(args.index_digest):
+        fail(f"--index-digest '{args.index_digest}' is not sha256:<64 hex>")
+    platforms: dict[str, str] = {}
+    for entry in args.platform_digest:
+        platform, _, digest = entry.partition("=")
+        if not DIGEST.fullmatch(digest):
+            fail(f"--platform-digest '{entry}' is not <platform>=sha256:<64 hex>")
+        platforms[platform] = digest
+    for platform in ("linux/amd64", "linux/arm64"):
+        if platform not in platforms:
+            fail(f"--platform-digest for {platform} is missing")
+
+    changelog = root() / "CHANGELOG.md"
+    sections = changelog_sections(changelog.read_text(encoding="utf-8")) if changelog.exists() else {}
+    if version in sections:
+        body = sections[version].strip()
+    elif args.fallback_unreleased and "Unreleased" in sections:
+        warn(f"CHANGELOG.md has no section [{version}]; using 'Unreleased' (dry run)")
+        body = sections["Unreleased"].strip()
+    else:
+        fail(f"CHANGELOG.md has no section '## [{version}]'")
+
+    major, minor, _ = RELEASE_VERSION.fullmatch(version).groups()
+    lines = [body or "_No changes listed._", "", "## Image", ""]
+    lines.append(f"`{args.image}:{version}` and `{args.image}:{major}.{minor}` (no `latest` tag):")
+    lines.append("")
+    lines.append("| Platform | Digest | Runtime-tested |")
+    lines.append("|---|---|---|")
+    lines.append(f"| multi-platform index | `{args.index_digest}` | |")
+    for platform in sorted(platforms):
+        tested = "yes (test environment, E2E tests, image scan)" if platform == TESTED else "no"
+        lines.append(f"| {platform} | `{platforms[platform]}` | {tested} |")
+    lines.append("")
+    lines.append(
+        "The `linux/arm64` image is built from the same tagged commit and contains the same "
+        "runnable JAR, but it is **not runtime-tested**: only the `linux/amd64` image ran the "
+        "test environment (`deploy/compose.test.yml`) and the E2E tests."
+    )
+    lines.append("")
+    lines.append(f"Pull by digest: `docker pull {args.image}@{args.index_digest}`")
+    if args.scan is not None:
+        criticals = unfixed_criticals(args.scan)
+        lines += ["", "## Image scan", ""]
+        if criticals:
+            lines.append(
+                "Critical vulnerabilities without an available fix (they do not stop a release; "
+                "a critical vulnerability with a fix does):"
+            )
+            lines.append("")
+            lines += [f"- {entry}" for entry in criticals]
+        else:
+            lines.append("No critical vulnerability found in the `linux/amd64` image.")
+    lines += [
+        "",
+        "## Verify",
+        "",
+        "`SHA256SUMS` covers every attached file. Build provenance: "
+        "`gh attestation verify <file> --repo open-fitness-framework/off-engine`, for the image "
+        f"`gh attestation verify oci://{args.image}:{version} --repo open-fitness-framework/off-engine`. "
+        "The Maven artifacts are GPG-signed (`.asc`); see README.md.",
+    ]
+    print("\n".join(lines))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

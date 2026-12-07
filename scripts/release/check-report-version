@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Checks the OFE's entry in a signed report's tools (PROJ-16 AC-6).
+
+    scripts/release/check-report-version <version>
+
+Runs scripts/appendix-a-demo (needs a build: ./mvnw -B verify or install) in a temporary
+folder: the runnable JAR binds the Appendix A GeoPackage and signs a report with ofe assess.
+The report's payload must list the OFE (https://open-fitness-framework.org/ofe) as a tool with
+"version": <version>.
+"""
+
+import argparse
+import base64
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from release_lib import fail, root
+
+TOOL_ID = "https://open-fitness-framework.org/ofe"
+
+
+def tool_versions(node: object) -> list[str]:
+    """Every "version" of an object whose "id" is the OFE's tool id, anywhere in the payload."""
+    found: list[str] = []
+    if isinstance(node, dict):
+        if node.get("id") == TOOL_ID and "version" in node:
+            found.append(str(node["version"]))
+        for value in node.values():
+            found += tool_versions(value)
+    elif isinstance(node, list):
+        for value in node:
+            found += tool_versions(value)
+    return found
+
+
+def payload(jws: str) -> object:
+    parts = jws.strip().split(".")
+    if len(parts) != 3:
+        fail("the report is not a compact JWS")
+    data = parts[1] + "=" * (-len(parts[1]) % 4)
+    return json.loads(base64.urlsafe_b64decode(data))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("version")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as work:
+        run = subprocess.run(
+            [str(root() / "scripts" / "appendix-a-demo"), work], capture_output=True, text=True
+        )
+        if run.returncode != 0:
+            fail(f"scripts/appendix-a-demo failed ({run.returncode}):\n{run.stderr[-3000:]}")
+        report = Path(work) / "report.jws"
+        if not report.is_file():
+            fail("scripts/appendix-a-demo wrote no report.jws")
+        versions = tool_versions(payload(report.read_text(encoding="utf-8")))
+    if not versions:
+        fail(f"the report lists no tool {TOOL_ID}")
+    wrong = sorted({v for v in versions if v != args.version})
+    if wrong:
+        fail(f"the report lists the OFE with version {wrong}, expected {args.version}")
+    print(f"report tools: OFE version {args.version} ({len(versions)} entries)")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

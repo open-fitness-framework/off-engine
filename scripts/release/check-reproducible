@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Reproducible-build check (PROJ-16 AC-10; stack: reproducible JARs via
+# project.build.outputTimestamp). The committed sources (HEAD), or the working tree with
+# --working-tree, are copied into two separate temporary folders and packaged in each; every
+# published JAR (the module JARs and the runnable JAR) must be byte-identical (same SHA-256).
+#
+#   scripts/release/check-reproducible [--working-tree]
+#
+# --working-tree is for the release workflow after set-version (the dry run changes the POMs).
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+mode=head
+if [ "${1:-}" = --working-tree ]; then
+  mode=tree
+elif [ $# -ne 0 ]; then
+  echo "usage: $0 [--working-tree]" >&2
+  exit 2
+fi
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/ofe-reproducible.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+
+export_sources() {
+  if [ "$mode" = head ]; then
+    git -C "$ROOT" archive --format=tar HEAD | tar -x -C "$1"
+  else
+    # the working tree without build output (target/ folders) and without .git
+    tar -C "$ROOT" --exclude=./.git --exclude=target -cf - . | tar -x -C "$1"
+  fi
+}
+
+build() {
+  local dir="$WORK/$1"
+  mkdir -p "$dir"
+  export_sources "$dir"
+  (cd "$dir" && ./mvnw -B -q -DskipTests -Djacoco.skip=true -pl off-engine-cli -am package)
+}
+
+build a
+build b
+
+modules=(off-engine-spi off-engine-core off-engine-checks off-engine-server off-engine-cli)
+failed=0
+checked=0
+for module in "${modules[@]}"; do
+  for jar_a in "$WORK"/a/"$module"/target/*.jar; do
+    [ -f "$jar_a" ] || continue
+    name=$(basename "$jar_a")
+    case "$name" in *-tests.jar) continue ;; esac
+    jar_b="$WORK/b/$module/target/$name"
+    sha_a=$(sha256sum "$jar_a" | cut -d' ' -f1)
+    if [ -f "$jar_b" ]; then sha_b=$(sha256sum "$jar_b" | cut -d' ' -f1); else sha_b=missing; fi
+    checked=$((checked + 1))
+    if [ "$sha_a" = "$sha_b" ]; then
+      echo "reproducible: $module/$name $sha_a"
+    else
+      echo "NOT reproducible: $module/$name build 1 $sha_a, build 2 $sha_b" >&2
+      failed=1
+    fi
+  done
+done
+if [ "$checked" -lt 6 ]; then
+  echo "check-reproducible: expected at least 6 JARs (5 modules and ofe.jar), found $checked" >&2
+  exit 1
+fi
+exit $failed

@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Tests a release image (PROJ-16 AC-6, AC-11): the image as it will be published, by digest.
+#
+#   scripts/release/test-image <image reference> <version> [<commit>]
+#
+# 1. OCI labels: version = <version>, revision = <commit> (if given), source, license Apache-2.0;
+# 2. `ofe version` in the image prints <version>;
+# 3. starts the image with deploy/compose.test.yml (OFE and runner), waits for /livez and
+#    /readyz, checks that /health (test token) reports <version>;
+# 4. runs the E2E tests against it (BASE_URL, IMAGE; ./mvnw -B -pl off-engine-e2e verify).
+# Needs Docker with Compose, the reference pullable or loaded, and a Maven build of the same
+# version (./mvnw -B -DskipTests install) for the E2E tests. Stops the test environment at the end.
+set -euo pipefail
+
+if [ $# -lt 2 ] || [ $# -gt 3 ]; then
+  echo "usage: $0 <image reference> <version> [<commit>]" >&2
+  exit 2
+fi
+IMAGE=$1
+VERSION=$2
+COMMIT=${3:-}
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$ROOT"
+PORT=${OFE_PORT:-8080}
+BASE_URL="http://localhost:$PORT"
+PROJECT=ofe-release-test
+TOKEN=$(tr -d '\r\n' <deploy/test-health-token)
+
+error() {
+  echo "ERROR: $1" >&2
+  [ "${GITHUB_ACTIONS:-}" = true ] && echo "::error::$1"
+  exit 1
+}
+
+dc() { IMAGE="$IMAGE" OFE_PORT="$PORT" docker compose -p "$PROJECT" -f deploy/compose.test.yml "$@"; }
+cleanup() {
+  local code=$?
+  if [ $code -ne 0 ]; then
+    echo "== logs of the test environment" >&2
+    dc logs --no-color --tail 200 >&2 || true
+  fi
+  dc down -v --remove-orphans >/dev/null 2>&1 || true
+  exit $code
+}
+
+if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  docker pull -q "$IMAGE" >/dev/null
+fi
+
+echo "== labels"
+label() { docker image inspect --format "{{ index .Config.Labels \"$1\" }}" "$IMAGE"; }
+[ "$(label org.opencontainers.image.version)" = "$VERSION" ] \
+  || error "label org.opencontainers.image.version is '$(label org.opencontainers.image.version)', expected $VERSION"
+if [ -n "$COMMIT" ]; then
+  [ "$(label org.opencontainers.image.revision)" = "$COMMIT" ] \
+    || error "label org.opencontainers.image.revision is '$(label org.opencontainers.image.revision)', expected $COMMIT"
+fi
+[ "$(label org.opencontainers.image.source)" = "https://github.com/open-fitness-framework/off-engine" ] \
+  || error "label org.opencontainers.image.source is '$(label org.opencontainers.image.source)'"
+[ "$(label org.opencontainers.image.licenses)" = "Apache-2.0" ] \
+  || error "label org.opencontainers.image.licenses is '$(label org.opencontainers.image.licenses)'"
+echo "labels: version $VERSION${COMMIT:+, revision $COMMIT}, source, license"
+
+echo "== ofe version"
+line=$(docker run --rm "$IMAGE" ofe version)
+[[ "$line" == "ofe $VERSION ("* ]] || error "'ofe version' in the image prints '$line', expected 'ofe $VERSION (...)'"
+echo "$line"
+
+echo "== test environment (deploy/compose.test.yml)"
+trap cleanup EXIT
+dc up -d
+for path in livez readyz; do
+  ok=0
+  for _ in $(seq 1 90); do
+    if curl -fsS -m 5 "$BASE_URL/$path" >/dev/null 2>&1; then ok=1; break; fi
+    sleep 2
+  done
+  [ $ok -eq 1 ] || error "/$path did not answer 200"
+done
+health=$(curl -fsS -m 10 -H "Authorization: Bearer $TOKEN" "$BASE_URL/health")
+reported=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1]).get("version", ""))' "$health")
+[ "$reported" = "$VERSION" ] || error "/health reports version '$reported', expected $VERSION"
+echo "/health: version $VERSION"
+
+echo "== E2E tests"
+BASE_URL="$BASE_URL" IMAGE="$IMAGE" ./mvnw -B -pl off-engine-e2e verify
+echo "== image $IMAGE passed"

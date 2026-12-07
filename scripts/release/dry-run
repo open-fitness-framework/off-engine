@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Local release dry run (PROJ-16 AC-15): every release step except the upload, with a throwaway
+# GPG key and without any secret, in a temporary copy of the committed sources (HEAD).
+# The working tree is never changed.
+#
+#   scripts/release/dry-run [--image] [<version>]
+#
+# <version> defaults to the POM version without -SNAPSHOT. Without an explicit version a
+# missing CHANGELOG.md section is a warning; with one it fails, as in a release.
+# Steps: set the version, version + changelog check, ./mvnw -B verify (with the local Java;
+# CI runs 21 and 25), JAR checks, the report's tools version, reproducibility check, signed
+# bundle, bundle check, Python tarball. With --image (needs Docker with Compose and buildx):
+# also builds the image for the local platform and runs scripts/release/test-image on it;
+# the workflow builds amd64 and arm64.
+# Result: target/release-dry-run/ (central-bundle.zip, the Python tarball)
+set -euo pipefail
+
+ROOT=$(git rev-parse --show-toplevel)
+HERE="$ROOT/scripts/release"
+image=false
+if [ "${1:-}" = --image ]; then
+  image=true
+  shift
+fi
+if [ $# -gt 1 ]; then
+  echo "usage: $0 [--image] [<version>]" >&2
+  exit 2
+fi
+changelog=strict
+if [ $# -eq 1 ]; then
+  version=$1
+else
+  version=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import release_lib as r; print(r.project_version(r.Path(sys.argv[2])).removesuffix("-SNAPSHOT"))' "$HERE" "$ROOT")
+  changelog=warn
+fi
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/ofe-dry-run.XXXXXX")
+cleanup() {
+  rm -rf "$WORK"
+  if [ -n "${GNUPGHOME:-}" ] && [[ "$GNUPGHOME" == */off-dry-run-gpg.* ]]; then
+    gpgconf --kill gpg-agent >/dev/null 2>&1 || true
+    rm -rf "$GNUPGHOME"
+  fi
+}
+trap cleanup EXIT
+
+commit=$(git -C "$ROOT" rev-parse HEAD)
+echo "== dry run of $version in $WORK/src (HEAD ${commit:0:12})"
+mkdir -p "$WORK/src"
+git -C "$ROOT" archive --format=tar HEAD | tar -x -C "$WORK/src"
+cd "$WORK/src"
+
+echo "== version"
+scripts/release/set-version "$version"
+scripts/release/check-version "$version" --changelog "$changelog"
+
+echo "== verify"
+./mvnw -B -q verify
+
+echo "== JAR checks"
+scripts/release/check-jars "$version" \
+  off-engine-spi/target/off-engine-spi-"$version".jar \
+  off-engine-core/target/off-engine-core-"$version".jar \
+  off-engine-checks/target/off-engine-checks-"$version".jar \
+  off-engine-server/target/off-engine-server-"$version".jar \
+  off-engine-cli/target/off-engine-cli-"$version".jar \
+  off-engine-cli/target/ofe.jar
+scripts/release/check-report-version "$version"
+
+echo "== reproducibility"
+scripts/release/check-reproducible --working-tree
+
+echo "== signed bundle (throwaway key, no upload)"
+eval "$(scripts/release/throwaway-gpg)"
+scripts/release/build-bundle
+scripts/release/check-bundle target/central-publishing/central-bundle.zip "$version" \
+  --runtime-deps . --verify-signatures
+
+mkdir -p "$ROOT/target/release-dry-run"
+scripts/release/python-tarball "$version" "$ROOT/target/release-dry-run" >/dev/null
+cp target/central-publishing/central-bundle.zip "$ROOT/target/release-dry-run/central-bundle.zip"
+
+if [ "$image" = true ]; then
+  echo "== image (local platform)"
+  ./mvnw -B -q -DskipTests install
+  docker buildx build --load -t "off-engine:dry-run-$version" \
+    --build-arg GIT_COMMIT="$commit" --build-arg APP_VERSION="$version" .
+  scripts/release/test-image "off-engine:dry-run-$version" "$version" "$commit"
+fi
+echo "== dry run passed: $ROOT/target/release-dry-run/ (nothing was uploaded or pushed)"

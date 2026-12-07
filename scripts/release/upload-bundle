@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Uploads a checked bundle to the Central Portal and waits for the result (PROJ-16 AC-13).
+
+Release job only.
+
+    scripts/release/upload-bundle <bundle.zip> <deployment name>
+
+Needs MAVEN_CENTRAL_USERNAME and MAVEN_CENTRAL_TOKEN (Central Portal user token).
+Uploads with publishing type AUTOMATIC: the portal validates the bundle and publishes it
+without a manual step if it is valid. Waits until the deployment is PUBLISHING or PUBLISHED.
+If the portal reports FAILED (validation errors, version already published, ...), prints the
+portal's messages and exits 1; nothing is published then.
+
+CENTRAL_PORTAL_URL (default https://central.sonatype.com), CENTRAL_WAIT_SECONDS (default 3600)
+and CENTRAL_POLL_SECONDS (default 10) exist for tests.
+"""
+
+import base64
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from pathlib import Path
+
+from release_lib import fail, warn
+
+WAITING = {"PENDING", "VALIDATING", "VALIDATED"}
+
+
+def request(url: str, token: str, data: bytes | None = None, content_type: str | None = None) -> bytes:
+    headers = {"Authorization": f"Bearer {token}"}
+    if content_type:
+        headers["Content-Type"] = content_type
+    req = urllib.request.Request(url, data=data if data is not None else b"", method="POST", headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=300) as response:
+            return response.read()
+    except urllib.error.HTTPError as error:
+        body = error.read().decode("utf-8", "replace")
+        fail(f"Central Portal answered {error.code} for {url.split('?')[0]}: {body.strip()}")
+    except urllib.error.URLError as error:
+        fail(f"Central Portal not reachable: {error.reason}")
+
+
+def main() -> None:
+    if len(sys.argv) != 3:
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
+    bundle = Path(sys.argv[1])
+    name = sys.argv[2]
+    user = os.environ.get("MAVEN_CENTRAL_USERNAME", "")
+    password = os.environ.get("MAVEN_CENTRAL_TOKEN", "")
+    if not user or not password:
+        fail("MAVEN_CENTRAL_USERNAME and MAVEN_CENTRAL_TOKEN must be set")
+    if not bundle.is_file():
+        fail(f"{bundle}: no such bundle")
+    base = os.environ.get("CENTRAL_PORTAL_URL", "https://central.sonatype.com").rstrip("/")
+    wait = int(os.environ.get("CENTRAL_WAIT_SECONDS", "3600"))
+    poll = int(os.environ.get("CENTRAL_POLL_SECONDS", "10"))
+    token = base64.b64encode(f"{user}:{password}".encode()).decode()
+
+    boundary = uuid.uuid4().hex
+    body = (
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"bundle\"; filename=\"{bundle.name}\"\r\n"
+        "Content-Type: application/octet-stream\r\n\r\n"
+    ).encode() + bundle.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
+    query = urllib.parse.urlencode({"name": name, "publishingType": "AUTOMATIC"})
+    deployment = request(
+        f"{base}/api/v1/publisher/upload?{query}", token, body, f"multipart/form-data; boundary={boundary}"
+    ).decode().strip()
+    if not deployment:
+        fail("Central Portal returned no deployment id")
+    print(f"uploaded {bundle.name} as deployment {deployment} (publishing type AUTOMATIC)")
+
+    deadline = time.monotonic() + wait
+    last = None
+    while True:
+        status = json.loads(request(f"{base}/api/v1/publisher/status?{urllib.parse.urlencode({'id': deployment})}", token))
+        state = status.get("deploymentState")
+        if state != last:
+            print(f"deployment {deployment}: {state}")
+            last = state
+        if state == "FAILED":
+            errors = json.dumps(status.get("errors", {}), indent=2, ensure_ascii=False)
+            fail(f"Central Portal rejected deployment {deployment}; nothing is published. Portal messages:\n{errors}")
+        if state == "PUBLISHED":
+            print("published: " + ", ".join(status.get("purls", [])))
+            return
+        if state not in WAITING and state != "PUBLISHING":
+            fail(f"deployment {deployment}: unexpected state {state!r}: {json.dumps(status)}")
+        if time.monotonic() >= deadline:
+            if state == "PUBLISHING":
+                warn(f"deployment {deployment} passed validation and is still PUBLISHING after {wait} s; it completes on its own")
+                return
+            fail(f"deployment {deployment} is still {state} after {wait} s; check https://central.sonatype.com/publishing/deployments")
+        time.sleep(poll)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

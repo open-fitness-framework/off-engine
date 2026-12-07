@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Checks release JARs (PROJ-16 AC-6).
+
+    scripts/release/check-jars <version> <jar>...
+
+Every JAR must contain META-INF/LICENSE (Apache-2.0) and a manifest whose
+Implementation-Version equals <version>. For the runnable JAR (a manifest with Main-Class),
+"java -jar <jar> version" must exit 0 and print "ofe <version> (OFF specification ...)".
+Any deviation fails, in a dry run as in a release.
+"""
+
+import argparse
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+from release_lib import fail
+
+
+def manifest(jar: zipfile.ZipFile) -> dict[str, str]:
+    entries: dict[str, str] = {}
+    last = None
+    for line in jar.read("META-INF/MANIFEST.MF").decode("utf-8").splitlines():
+        if line.startswith(" ") and last is not None:
+            entries[last] += line[1:]
+        elif ": " in line:
+            last, value = line.split(": ", 1)
+            entries[last] = value
+    return entries
+
+
+def check_version_command(path: Path, version: str, problems: list[str]) -> None:
+    run = subprocess.run(["java", "-jar", str(path), "version"], capture_output=True, text=True)
+    if run.returncode != 0:
+        problems.append(f"{path.name}: 'version' exited {run.returncode}: {run.stderr.strip()}")
+        return
+    line = run.stdout.strip()
+    if not line.startswith(f"ofe {version} ("):
+        problems.append(f"{path.name}: 'ofe version' prints {line!r}, expected 'ofe {version} (...)'")
+    else:
+        print(f"{path.name}: {line}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("version")
+    parser.add_argument("jars", nargs="+", type=Path)
+    args = parser.parse_args()
+
+    problems: list[str] = []
+    for path in args.jars:
+        if not path.is_file():
+            problems.append(f"{path}: missing")
+            continue
+        with zipfile.ZipFile(path) as jar:
+            names = set(jar.namelist())
+            if "META-INF/LICENSE" not in names:
+                problems.append(f"{path.name}: no META-INF/LICENSE")
+            elif "Apache License" not in jar.read("META-INF/LICENSE").decode("utf-8", "replace")[:400]:
+                problems.append(f"{path.name}: META-INF/LICENSE is not the Apache License 2.0")
+            found = manifest(jar).get("Implementation-Version") if "META-INF/MANIFEST.MF" in names else None
+            if found != args.version:
+                problems.append(f"{path.name}: Implementation-Version is {found!r}, expected {args.version}")
+            else:
+                print(f"{path.name}: LICENSE and Implementation-Version {args.version}")
+            runnable = "Main-Class" in manifest(jar) if "META-INF/MANIFEST.MF" in names else False
+        if runnable:
+            check_version_command(path, args.version, problems)
+    if problems:
+        fail("JAR check failed:\n  " + "\n  ".join(problems))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
