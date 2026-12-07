@@ -3,10 +3,12 @@ package org.openfitnessframework.off.engine.publish.internal;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.cert.X509Certificate;
@@ -16,6 +18,7 @@ import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Objects;
@@ -30,10 +33,11 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The HTTPS client for the OFF Catalogue (PROJ-17): {@code GET v1/publisher}, {@code POST
- * v1/artifacts?artifactType=evidence} and {@code POST v1/reports}, relative to the configured base
- * URL only. HTTP/1.1, no redirects (AC-4), no proxy; TLS with the JDK's trust store plus extra CA
- * certificates and host name verification. The token is sent only in {@code Authorization}.
+ * The HTTPS client for the OFF Catalogue (PROJ-17, PROJ-18): {@code GET v1/publisher}, {@code POST
+ * v1/artifacts}, {@code POST v1/reports}, {@code POST v1/definitions} and the public id lookup
+ * {@code GET v1/artifacts?id=}, relative to the configured base URL only. HTTP/1.1, no redirects
+ * (AC-4), no proxy; TLS with the JDK's trust store plus extra CA certificates and host name
+ * verification. The token is sent only in {@code Authorization}, and never with the public lookup.
  * Response bodies are read up to {@value #MAX_BODY_BYTES} bytes and never logged.
  */
 public final class OfcClient implements AutoCloseable {
@@ -182,6 +186,120 @@ public final class OfcClient implements AutoCloseable {
             .POST(HttpRequest.BodyPublishers.ofByteArray(jws))
             .build();
     return send(request);
+  }
+
+  /** The most pages of one id lookup that are read. */
+  static final int MAX_LOOKUP_PAGES = 100;
+
+  /**
+   * The digests the OFC holds under an id, or the answer that stopped the lookup.
+   *
+   * @param digests the SHA-256 hex digests held under the id (empty when it holds none)
+   * @param failure the answer that was not a page ({@code null} when the lookup succeeded)
+   */
+  public record Lookup(List<String> digests, @Nullable Answer failure) {
+    /** Copies the digests. */
+    public Lookup {
+      digests = List.copyOf(digests);
+    }
+  }
+
+  /**
+   * The public lookup {@code GET v1/artifacts?id=} (OFC PROJ-4), every page, without the token.
+   * Further pages are read only through a {@code next} link below the base URL.
+   *
+   * @param id the artifact id
+   * @return the digests held under the id, or the failing answer
+   * @throws InterruptedException if interrupted
+   */
+  public Lookup lookup(String id) throws InterruptedException {
+    URI uri = baseUrl.resolve("v1/artifacts?id=" + encode(id) + "&limit=1000");
+    List<String> digests = new ArrayList<>();
+    for (int page = 0; page < MAX_LOOKUP_PAGES; page++) {
+      HttpRequest request =
+          HttpRequest.newBuilder(uri)
+              .timeout(REQUEST_TIMEOUT)
+              .header("User-Agent", userAgent)
+              .header("Accept", "application/json, application/problem+json")
+              .GET()
+              .build();
+      Answer answer = send(request);
+      JsonNode body = answer.body();
+      if (answer.status() != 200 || body == null || !body.path("items").isArray()) {
+        return new Lookup(
+            digests, answer.status() == 200 ? new Answer(502, null, null, null, null) : answer);
+      }
+      for (JsonNode item : body.path("items")) {
+        JsonNode value = item.path("digest").path("value");
+        if (id.equals(item.path("id").asString("")) && value.isString()) {
+          digests.add(value.asString());
+        }
+      }
+      JsonNode next = body.get("next");
+      if (next == null || !next.isString()) {
+        return new Lookup(digests, null);
+      }
+      String resolved = resolve(next.asString());
+      if (resolved == null || !resolved.startsWith(baseUrl.toString())) {
+        return new Lookup(digests, null);
+      }
+      uri = URI.create(resolved);
+    }
+    return new Lookup(digests, null);
+  }
+
+  /**
+   * {@code POST v1/artifacts?artifactType=<type>&id=<id>} with the exact bytes.
+   *
+   * @param token the bearer token
+   * @param artifactType the OFC artifact type ({@code method}, {@code schema}, {@code
+   *     configuration})
+   * @param id the artifact id
+   * @param bytes the artifact
+   * @param sha256 the SHA-256 of the bytes (raw, 32 bytes)
+   * @param mediaType the media type
+   * @return the answer
+   * @throws InterruptedException if interrupted
+   */
+  public Answer uploadArtifact(
+      String token, String artifactType, String id, byte[] bytes, byte[] sha256, String mediaType)
+      throws InterruptedException {
+    HttpRequest request =
+        base(
+                "v1/artifacts?artifactType=" + encode(artifactType) + "&id=" + encode(id),
+                token,
+                REQUEST_TIMEOUT)
+            .header("Accept", "application/json, application/problem+json")
+            .header("Content-Type", mediaType)
+            .header("Content-Digest", contentDigest(sha256))
+            .POST(HttpRequest.BodyPublishers.ofByteArray(bytes))
+            .build();
+    return send(request);
+  }
+
+  /**
+   * {@code POST v1/definitions} with the exact bytes of an assertion definition (OFC PROJ-6).
+   *
+   * @param token the bearer token
+   * @param bytes the definition document
+   * @param sha256 the SHA-256 of the bytes (raw, 32 bytes)
+   * @return the answer
+   * @throws InterruptedException if interrupted
+   */
+  public Answer postDefinition(String token, byte[] bytes, byte[] sha256)
+      throws InterruptedException {
+    HttpRequest request =
+        base("v1/definitions", token, REQUEST_TIMEOUT)
+            .header("Accept", "application/json, application/problem+json")
+            .header("Content-Type", "application/json")
+            .header("Content-Digest", contentDigest(sha256))
+            .POST(HttpRequest.BodyPublishers.ofByteArray(bytes))
+            .build();
+    return send(request);
+  }
+
+  private static String encode(String value) {
+    return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
   }
 
   /**

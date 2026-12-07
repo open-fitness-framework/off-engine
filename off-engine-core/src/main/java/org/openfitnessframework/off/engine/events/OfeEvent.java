@@ -268,6 +268,14 @@ public enum OfeEvent {
       "publish.evidence_url_mismatch", Level.WARN, "evidenceUrl", "ofcArtifacts"),
   /** A publication record could not be written or deleted in the data directory. */
   PUBLISH_RECORD_FAILED("publish.record_failed", Level.WARN, "reportDigest", "exception"),
+  /** PROJ-18: the OFE's own artifact set is in the OFC (every artifact held or stored). */
+  ARTIFACTS_PUBLISHED("artifacts.published", Level.INFO, "held", "stored", "durationMs"),
+  /** PROJ-18: publishing the artifact set failed transiently and is repeated after a wait. */
+  ARTIFACTS_RETRYING("artifacts.retrying", Level.INFO, "attempt", "code", "waitMs"),
+  /** PROJ-18: ids of the artifact set hold only other digests in the OFC; nothing was sent. */
+  ARTIFACTS_COLLISION("artifacts.collision", Level.WARN, "ids", "message"),
+  /** PROJ-18: publishing the artifact set ended without success. */
+  ARTIFACTS_FAILED("artifacts.failed", Level.WARN, "code"),
 
   // ------------------------------------------------------------------------------ libraries
   /**

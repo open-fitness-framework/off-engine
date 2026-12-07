@@ -158,6 +158,65 @@ public final class Publisher implements AutoCloseable {
    */
   public record PublisherCheck(Check check, @Nullable String code, @Nullable Duration retryAfter) {}
 
+  /** What happened to one artifact of the OFE's artifact set (PROJ-18 AC-11). */
+  public enum ArtifactResult {
+    /** The OFC holds the id with the artifact's digest. */
+    HELD("held"),
+    /** Sent now and accepted ({@code 201} or {@code 200}). */
+    STORED("stored"),
+    /** The id holds only other digests. */
+    COLLISION("collision"),
+    /** Not sent (or refused, then with a code). */
+    NOT_SENT("not sent");
+
+    private final String text;
+
+    ArtifactResult(String text) {
+      this.text = text;
+    }
+
+    /**
+     * The result as printed.
+     *
+     * @return {@code held}, {@code stored}, {@code collision} or {@code not sent}
+     */
+    public String text() {
+      return text;
+    }
+  }
+
+  /**
+   * One artifact of the set with its result.
+   *
+   * @param artifact the artifact
+   * @param result the result
+   * @param code the OFC's code when this artifact was refused, or {@code null}
+   */
+  public record ArtifactPart(OfeArtifact artifact, ArtifactResult result, @Nullable String code) {}
+
+  /**
+   * The end of one attempt to publish the artifact set.
+   *
+   * @param kind published, transient or permanent (a collision is permanent)
+   * @param code the failure code ({@code ARTIFACT_ID_COLLISION} for a collision), or {@code null}
+   * @param retryAfter the OFC's {@code Retry-After}, or {@code null}
+   * @param artifacts every artifact of the set with its result, in order
+   * @param collisions the colliding ids, in order
+   */
+  public record SetAttempt(
+      Kind kind,
+      @Nullable String code,
+      @Nullable Duration retryAfter,
+      List<ArtifactPart> artifacts,
+      List<String> collisions) {
+    /** Copies the lists. */
+    public SetAttempt {
+      Objects.requireNonNull(kind, "kind");
+      artifacts = List.copyOf(artifacts);
+      collisions = List.copyOf(collisions);
+    }
+  }
+
   private final PublishSettings settings;
   private final OfcClient client;
 
@@ -259,6 +318,125 @@ public final class Publisher implements AutoCloseable {
         done,
         url,
         equivocation != null && equivocation.isBoolean() && equivocation.asBoolean());
+  }
+
+  /**
+   * Makes one attempt to publish the OFE's artifact set (PROJ-18 AC-3 to AC-6): looks every id up
+   * first, sends nothing on a collision, and otherwise sends only the artifacts the OFC does not
+   * hold, in order.
+   *
+   * @param set the artifact set
+   * @return how the attempt ended
+   * @throws InterruptedException if interrupted (e.g. at shutdown)
+   */
+  public SetAttempt attemptArtifacts(ArtifactSet set) throws InterruptedException {
+    List<OfeArtifact> artifacts = set.artifacts();
+    List<ArtifactResult> results = new ArrayList<>();
+    List<String> collisions = new ArrayList<>();
+    for (OfeArtifact artifact : artifacts) {
+      OfcClient.Lookup lookup = client.lookup(artifact.id());
+      OfcClient.Answer failed = lookup.failure();
+      if (failed != null) {
+        return setFailure(
+            isTransient(failed) ? Kind.TRANSIENT : Kind.PERMANENT,
+            code(failed),
+            failed.retryAfter(),
+            artifacts,
+            List.of(),
+            -1,
+            null);
+      }
+      if (lookup.digests().contains(artifact.sha256())) {
+        results.add(ArtifactResult.HELD);
+      } else if (lookup.digests().isEmpty()) {
+        results.add(ArtifactResult.NOT_SENT);
+      } else {
+        results.add(ArtifactResult.COLLISION);
+        collisions.add(artifact.id());
+      }
+    }
+    if (!collisions.isEmpty()) {
+      List<ArtifactPart> parts = new ArrayList<>();
+      for (int i = 0; i < artifacts.size(); i++) {
+        parts.add(new ArtifactPart(artifacts.get(i), results.get(i), null));
+      }
+      return new SetAttempt(
+          Kind.PERMANENT, OfeCode.ARTIFACT_ID_COLLISION.name(), null, parts, collisions);
+    }
+    String token = null;
+    for (int i = 0; i < artifacts.size(); i++) {
+      if (results.get(i) != ArtifactResult.NOT_SENT) {
+        continue;
+      }
+      if (token == null) {
+        Optional<String> read = settings.readToken();
+        if (read.isEmpty()) {
+          return setFailure(
+              Kind.TRANSIENT,
+              OfeCode.OFC_TOKEN_UNREADABLE.name(),
+              null,
+              artifacts,
+              results,
+              -1,
+              null);
+        }
+        token = read.get();
+      }
+      OfeArtifact artifact = artifacts.get(i);
+      byte[] bytes = artifact.bytes();
+      byte[] sha = raw(artifact.sha256());
+      OfcClient.Answer answer =
+          artifact.kind() == OfeArtifact.Kind.DEFINITION
+              ? client.postDefinition(token, bytes, sha)
+              : client.uploadArtifact(
+                  token,
+                  artifact.kind().artifactType(),
+                  artifact.id(),
+                  bytes,
+                  sha,
+                  artifact.kind().mediaType());
+      if (!answer.ok()) {
+        Kind kind = isTransient(answer) ? Kind.TRANSIENT : Kind.PERMANENT;
+        String code = code(answer);
+        return setFailure(
+            kind,
+            code,
+            answer.retryAfter(),
+            artifacts,
+            results,
+            i,
+            kind == Kind.PERMANENT ? code : null);
+      }
+      results.set(i, ArtifactResult.STORED);
+    }
+    List<ArtifactPart> parts = new ArrayList<>();
+    for (int i = 0; i < artifacts.size(); i++) {
+      parts.add(new ArtifactPart(artifacts.get(i), results.get(i), null));
+    }
+    return new SetAttempt(Kind.PUBLISHED, null, null, parts, List.of());
+  }
+
+  /**
+   * A failed set attempt: the artifacts held or stored so far keep their result, the others are
+   * {@code not sent}; the artifact at {@code refusedAt} carries {@code refusedCode}.
+   */
+  private static SetAttempt setFailure(
+      Kind kind,
+      String code,
+      @Nullable Duration retryAfter,
+      List<OfeArtifact> artifacts,
+      List<ArtifactResult> results,
+      int refusedAt,
+      @Nullable String refusedCode) {
+    List<ArtifactPart> parts = new ArrayList<>();
+    for (int i = 0; i < artifacts.size(); i++) {
+      ArtifactResult result =
+          i < results.size() && results.get(i) != ArtifactResult.COLLISION
+              ? results.get(i)
+              : ArtifactResult.NOT_SENT;
+      parts.add(new ArtifactPart(artifacts.get(i), result, i == refusedAt ? refusedCode : null));
+    }
+    return new SetAttempt(kind, code, retryAfter, parts, List.of());
   }
 
   /** Uploads one evidence file; returns the attempt's end if it was not accepted. */

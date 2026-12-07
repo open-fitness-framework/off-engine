@@ -263,6 +263,11 @@ public enum OfeCode {
    */
   PUBLICATION_INPUT_MISSING,
   /**
+   * PROJ-18: an id of the OFE's artifact set is held in the OFC only with other digests; nothing of
+   * the set is sent (a changed check configuration needs a new id).
+   */
+  ARTIFACT_ID_COLLISION,
+  /**
    * PROJ-17: a stored evidence file no longer matches its digest; it is not uploaded and the
    * publication fails.
    */
