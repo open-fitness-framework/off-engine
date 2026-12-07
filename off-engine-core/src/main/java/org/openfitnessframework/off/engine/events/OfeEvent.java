@@ -274,8 +274,11 @@ public enum OfeEvent {
   ARTIFACTS_RETRYING("artifacts.retrying", Level.INFO, "attempt", "code", "waitMs"),
   /** PROJ-18: ids of the artifact set hold only other digests in the OFC; nothing was sent. */
   ARTIFACTS_COLLISION("artifacts.collision", Level.WARN, "ids", "message"),
-  /** PROJ-18: publishing the artifact set ended without success. */
-  ARTIFACTS_FAILED("artifacts.failed", Level.WARN, "code"),
+  /**
+   * PROJ-18: publishing the artifact set ended without success; with the codes of the OFC's
+   * violations when its refusal lists them.
+   */
+  ARTIFACTS_FAILED("artifacts.failed", Level.WARN, "code", "violations?"),
 
   // ------------------------------------------------------------------------------ libraries
   /**
