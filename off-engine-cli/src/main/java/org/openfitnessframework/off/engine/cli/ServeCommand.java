@@ -369,7 +369,8 @@ final class ServeCommand implements Callable<Integer> {
             runner,
             health,
             metrics,
-            publish));
+            publish,
+            publish == null ? null : CliSupport.artifactSet(setup.checkConfiguration())));
   }
 
   /**
