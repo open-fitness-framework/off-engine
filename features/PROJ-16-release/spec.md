@@ -10,7 +10,7 @@
 ## Prerequisites (human)
 - [x] GitHub environment `release` with you as required reviewer, restricted to tags `v*`
 - [x] Environment secrets `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_TOKEN`, `GPG_PRIVATE_KEY`, `GPG_PASSPHRASE` (the OFF release signing subkey, as for off-core; `docs/operations.md` section 6)
-- [ ] After the first release: the GHCR package `off-engine` is public and linked to the repository (check under the organization's packages)
+- [x] After the first release: the GHCR package `off-engine` is public and linked to the repository (check under the organization's packages)
 
 ## User Stories
 - As a developer or third-party implementer I want the OFE modules on Maven Central with sources, javadoc and signatures so that I can embed the engine or write plug-ins like with any library.
