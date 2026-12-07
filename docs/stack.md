@@ -36,9 +36,9 @@
   - actionlint for workflows; hadolint for the `Dockerfile` (from PROJ-2);
   - reproducible JARs (`project.build.outputTimestamp`).
 - **Package manager / build:** Maven via the Maven Wrapper (`./mvnw`), versions of all libraries and plugins as properties in the parent POM. uv for the Python reference check. `.java-version` (`21`) tells the factory-pipelines checks and E2E steps which JDK to set up (from v0.3.1); keep it equal to `maven.compiler.release` (the enforcer fails the build if they differ).
-- **Image:** `Dockerfile` in the repo root: Eclipse Temurin 21 JRE + Python 3, two fixed non-root users (`ofe` 10001 for `ofe serve`, `ofe-runner` 10002 for `ofe runner`, both in group `ofe`, PROJ-14), build arguments `GIT_COMMIT` and `APP_VERSION`. Default command `ofe serve`; `ofe runner` and every CLI command run from the same image. Published as `ghcr.io/open-fitness-framework/off-engine` (amd64).
+- **Image:** `Dockerfile` in the repo root: Eclipse Temurin 21 JRE + Python 3, two fixed non-root users (`ofe` 10001 for `ofe serve`, `ofe-runner` 10002 for `ofe runner`, both in group `ofe`, PROJ-14), build arguments `GIT_COMMIT` and `APP_VERSION`. Default command `ofe serve`; `ofe runner` and every CLI command run from the same image. The build stage runs on the build machine's platform (`--platform=$BUILDPLATFORM`), so every platform gets the same JAR. Published by the release (PROJ-16) as `ghcr.io/open-fitness-framework/off-engine` for `linux/amd64` and `linux/arm64` (one multi-platform index, tags `<version>` and `<major>.<minor>`, no `latest`); only amd64 is runtime-tested (CI and the release). The delivery pipeline builds and tests amd64 on every PR.
 - **Dependency updates:** Dependabot (Maven, GitHub Actions, Docker, uv).
-- **Hosting:** none in this project (see `docs/operations.md`). Delivered as the runnable JAR (GitHub Releases), the OCI image (GHCR) and the Maven modules (Maven Central), released with PROJ-16.
+- **Hosting:** none in this project (see `docs/operations.md`). Delivered as the runnable JAR (GitHub Releases), the OCI image (GHCR) and the Maven modules (Maven Central), released with PROJ-16 (`.github/workflows/release.yml`, `scripts/release/`, runbook in `docs/operations.md` section 10).
 - **License:** Apache License 2.0.
 - **Stack packs:** none (no Java pack exists in the factory). The key conventions are below.
 
