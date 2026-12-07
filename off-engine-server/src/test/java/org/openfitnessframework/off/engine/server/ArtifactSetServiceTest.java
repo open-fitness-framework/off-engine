@@ -104,7 +104,7 @@ class ArtifactSetServiceTest {
 
     fixture.close();
     long posts = ofc.count(Op.EVIDENCE) + ofc.count(Op.DEFINITION);
-    fixture = new ServerFixture(root);
+    fixture = new ServerFixture(java.nio.file.Files.createDirectories(root.resolve("restart")));
     start(URI.create(ofc.baseUrl()), Duration.ofMinutes(1));
     awaitArtifacts("published");
     assertThat(events.last("artifacts.published")).containsEntry("held", 3L);
