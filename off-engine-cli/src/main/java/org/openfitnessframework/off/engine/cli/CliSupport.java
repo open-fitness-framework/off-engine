@@ -17,10 +17,13 @@ import org.openfitnessframework.off.engine.config.ConfigKey;
 import org.openfitnessframework.off.engine.config.ConfigLoader;
 import org.openfitnessframework.off.engine.config.EffectiveConfig;
 import org.openfitnessframework.off.engine.config.IssuerConfig;
+import org.openfitnessframework.off.engine.events.OfeEvent;
 import org.openfitnessframework.off.engine.keys.KeyStore;
 import org.openfitnessframework.off.engine.publish.ArtifactSet;
 import org.openfitnessframework.off.engine.publish.OfeArtifact;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
+import org.openfitnessframework.off.engine.registry.PluginJar;
+import org.openfitnessframework.off.engine.registry.PluginLoading;
 import org.openfitnessframework.off.engine.report.CheckConfiguration;
 import picocli.CommandLine.Model.CommandSpec;
 
@@ -52,11 +55,28 @@ final class CliSupport {
   }
 
   /**
-   * The check registry with the built-in checks, the configured plug-in directory, the external
-   * checks and {@code checksDisable}; every registry problem ends the command with exit code 2.
+   * The check registry with the built-in checks, the configured plug-in directory (joining as
+   * {@code loading} says, PROJ-19), the external checks and {@code checksDisable}; every registry
+   * problem ends the command with exit code 2.
    */
-  static CheckRegistry checkRegistry(EffectiveConfig config) {
-    return orFail(CheckRegistry.fromConfig(config));
+  static CheckRegistry checkRegistry(EffectiveConfig config, PluginLoading loading) {
+    return orFail(CheckRegistry.fromConfig(config, loading));
+  }
+
+  /**
+   * PROJ-19 AC-18: one {@code checks.plugins_in_process} warning when plug-in JARs are loaded into
+   * this process, which holds the signing key; nothing without plug-in JARs.
+   *
+   * @param registry a registry loaded with {@link PluginLoading#LOAD_CLASSES}
+   */
+  static void warnPluginsInProcess(CheckRegistry registry) {
+    if (registry.pluginJars().isEmpty()) {
+      return;
+    }
+    OfeEvent.CHECKS_PLUGINS_IN_PROCESS
+        .line()
+        .with("jars", registry.pluginJars().stream().map(PluginJar::describe).toList())
+        .log();
   }
 
   static KeyStore keyStore(CommandSpec spec) {

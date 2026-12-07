@@ -10,9 +10,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -23,7 +26,9 @@ import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.Validation;
 import org.openfitnessframework.off.core.canon.Jcs;
+import org.openfitnessframework.off.core.definition.ReportContext;
 import org.openfitnessframework.off.core.json.JsonObject;
+import org.openfitnessframework.off.core.model.AssertionRecord;
 import org.openfitnessframework.off.engine.AssessmentFailedException;
 import org.openfitnessframework.off.engine.OfeCode;
 import org.openfitnessframework.off.engine.events.LogContext;
@@ -56,6 +61,10 @@ import org.openfitnessframework.off.engine.runner.internal.RunnerMessages;
  * (AC-14, AC-16, EC-5); in the last case the connection is closed, which tells the runner to drop
  * the job, and a late result is never used. Every raw result is returned unjudged: the executor
  * validates it like the result of a local check (AC-8).
+ *
+ * <p>Protocol v3 (PROJ-19): a {@link #job()} keeps the connection reserved from its {@code run}
+ * until it is closed, so that the records whose plug-in {@code DefinitionPlugin}s are not loaded in
+ * the OFE are judged by the runner ({@code validate}) before any other job is sent.
  */
 public final class RemoteChecks implements CheckRunner, AutoCloseable {
 
@@ -213,31 +222,151 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
    */
   @Override
   public List<TimedOutcome> run(CheckSnapshot snapshot, List<CheckTask> tasks, Path workDirectory) {
-    Path job = workDirectory.toAbsolutePath().normalize();
-    String jobId = String.valueOf(job.getFileName());
-    if (!jobVolume.equals(job.getParent()) || !JOB_ID.matcher(jobId).matches()) {
-      throw new IllegalStateException(
-          "the work directory is not a job directory on the job volume");
+    try (RemoteJob job = new RemoteJob()) {
+      return job.run(snapshot, tasks, workDirectory);
     }
-    if (!snapshot.root().toAbsolutePath().normalize().startsWith(job.resolve(JobVolume.IN))) {
-      throw new IllegalStateException("the snapshot is not in the job directory");
-    }
-    String current = LogContext.requestId();
-    String requestId = current == null ? LogContext.newRequestId() : current;
-    while (true) {
-      Link link = acquire();
-      try {
-        // built only now: the deadline starts when the job is handed over, not while it queued
-        RunnerMessages.Run run = message(snapshot, tasks, jobId, requestId);
-        List<TimedOutcome> outcomes = send(link, run, tasks);
-        if (outcomes != null) {
-          return outcomes;
+  }
+
+  /**
+   * Opens one job (PROJ-19 AC-10): after its {@code run} the connection stays reserved for it, so
+   * that its {@code validate} follows before any other job is sent; {@link Job#close()} releases
+   * it.
+   *
+   * @return the job
+   */
+  @Override
+  public Job job() {
+    return new RemoteJob();
+  }
+
+  /** One job on the runner connection; holds the job lock from {@code run} until closed. */
+  private final class RemoteJob implements Job {
+
+    private @Nullable Link link;
+    private @Nullable String jobId;
+    private boolean holding;
+
+    @Override
+    public List<TimedOutcome> run(
+        CheckSnapshot snapshot, List<CheckTask> tasks, Path workDirectory) {
+      if (holding || link != null) {
+        throw new IllegalStateException("a job runs its checks once");
+      }
+      Path job = workDirectory.toAbsolutePath().normalize();
+      String id = String.valueOf(job.getFileName());
+      if (!jobVolume.equals(job.getParent()) || !JOB_ID.matcher(id).matches()) {
+        throw new IllegalStateException(
+            "the work directory is not a job directory on the job volume");
+      }
+      if (!snapshot.root().toAbsolutePath().normalize().startsWith(job.resolve(JobVolume.IN))) {
+        throw new IllegalStateException("the snapshot is not in the job directory");
+      }
+      String current = LogContext.requestId();
+      String requestId = current == null ? LogContext.newRequestId() : current;
+      while (true) {
+        Link acquired = acquire();
+        holding = true;
+        boolean keep = false;
+        try {
+          // built only now: the deadline starts when the job is handed over, not while it queued
+          RunnerMessages.Run run = message(snapshot, tasks, id, requestId);
+          List<TimedOutcome> outcomes = send(acquired, run, tasks);
+          if (outcomes != null) {
+            link = acquired;
+            jobId = id;
+            keep = true;
+            return outcomes;
+          }
+          // the job never reached the runner: it waits for the reconnect like any other (AC-13)
+        } finally {
+          if (!keep) {
+            holding = false;
+            jobs.unlock();
+          }
         }
-        // the job never reached the runner: it waits for the reconnect like any other (AC-13)
-      } finally {
+      }
+    }
+
+    @Override
+    public Map<String, List<String>> validate(
+        List<AssertionRecord> records, ReportContext context) {
+      Link current = link;
+      String id = jobId;
+      if (!holding || current == null || id == null) {
+        throw new IllegalStateException("validate needs the job's run first");
+      }
+      return RemoteChecks.this.validate(current, id, records, context);
+    }
+
+    @Override
+    public void close() {
+      if (holding) {
+        holding = false;
         jobs.unlock();
       }
     }
+  }
+
+  /**
+   * Sends {@code validate} on the job's connection and checks the {@code validated} answer strictly
+   * (PROJ-19 AC-10 to AC-12, EC-8): it must name exactly the records sent; otherwise, or without an
+   * answer within the check timeout plus {@link RunnerProtocol#RESULT_GRACE}, the connection is
+   * closed and the job fails with {@code RUNNER_FAILED}.
+   */
+  private Map<String, List<String>> validate(
+      Link link, String jobId, List<AssertionRecord> records, ReportContext context) {
+    CompletableFuture<RunnerMessages.Validated> pending = link.expectValidated(jobId);
+    if (pending.isDone()) {
+      link.expectNothing();
+      throw failed("the connection to the check runner was lost");
+    }
+    try {
+      link.channel.send(
+          RunnerMessages.validate(new RunnerMessages.Validate(jobId, context, records)));
+    } catch (IOException e) {
+      link.expectNothing();
+      link.close();
+      throw failed("the validate message could not be sent");
+    }
+    OfeEvent.RUNNER_VALIDATE_SENT.line().with("records", records.size()).log();
+    Duration limit = settings.timeout().plus(resultGrace);
+    RunnerMessages.Validated validated;
+    try {
+      validated = pending.get(Math.max(1, limit.toNanos()), TimeUnit.NANOSECONDS);
+    } catch (TimeoutException e) {
+      link.close(); // a late answer is never read
+      throw failed("no validated answer within the check timeout plus 30 s");
+    } catch (ExecutionException e) {
+      throw failed("the connection to the check runner was lost or its answer was malformed");
+    } catch (InterruptedException e) {
+      link.close();
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("interrupted while the check runner validated records", e);
+    } finally {
+      link.expectNothing();
+    }
+    Map<String, List<String>> verdicts = new LinkedHashMap<>();
+    for (RunnerMessages.Verdict verdict : validated.records()) {
+      verdicts.put(verdict.id(), verdict.violations());
+    }
+    Set<String> sent = new HashSet<>();
+    records.forEach(r -> sent.add(r.id()));
+    if (!verdicts.keySet().equals(sent)) {
+      OfeEvent.RUNNER_PROTOCOL_ERROR
+          .line()
+          .with("peer", "runner")
+          .with("reason", "validated does not name exactly the records sent")
+          .log();
+      link.close();
+      throw failed("the validated answer does not name exactly the records sent");
+    }
+    long rejected = verdicts.values().stream().filter(v -> !v.isEmpty()).count();
+    OfeEvent.RUNNER_VALIDATED
+        .line()
+        .with("records", records.size())
+        .with("rejected", rejected)
+        .log();
+    return verdicts;
   }
 
   private RunnerMessages.Run message(
@@ -580,6 +709,8 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
     private long pongCount;
     private @Nullable String expectedJob;
     private @Nullable CompletableFuture<RunnerMessages.Result> pending;
+    private @Nullable String expectedValidation;
+    private @Nullable CompletableFuture<RunnerMessages.Validated> pendingValidation;
     private volatile boolean open = true;
 
     Link(MessageChannel channel) {
@@ -640,11 +771,28 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
       }
     }
 
+    CompletableFuture<RunnerMessages.Validated> expectValidated(String jobId) {
+      lock.lock();
+      try {
+        CompletableFuture<RunnerMessages.Validated> future = new CompletableFuture<>();
+        if (!open) {
+          future.completeExceptionally(new IOException("closed"));
+        }
+        expectedValidation = jobId;
+        pendingValidation = future;
+        return future;
+      } finally {
+        lock.unlock();
+      }
+    }
+
     void expectNothing() {
       lock.lock();
       try {
         expectedJob = null;
         pending = null;
+        expectedValidation = null;
+        pendingValidation = null;
       } finally {
         lock.unlock();
       }
@@ -666,6 +814,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
               pong();
             }
             case RunnerProtocol.RESULT -> deliver(RunnerMessages.readResult(message));
+            case RunnerProtocol.VALIDATED -> deliver(RunnerMessages.readValidated(message));
             default -> throw new MessageChannel.ProtocolException("unexpected message type");
           }
         }
@@ -695,6 +844,20 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
       }
     }
 
+    private void deliver(RunnerMessages.Validated validated) {
+      lock.lock();
+      try {
+        CompletableFuture<RunnerMessages.Validated> future = pendingValidation;
+        if (future != null && validated.jobId().equals(expectedValidation)) {
+          future.complete(validated);
+        } else {
+          OfeEvent.RUNNER_RESULT_IGNORED.line().with("resultJobId", validated.jobId()).log();
+        }
+      } finally {
+        lock.unlock();
+      }
+    }
+
     private void fail(IOException cause) {
       close();
       hello.completeExceptionally(cause);
@@ -703,6 +866,10 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
         CompletableFuture<RunnerMessages.Result> future = pending;
         if (future != null) {
           future.completeExceptionally(cause);
+        }
+        CompletableFuture<RunnerMessages.Validated> validation = pendingValidation;
+        if (validation != null) {
+          validation.completeExceptionally(cause);
         }
       } finally {
         lock.unlock();
@@ -721,6 +888,10 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
         CompletableFuture<RunnerMessages.Result> future = pending;
         if (future != null) {
           future.completeExceptionally(new IOException("closed"));
+        }
+        CompletableFuture<RunnerMessages.Validated> validation = pendingValidation;
+        if (validation != null) {
+          validation.completeExceptionally(new IOException("closed"));
         }
       } finally {
         lock.unlock();

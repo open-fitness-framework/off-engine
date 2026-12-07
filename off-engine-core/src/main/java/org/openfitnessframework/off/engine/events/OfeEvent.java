@@ -57,6 +57,11 @@ public enum OfeEvent {
   EVIDENCE_EXTERNAL("evidence.external", Level.INFO),
   /** {@code checks.runner=local}: check code runs in the service process. */
   CHECKS_LOCAL("checks.local", Level.WARN),
+  /**
+   * Plug-in JARs are loaded into the process that holds the signing key ({@code assess}, {@code
+   * serve} with {@code checks.runner=local}): each JAR with its SHA-256 (PROJ-19 AC-18).
+   */
+  CHECKS_PLUGINS_IN_PROCESS("checks.plugins_in_process", Level.WARN, "jars"),
   /** {@code checks.runner=remote}: checks run in the check runner. */
   CHECKS_REMOTE("checks.remote", Level.INFO, "socket", "runnerWaitSeconds"),
   /** The check registry is loaded. */
@@ -161,6 +166,11 @@ public enum OfeEvent {
   EVIDENCE_LIMIT_EXCEEDED("evidence.limit_exceeded", Level.WARN, "record", "violations"),
   /** A plug-in's record failed the definition checks. */
   REPORT_PLUGIN_REJECTED("report.plugin_rejected", Level.WARN, "record", "check", "violations"),
+  /**
+   * A plug-in's {@code DefinitionPlugin} threw; its record is replaced ({@code
+   * DEFINITION_PLUGIN_FAILED}). Only the exception's class names, never its message.
+   */
+  REPORT_PLUGIN_FAILED("report.plugin_failed", Level.WARN, "record", "check", "exception"),
   /** Evidence files were stored. */
   EVIDENCE_STORED("evidence.stored", Level.INFO, "files", "reused"),
   /** An evidence file could not be stored. */
@@ -211,6 +221,10 @@ public enum OfeEvent {
   RUNNER_JOB_SENT("runner.job_sent", Level.INFO, "statements"),
   /** The runner's result arrived. */
   RUNNER_JOB_RESULT("runner.job_result", Level.INFO, "runTimesIgnored"),
+  /** Records were sent to the runner for its {@code DefinitionPlugin}s ({@code validate}, v3). */
+  RUNNER_VALIDATE_SENT("runner.validate_sent", Level.INFO, "records"),
+  /** The runner's {@code validated} answer arrived and was accepted. */
+  RUNNER_VALIDATED("runner.validated", Level.INFO, "records", "rejected"),
   /** The runner failed a job ({@code RUNNER_FAILED}). */
   RUNNER_FAILED("runner.failed", Level.WARN, "reason"),
   /** A message broke the runner protocol. */
@@ -231,6 +245,9 @@ public enum OfeEvent {
   RUNNER_JOB_STARTED("runner.job_started", Level.INFO, "statements"),
   /** The runner finished a job and sent its result. */
   RUNNER_JOB_FINISHED("runner.job_finished", Level.INFO, "durationMs"),
+  /** The runner judged the records of a {@code validate} and sent {@code validated}. */
+  RUNNER_VALIDATE_FINISHED(
+      "runner.validate_finished", Level.INFO, "records", "rejected", "durationMs"),
   /** The runner dropped a job (the OFE went away or cancelled it). */
   RUNNER_JOB_DROPPED("runner.job_dropped", Level.INFO, "reason"),
   /** The runner failed to run a job. */

@@ -32,6 +32,7 @@ import org.openfitnessframework.off.engine.publish.Publisher;
 import org.openfitnessframework.off.engine.publish.ReportParts;
 import org.openfitnessframework.off.engine.publish.RetryPolicy;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
+import org.openfitnessframework.off.engine.registry.PluginLoading;
 import org.openfitnessframework.off.engine.report.CheckConfiguration;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
@@ -305,7 +306,8 @@ final class PublishCommand implements Callable<Integer> {
   /** PROJ-18 AC-10, AC-11: publishes the OFE's own artifact set. */
   private int publishArtifacts(PublishSettings settings, EffectiveConfig config)
       throws InterruptedException {
-    CheckRegistry registry = CliSupport.checkRegistry(config);
+    // runs no checks: plug-in JARs are read as data only (PROJ-19 AC-5)
+    CheckRegistry registry = CliSupport.checkRegistry(config, PluginLoading.MANIFEST_ONLY);
     CheckConfiguration configuration =
         CliSupport.orFail(CheckConfiguration.from(config, registry)).orElse(null);
     ArtifactSet set = CliSupport.artifactSet(configuration);

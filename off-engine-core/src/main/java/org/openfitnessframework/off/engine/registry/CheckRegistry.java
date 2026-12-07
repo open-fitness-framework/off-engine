@@ -44,15 +44,16 @@ import org.openfitnessframework.off.engine.config.ConfigKey;
 import org.openfitnessframework.off.engine.config.ConfigLoader;
 import org.openfitnessframework.off.engine.config.EffectiveConfig;
 import org.openfitnessframework.off.engine.config.Setting;
-import org.openfitnessframework.off.engine.registry.internal.PluginJars;
+import org.openfitnessframework.off.engine.registry.internal.ManifestCheck;
+import org.openfitnessframework.off.engine.registry.internal.PluginDirectory;
 import org.openfitnessframework.off.engine.runner.ExternalCheck;
 import org.openfitnessframework.off.engine.runner.ExternalChecks;
 import org.openfitnessframework.off.engine.runner.LaunchSettings;
 import org.openfitnessframework.off.engine.spi.Check;
 
 /**
- * The checks the engine can run: every built-in check, every check found in the JARs of the
- * configured plug-in directory through {@link ServiceLoader}, and every external check of the
+ * The checks the engine can run: every built-in check, every check declared by the plug-in manifest
+ * of a JAR in the configured plug-in directory (PROJ-19), and every external check of the
  * configured external-checks directory (PROJ-11); no other source of code is used. Checks whose id
  * is listed in {@code checksDisable} are not registered; a listed id that matches no check is
  * refused ({@link OfeCode#UNKNOWN_CHECK_IN_CONFIGURATION}).
@@ -66,6 +67,13 @@ import org.openfitnessframework.off.engine.spi.Check;
  * a check listed twice ({@link OfeCode#DUPLICATE_CHECK}); a plug-in JAR that cannot be loaded or a
  * missing plug-in directory ({@link OfeCode#PLUGIN_LOAD_FAILED}). The engine never starts with a
  * partial set.
+ *
+ * <p>Plug-in JARs join from their manifests ({@link PluginManifestFormat}) in both {@link
+ * PluginLoading} modes: a JAR without a valid manifest is refused ({@link
+ * OfeCode#PLUGIN_MANIFEST_INVALID}), the definition documents are read from the manifest paths and
+ * never through {@code openDefinition}. With {@link PluginLoading#MANIFEST_ONLY} no plug-in class
+ * is loaded; with {@link PluginLoading#LOAD_CLASSES} the classes must match the manifest ({@link
+ * OfeCode#PLUGIN_MANIFEST_MISMATCH}).
  *
  * <p>A statement is matched only by an exact {@code ArtifactRef} (id and digest). The registry is
  * immutable and thread-safe; it reads no clock and uses no network.
@@ -82,11 +90,16 @@ public final class CheckRegistry {
   private final SupportedDefinitions generic;
   private final SupportedDefinitions withPlugins;
   private final Digest digest;
+  private final List<PluginJar> pluginJars;
+  private final Set<ArtifactRef> remotePlugins;
+  private final Map<String, Digest> jarDigests;
 
   private CheckRegistry(
       List<RegisteredCheck> checks,
       SupportedDefinitions generic,
-      SupportedDefinitions withPlugins) {
+      SupportedDefinitions withPlugins,
+      List<PluginJar> pluginJars,
+      Set<ArtifactRef> remotePlugins) {
     this.checks = List.copyOf(checks);
     Map<ArtifactRef, RegisteredCheck> index = new HashMap<>();
     for (RegisteredCheck check : checks) {
@@ -95,7 +108,16 @@ public final class CheckRegistry {
     this.byRef = Map.copyOf(index);
     this.generic = generic;
     this.withPlugins = withPlugins;
-    this.digest = digestOf(checks);
+    this.pluginJars = List.copyOf(pluginJars);
+    this.remotePlugins = Set.copyOf(remotePlugins);
+    Map<String, Digest> jars = new HashMap<>();
+    for (RegisteredCheck check : checks) {
+      if (check.check() instanceof ManifestCheck plugin) {
+        jars.put(check.id(), plugin.jarSha256());
+      }
+    }
+    this.jarDigests = Map.copyOf(jars);
+    this.digest = digestOf(checks, jarDigests);
   }
 
   /**
@@ -151,11 +173,23 @@ public final class CheckRegistry {
    * @return the registry, or every problem
    */
   public static Checked<CheckRegistry> fromConfig(EffectiveConfig config) {
+    return fromConfig(config, PluginLoading.LOAD_CLASSES);
+  }
+
+  /**
+   * Loads the registry from the configuration as {@link #fromConfig(EffectiveConfig)}, with plug-in
+   * JARs joining as {@code loading} says (PROJ-19).
+   *
+   * @param config the merged configuration
+   * @param loading whether plug-in classes are loaded
+   * @return the registry, or every problem
+   */
+  public static Checked<CheckRegistry> fromConfig(EffectiveConfig config, PluginLoading loading) {
     Checked<List<Check>> builtIn = builtInChecks();
     if (!builtIn.isOk()) {
       return Checked.failed(builtIn.problems());
     }
-    return fromConfig(builtIn.value(), config);
+    return fromConfig(builtIn.value(), config, loading);
   }
 
   /**
@@ -167,6 +201,20 @@ public final class CheckRegistry {
    * @return the registry, or every problem
    */
   public static Checked<CheckRegistry> fromConfig(List<Check> builtIn, EffectiveConfig config) {
+    return fromConfig(builtIn, config, PluginLoading.LOAD_CLASSES);
+  }
+
+  /**
+   * Loads the registry from the configuration with the given built-in checks, with plug-in JARs
+   * joining as {@code loading} says: see {@link #fromConfig(EffectiveConfig)}.
+   *
+   * @param builtIn the built-in checks
+   * @param config the merged configuration
+   * @param loading whether plug-in classes are loaded
+   * @return the registry, or every problem
+   */
+  public static Checked<CheckRegistry> fromConfig(
+      List<Check> builtIn, EffectiveConfig config, PluginLoading loading) {
     List<Problem> problems = new ArrayList<>();
     Setting plugins = config.get(ConfigKey.PLUGIN_DIRECTORY);
     Setting externalSetting = config.get(ConfigKey.EXTERNAL_CHECKS_DIRECTORY);
@@ -191,7 +239,12 @@ public final class CheckRegistry {
           ConfigLoader.split(disable.value(), ConfigKey.CHECKS_DISABLE.listSeparator()));
     }
     Checked<CheckRegistry> registry =
-        load(builtIn, plugins == null ? null : Path.of(plugins.value()), external, disabled);
+        load(
+            builtIn,
+            plugins == null ? null : Path.of(plugins.value()),
+            external,
+            disabled,
+            loading);
     if (!problems.isEmpty()) {
       problems.addAll(registry.problems());
       return Checked.failed(problems);
@@ -215,17 +268,41 @@ public final class CheckRegistry {
       @Nullable Path pluginDirectory,
       List<ExternalCheck> external,
       Set<String> disabled) {
+    return load(builtIn, pluginDirectory, external, disabled, PluginLoading.LOAD_CLASSES);
+  }
+
+  /**
+   * Loads the registry with the given built-in checks, the checks of the plug-in directory (joining
+   * as {@code loading} says, PROJ-19) and the external checks, without the disabled ones.
+   *
+   * @param builtIn the built-in checks
+   * @param pluginDirectory the configured plug-in directory, or {@code null} for none
+   * @param external the external checks read from the external-checks directory
+   * @param disabled the ids of checks that are not registered ({@code checksDisable})
+   * @param loading whether plug-in classes are loaded
+   * @return the registry, or every problem
+   */
+  public static Checked<CheckRegistry> load(
+      List<Check> builtIn,
+      @Nullable Path pluginDirectory,
+      List<ExternalCheck> external,
+      Set<String> disabled,
+      PluginLoading loading) {
     Map<Check, CheckSource> candidates = new LinkedHashMap<>();
     List<Problem> problems = new ArrayList<>();
+    List<PluginJar> jars = List.of();
     builtIn.forEach(check -> candidates.put(check, CheckSource.BUILT_IN));
     if (pluginDirectory != null) {
-      PluginJars.Result plugins =
-          PluginJars.load(pluginDirectory, CheckRegistry.class.getClassLoader());
+      PluginDirectory.Result plugins =
+          PluginDirectory.load(
+              pluginDirectory,
+              Objects.requireNonNull(loading, "loading"),
+              CheckRegistry.class.getClassLoader());
       problems.addAll(plugins.problems());
+      jars = plugins.jars();
       plugins
           .checks()
-          .forEach(
-              loaded -> candidates.put(loaded.check(), CheckSource.plugin(loaded.jarFileName())));
+          .forEach(check -> candidates.put(check, CheckSource.plugin(check.jarFileName())));
     }
     external.forEach(
         check -> candidates.put(check, CheckSource.external(check.directory().toString())));
@@ -251,7 +328,7 @@ public final class CheckRegistry {
         }
       }
     }
-    return build(candidates, problems);
+    return build(candidates, problems, jars);
   }
 
   private static @Nullable String safeId(Check check) {
@@ -264,8 +341,9 @@ public final class CheckRegistry {
   }
 
   private static Checked<CheckRegistry> build(
-      Map<Check, CheckSource> candidates, List<Problem> problems) {
+      Map<Check, CheckSource> candidates, List<Problem> problems, List<PluginJar> jars) {
     List<RegisteredCheck> registered = new ArrayList<>();
+    Set<ArtifactRef> remotePlugins = new HashSet<>();
     List<DefinitionEntry> genericEntries = new ArrayList<>();
     List<DefinitionEntry> pluginEntries = new ArrayList<>();
     Map<ArtifactRef, RegisteredCheck> byRef = new HashMap<>();
@@ -275,7 +353,11 @@ public final class CheckRegistry {
       if (candidate == null) {
         return;
       }
-      registerOne(candidate, registered, genericEntries, pluginEntries, byRef, byId, problems);
+      if (registerOne(candidate, registered, genericEntries, pluginEntries, byRef, byId, problems)
+          && check instanceof ManifestCheck plugin
+          && !plugin.isLoaded()) {
+        candidate.definitions().stream().filter(plugin::declaresPlugin).forEach(remotePlugins::add);
+      }
     });
     if (!problems.isEmpty()) {
       return Checked.failed(problems);
@@ -287,10 +369,13 @@ public final class CheckRegistry {
         new CheckRegistry(
             registered,
             SupportedDefinitions.build(genericEntries).value(),
-            SupportedDefinitions.build(pluginEntries).value()));
+            SupportedDefinitions.build(pluginEntries).value(),
+            jars,
+            remotePlugins));
   }
 
-  private static void registerOne(
+  /** Registers one check; returns whether it was registered. */
+  private static boolean registerOne(
       RegisteredCheck candidate,
       List<RegisteredCheck> registered,
       List<DefinitionEntry> genericEntries,
@@ -345,6 +430,7 @@ public final class CheckRegistry {
       if (ok) {
         registered.add(candidate);
       }
+      return ok;
     }
   }
 
@@ -371,7 +457,9 @@ public final class CheckRegistry {
     String where =
         source.isExternal()
             ? "external check (" + source + ")"
-            : "check " + check.getClass().getName() + " (" + source + ")";
+            : check instanceof ManifestCheck
+                ? "manifest check (" + source + ")"
+                : "check " + check.getClass().getName() + " (" + source + ")";
     String id;
     String version;
     Set<ArtifactRef> definitions;
@@ -542,7 +630,7 @@ public final class CheckRegistry {
     return ref.id() + " (" + ref.digest().algorithm() + " " + ref.digest().value() + ")";
   }
 
-  private static Digest digestOf(List<RegisteredCheck> checks) {
+  private static Digest digestOf(List<RegisteredCheck> checks, Map<String, Digest> jarDigests) {
     List<JsonValue> entries = new ArrayList<>();
     checks.stream()
         .sorted(Comparator.comparing(RegisteredCheck::id))
@@ -553,6 +641,10 @@ public final class CheckRegistry {
           members.put("id", new JsonString(check.id()));
           members.put("version", new JsonString(check.version()));
           members.put("definitions", new JsonArray(refs));
+          Digest jar = jarDigests.get(check.id());
+          if (jar != null) {
+            members.put("jarSha256", new JsonString(jar.value()));
+          }
           entries.add(new JsonObject(members));
         });
     JsonObject root = new JsonObject(Map.of("checks", new JsonArray(entries)));
@@ -610,13 +702,55 @@ public final class CheckRegistry {
 
   /**
    * The registry digest: SHA-256 over the canonical JSON (JCS) of every check's id, version and
-   * definition refs, sorted. It is identical across restarts and platforms for the same checks and
-   * changes when a check, a version or a definition ref changes; the source of a check is not part
-   * of it.
+   * definition refs, sorted, and for a plug-in check the SHA-256 of its JAR file ({@code
+   * jarSha256}, PROJ-19 AC-9). It is identical across restarts and platforms for the same checks
+   * and JAR files and changes when a check, a version, a definition ref or the bytes of a plug-in
+   * JAR change; otherwise the source of a check is not part of it.
    *
    * @return the digest
    */
   public Digest digest() {
     return digest;
+  }
+
+  /**
+   * The JARs of the plug-in directory with their SHA-256, ordered by file name (PROJ-19).
+   *
+   * @return the JARs, empty without plug-in directory
+   */
+  public List<PluginJar> pluginJars() {
+    return pluginJars;
+  }
+
+  /**
+   * The SHA-256 of the JAR a registered plug-in check comes from (PROJ-19 AC-16).
+   *
+   * @param check a registered check
+   * @return the digest, or empty for a built-in or external check
+   */
+  public Optional<Digest> jarDigest(RegisteredCheck check) {
+    return Optional.ofNullable(jarDigests.get(check.id()));
+  }
+
+  /**
+   * The definitions whose plug-in check declares a {@code DefinitionPlugin} that is not loaded in
+   * this process ({@link PluginLoading#MANIFEST_ONLY}, PROJ-19 AC-10): records of these definitions
+   * are judged by the check runner ({@code validate}). Empty when plug-in classes are loaded.
+   *
+   * @return the definitions
+   */
+  public Set<ArtifactRef> remoteDefinitionPlugins() {
+    return remotePlugins;
+  }
+
+  /**
+   * Whether a registered check comes from a plug-in JAR whose classes are loaded in this process
+   * (PROJ-19 AC-18).
+   *
+   * @return {@code true} if plug-in code runs in this process
+   */
+  public boolean runsPluginCode() {
+    return checks.stream()
+        .anyMatch(c -> c.check() instanceof ManifestCheck plugin && plugin.isLoaded());
   }
 }

@@ -12,18 +12,27 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.Validation;
+import org.openfitnessframework.off.core.ViolationCode;
+import org.openfitnessframework.off.core.definition.ReportContext;
 import org.openfitnessframework.off.core.json.JsonArray;
 import org.openfitnessframework.off.core.json.JsonNumber;
 import org.openfitnessframework.off.core.json.JsonObject;
 import org.openfitnessframework.off.core.json.JsonString;
 import org.openfitnessframework.off.core.json.JsonValue;
 import org.openfitnessframework.off.core.model.ArtifactRef;
+import org.openfitnessframework.off.core.model.AssertionRecord;
+import org.openfitnessframework.off.core.model.Assessment;
+import org.openfitnessframework.off.core.model.AssetBinding;
+import org.openfitnessframework.off.core.model.EvidenceItem;
+import org.openfitnessframework.off.engine.OfeCode;
 import org.openfitnessframework.off.engine.events.LogContext;
 import org.openfitnessframework.off.engine.runner.RunnerHello;
 import org.openfitnessframework.off.engine.runner.RunnerProtocol;
 import org.openfitnessframework.off.engine.runner.internal.MessageChannel.ProtocolException;
 
-/** Writes and strictly reads the four messages of the runner protocol (PROJ-14 AC-4). */
+/**
+ * Writes and strictly reads the six messages of the runner protocol (PROJ-14 AC-4, PROJ-19 AC-10).
+ */
 public final class RunnerMessages {
 
   /** A job id: a UUID in its canonical form. */
@@ -39,6 +48,15 @@ public final class RunnerMessages {
   private static final Set<String> STATEMENT =
       Set.of("id", "definition", "parameters", "configuration", "outputDir");
   private static final Set<String> RESULT = Set.of("protocol", "type", "jobId", "statements");
+  private static final Set<String> VALIDATE =
+      Set.of("protocol", "type", "jobId", "subject", "assessment", "evidence", "records");
+  private static final Set<String> VALIDATED = Set.of("protocol", "type", "jobId", "records");
+  private static final Set<String> ACCEPTED = Set.of("id", "verdict");
+  private static final Set<String> REJECTED = Set.of("id", "verdict", "violations");
+
+  /** The codes a {@code validated} answer may name: off-core's and DEFINITION_PLUGIN_FAILED. */
+  private static final Set<String> VIOLATION_CODES = violationCodes();
+
   private static final Set<String> STATUSES =
       Set.of(RunnerProtocol.CRASHED, RunnerProtocol.TIMED_OUT, RunnerProtocol.NO_RESULT);
 
@@ -115,6 +133,49 @@ public final class RunnerMessages {
     /** Copies the list. */
     public Result {
       statements = List.copyOf(statements);
+    }
+  }
+
+  /**
+   * A {@code validate} message (v3): the records to judge and the report context.
+   *
+   * @param jobId the job id
+   * @param context the report's subject, assessment and evidence items
+   * @param records the records, in report order
+   */
+  public record Validate(String jobId, ReportContext context, List<AssertionRecord> records) {
+
+    /** Copies the list. */
+    public Validate {
+      records = List.copyOf(records);
+    }
+  }
+
+  /**
+   * One record of a {@code validated} answer.
+   *
+   * @param id the record id
+   * @param violations the violation codes; empty when the record is accepted
+   */
+  public record Verdict(String id, List<String> violations) {
+
+    /** Copies the list. */
+    public Verdict {
+      violations = List.copyOf(violations);
+    }
+  }
+
+  /**
+   * A {@code validated} message (v3).
+   *
+   * @param jobId the job id
+   * @param records one verdict per record
+   */
+  public record Validated(String jobId, List<Verdict> records) {
+
+    /** Copies the list. */
+    public Validated {
+      records = List.copyOf(records);
     }
   }
 
@@ -204,6 +265,52 @@ public final class RunnerMessages {
     return new JsonObject(m);
   }
 
+  /**
+   * A {@code validate}.
+   *
+   * @param validate the records and the context
+   * @return the message
+   */
+  public static JsonObject validate(Validate validate) {
+    Map<String, JsonValue> m = header(RunnerProtocol.VALIDATE, RunnerProtocol.ID);
+    m.put("jobId", new JsonString(validate.jobId()));
+    m.put("subject", validate.context().subject().toJson());
+    m.put("assessment", validate.context().assessment().toJson());
+    m.put(
+        "evidence",
+        new JsonArray(
+            validate.context().evidence().stream().map(e -> (JsonValue) e.toJson()).toList()));
+    m.put(
+        "records",
+        new JsonArray(validate.records().stream().map(r -> (JsonValue) r.toJson()).toList()));
+    return new JsonObject(m);
+  }
+
+  /**
+   * A {@code validated}.
+   *
+   * @param validated the verdicts
+   * @return the message
+   */
+  public static JsonObject validated(Validated validated) {
+    Map<String, JsonValue> m = header(RunnerProtocol.VALIDATED, RunnerProtocol.ID);
+    m.put("jobId", new JsonString(validated.jobId()));
+    List<JsonValue> records = new ArrayList<>();
+    for (Verdict verdict : validated.records()) {
+      Map<String, JsonValue> r = new LinkedHashMap<>();
+      r.put("id", new JsonString(verdict.id()));
+      if (verdict.violations().isEmpty()) {
+        r.put("verdict", new JsonString(RunnerProtocol.ACCEPTED));
+      } else {
+        r.put("verdict", new JsonString(RunnerProtocol.REJECTED));
+        r.put("violations", strings(verdict.violations()));
+      }
+      records.add(new JsonObject(r));
+    }
+    m.put("records", new JsonArray(records));
+    return new JsonObject(m);
+  }
+
   private static Map<String, JsonValue> header(String type, String protocol) {
     Map<String, JsonValue> m = new LinkedHashMap<>();
     m.put("protocol", new JsonString(protocol));
@@ -232,7 +339,12 @@ public final class RunnerMessages {
       throw new ProtocolException("another protocol");
     }
     return switch (type) {
-      case RunnerProtocol.HELLO, RunnerProtocol.RUN, RunnerProtocol.RESULT, RunnerProtocol.PING ->
+      case RunnerProtocol.HELLO,
+          RunnerProtocol.RUN,
+          RunnerProtocol.RESULT,
+          RunnerProtocol.PING,
+          RunnerProtocol.VALIDATE,
+          RunnerProtocol.VALIDATED ->
           type;
       default -> throw new ProtocolException("unknown message type");
     };
@@ -353,6 +465,111 @@ public final class RunnerMessages {
       }
     }
     return new Result(jobId, entries);
+  }
+
+  /**
+   * Reads a {@code validate} (v3) strictly: the subject, the assessment, the evidence items and the
+   * records must each be valid off-core objects.
+   *
+   * @param message the message
+   * @return the records and the context
+   * @throws ProtocolException if it is not a well-formed validate
+   */
+  public static Validate readValidate(JsonObject message) throws ProtocolException {
+    expect(message, RunnerProtocol.VALIDATE, VALIDATE);
+    String jobId = jobId(message);
+    Validation<AssetBinding> subject =
+        AssetBinding.read(Objects.requireNonNull(message.members().get("subject")));
+    Validation<Assessment> assessment =
+        Assessment.read(Objects.requireNonNull(message.members().get("assessment")));
+    if (!subject.isValid() || !assessment.isValid()) {
+      throw new ProtocolException("subject or assessment is invalid");
+    }
+    List<EvidenceItem> evidence = new ArrayList<>();
+    for (JsonValue v : array(message, "evidence")) {
+      Validation<EvidenceItem> item = EvidenceItem.read(v);
+      if (!item.isValid()) {
+        throw new ProtocolException("an evidence item is invalid");
+      }
+      evidence.add(item.value());
+    }
+    List<AssertionRecord> records = new ArrayList<>();
+    Set<String> ids = new java.util.HashSet<>();
+    for (JsonValue v : array(message, "records")) {
+      Validation<AssertionRecord> record = AssertionRecord.read(v);
+      if (!record.isValid()) {
+        throw new ProtocolException("a record is invalid");
+      }
+      if (!ids.add(record.value().id())) {
+        throw new ProtocolException("a record is listed twice");
+      }
+      records.add(record.value());
+    }
+    if (records.isEmpty()) {
+      throw new ProtocolException("validate without records");
+    }
+    return new Validate(
+        jobId, new ReportContext(subject.value(), assessment.value(), evidence), records);
+  }
+
+  /**
+   * Reads a {@code validated} (v3) strictly: every record has exactly {@code id} and {@code
+   * verdict} {@value RunnerProtocol#ACCEPTED}, or {@code id}, {@code verdict} {@value
+   * RunnerProtocol#REJECTED} and a non-empty list of distinct known violation codes; no record is
+   * listed twice. Whether the records are those the OFE sent is checked by the caller.
+   *
+   * @param message the message
+   * @return the verdicts
+   * @throws ProtocolException if it is not a well-formed validated
+   */
+  public static Validated readValidated(JsonObject message) throws ProtocolException {
+    expect(message, RunnerProtocol.VALIDATED, VALIDATED);
+    String jobId = jobId(message);
+    List<Verdict> verdicts = new ArrayList<>();
+    Set<String> ids = new java.util.HashSet<>();
+    for (JsonValue v : array(message, "records")) {
+      if (!(v instanceof JsonObject record)) {
+        throw new ProtocolException("a validated record is not an object");
+      }
+      String id = string(record, "id");
+      if (!ids.add(id)) {
+        throw new ProtocolException("a validated record is listed twice");
+      }
+      String verdict = string(record, "verdict");
+      if (verdict.equals(RunnerProtocol.ACCEPTED)) {
+        members(record, ACCEPTED, ACCEPTED);
+        verdicts.add(new Verdict(id, List.of()));
+      } else if (verdict.equals(RunnerProtocol.REJECTED)) {
+        members(record, REJECTED, REJECTED);
+        List<String> codes = new ArrayList<>();
+        for (JsonValue c : array(record, "violations")) {
+          String code = asString(c);
+          if (!VIOLATION_CODES.contains(code)) {
+            throw new ProtocolException("an unknown violation code");
+          }
+          if (codes.contains(code)) {
+            throw new ProtocolException("a violation code is listed twice");
+          }
+          codes.add(code);
+        }
+        if (codes.isEmpty()) {
+          throw new ProtocolException("a rejected record without violations");
+        }
+        verdicts.add(new Verdict(id, codes));
+      } else {
+        throw new ProtocolException("an unknown verdict");
+      }
+    }
+    return new Validated(jobId, verdicts);
+  }
+
+  private static Set<String> violationCodes() {
+    Set<String> codes = new java.util.HashSet<>();
+    for (ViolationCode code : ViolationCode.values()) {
+      codes.add(code.name());
+    }
+    codes.add(OfeCode.DEFINITION_PLUGIN_FAILED.name());
+    return Set.copyOf(codes);
   }
 
   /** The run time of an entry, or {@code null} if it is missing or not plausible (EC-5). */

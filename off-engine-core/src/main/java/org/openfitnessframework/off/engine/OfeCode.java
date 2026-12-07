@@ -75,6 +75,19 @@ public enum OfeCode {
    */
   PLUGIN_LOAD_FAILED,
   /**
+   * A plug-in JAR has no {@code META-INF/ofe/plugin-manifest.json}, its manifest is larger than 1
+   * MiB or does not validate against the plug-in manifest format v1, or the file is not a readable
+   * JAR (PROJ-19); the engine and the runner refuse to start.
+   */
+  PLUGIN_MANIFEST_INVALID,
+  /**
+   * Where plug-in classes are loaded (the runner, {@code assess}, {@code serve} with {@code
+   * checks.runner=local}, {@code checks list --verify}), a check of the JAR differs from its
+   * manifest entry (id, version, definitions, {@code definitionPlugin}), or a check has no entry or
+   * an entry no check (PROJ-19); startup fails.
+   */
+  PLUGIN_MANIFEST_MISMATCH,
+  /**
    * The check configuration file names a check id that is not registered, or {@code checksDisable}
    * lists an id that matches no check (PROJ-11); the engine refuses to start.
    */
@@ -189,6 +202,11 @@ public enum OfeCode {
    * check's output is kept.
    */
   CHECK_OUTPUT_INVALID,
+  /**
+   * Violation code inside a {@link #CHECK_OUTPUT_INVALID} limitation: the {@code DefinitionPlugin}
+   * of a plug-in threw while it judged the record; only that record is replaced (PROJ-19).
+   */
+  DEFINITION_PLUGIN_FAILED,
   /**
    * Limitation code: no check is registered for the statement's definition; the record is {@code
    * earl:untested} or {@code executionStatus: notExecuted}.

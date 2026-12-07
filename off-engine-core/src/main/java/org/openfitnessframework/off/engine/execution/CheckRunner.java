@@ -2,6 +2,9 @@ package org.openfitnessframework.off.engine.execution;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import org.openfitnessframework.off.core.definition.ReportContext;
+import org.openfitnessframework.off.core.model.AssertionRecord;
 import org.openfitnessframework.off.engine.runner.LaunchOutcome;
 import org.openfitnessframework.off.engine.runner.TimedOutcome;
 
@@ -38,4 +41,66 @@ public interface CheckRunner {
    *     issued
    */
   List<TimedOutcome> run(CheckSnapshot snapshot, List<CheckTask> tasks, Path workDirectory);
+
+  /**
+   * Opens one job (PROJ-19): its checks run once with {@link Job#run}, then records may be judged
+   * by {@code DefinitionPlugin}s that are not loaded in this process ({@link Job#validate}); no
+   * other job uses the runner in between. The default runs the checks with {@link #run} and has no
+   * remote {@code DefinitionPlugin}s.
+   *
+   * @return the job; close it when the report is built
+   */
+  default Job job() {
+    CheckRunner runner = this;
+    return new Job() {
+      @Override
+      public List<TimedOutcome> run(
+          CheckSnapshot snapshot, List<CheckTask> tasks, Path workDirectory) {
+        return runner.run(snapshot, tasks, workDirectory);
+      }
+
+      @Override
+      public Map<String, List<String>> validate(
+          List<AssertionRecord> records, ReportContext context) {
+        throw new IllegalStateException(
+            "the DefinitionPlugins of these records are not loaded and there is no check runner");
+      }
+
+      @Override
+      public void close() {
+        // nothing is held
+      }
+    };
+  }
+
+  /** One job of a {@link CheckRunner}, from running its checks to the end of its report. */
+  interface Job extends AutoCloseable {
+
+    /**
+     * Runs the checks of the tasks, as {@link CheckRunner#run}.
+     *
+     * @param snapshot the snapshot the checks read
+     * @param tasks the statements with a registered check, never empty
+     * @param workDirectory the call's work directory
+     * @return one raw outcome per task, in task order
+     */
+    List<TimedOutcome> run(CheckSnapshot snapshot, List<CheckTask> tasks, Path workDirectory);
+
+    /**
+     * Judges records with the {@code DefinitionPlugin}s of their plug-in checks where those run
+     * (PROJ-19 AC-10): the check runner's {@code validate}.
+     *
+     * @param records the records, never empty, ids unique
+     * @param context the report's subject, assessment and evidence items
+     * @return for every record id, the violation codes (empty when accepted)
+     * @throws org.openfitnessframework.off.engine.AssessmentFailedException with {@code
+     *     RUNNER_FAILED} if the runner fails, answers too late or answers wrongly; then no report
+     *     may be issued
+     */
+    Map<String, List<String>> validate(List<AssertionRecord> records, ReportContext context);
+
+    /** Releases the runner for the next job. */
+    @Override
+    void close();
+  }
 }

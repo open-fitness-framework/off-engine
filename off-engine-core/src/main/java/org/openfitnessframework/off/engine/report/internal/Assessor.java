@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.OffException;
@@ -24,7 +25,6 @@ import org.openfitnessframework.off.core.Violation;
 import org.openfitnessframework.off.core.ViolationCode;
 import org.openfitnessframework.off.core.canon.Digests;
 import org.openfitnessframework.off.core.canon.Jcs;
-import org.openfitnessframework.off.core.definition.RecordCheck;
 import org.openfitnessframework.off.core.definition.ReportContext;
 import org.openfitnessframework.off.core.definition.SupportedDefinition;
 import org.openfitnessframework.off.core.definition.SupportedDefinitions;
@@ -67,7 +67,10 @@ import org.openfitnessframework.off.engine.evidence.internal.EvidenceAssembly;
 import org.openfitnessframework.off.engine.evidence.internal.UsedFile;
 import org.openfitnessframework.off.engine.execution.CheckExecutor;
 import org.openfitnessframework.off.engine.execution.CheckRunner;
+import org.openfitnessframework.off.engine.execution.CheckSnapshot;
 import org.openfitnessframework.off.engine.execution.CheckStatement;
+import org.openfitnessframework.off.engine.execution.CheckTask;
+import org.openfitnessframework.off.engine.execution.DefinitionPluginPass;
 import org.openfitnessframework.off.engine.execution.LocalChecks;
 import org.openfitnessframework.off.engine.execution.StatementResult;
 import org.openfitnessframework.off.engine.execution.internal.GenericChecks;
@@ -82,6 +85,7 @@ import org.openfitnessframework.off.engine.report.CheckConfiguration;
 import org.openfitnessframework.off.engine.report.MethodDocument;
 import org.openfitnessframework.off.engine.report.ReportSigning;
 import org.openfitnessframework.off.engine.runner.JobVolume;
+import org.openfitnessframework.off.engine.runner.TimedOutcome;
 
 /**
  * Turns an order into a signed report (PROJ-7). Every step that can reject the order runs before
@@ -255,7 +259,39 @@ public final class Assessor {
 
   private EngineValidation<AssessmentResult> run(
       Order order, Plan plan, SnapshotStage.Bound bound, String reportId, Path work) {
-    CheckExecutor executor = new CheckExecutor(setup.registry(), setup.execution(), runner);
+    CheckRunner.Job job = runner.job();
+    try {
+      return run(job, order, plan, bound, reportId, work);
+    } finally {
+      job.close();
+    }
+  }
+
+  /** A {@link CheckRunner} whose {@code run} is the job's (PROJ-19: one job, one runner lock). */
+  private CheckRunner inJob(CheckRunner.Job job) {
+    CheckRunner outer = runner;
+    return new CheckRunner() {
+      @Override
+      public Path outputDirectory(Path workDirectory, int index, CheckStatement statement) {
+        return outer.outputDirectory(workDirectory, index, statement);
+      }
+
+      @Override
+      public List<TimedOutcome> run(
+          CheckSnapshot snapshot, List<CheckTask> tasks, Path workDirectory) {
+        return job.run(snapshot, tasks, workDirectory);
+      }
+    };
+  }
+
+  private EngineValidation<AssessmentResult> run(
+      CheckRunner.Job job,
+      Order order,
+      Plan plan,
+      SnapshotStage.Bound bound,
+      String reportId,
+      Path work) {
+    CheckExecutor executor = new CheckExecutor(setup.registry(), setup.execution(), inJob(job));
     Instant startedAt = setup.clock().instant();
     Validation<List<StatementResult>> results =
         executor.execute(bound.snapshot(), plan.statements(), work);
@@ -288,32 +324,23 @@ public final class Assessor {
     FitnessReport body =
         body(bound.binding(), signedAt, assessment, records, evidence, order.corrects());
 
-    // definition plug-in pass on the final report context (AC-22)
-    ReportContext context = ReportContext.of(body);
+    // definition plug-in pass on the final report context (AC-22); plug-ins that are not loaded
+    // here run in the check runner (PROJ-19 AC-10)
     Set<String> replaced = new HashSet<>();
-    SupportedDefinitions withPlugins = setup.registry().definitionsWithPlugins();
-    for (int i = 0; i < records.size(); i++) {
+    Map<Integer, List<String>> rejected = pluginPass(job, records, body);
+    job.close(); // the runner is free for the next job; nothing else is sent for this one
+    for (Map.Entry<Integer, List<String>> entry : rejected.entrySet()) {
+      int i = entry.getKey();
       AssertionRecord record = records.get(i);
-      SupportedDefinition supported = withPlugins.find(record.definition()).orElse(null);
-      if (supported == null || supported.isGenericOnly()) {
-        continue;
-      }
-      RecordCheck check = withPlugins.checkRecord(record, context);
-      if (check instanceof RecordCheck.Excluded excluded) {
-        List<String> codes =
-            excluded.problems().stream().map(v -> v.code().name()).distinct().sorted().toList();
-        OfeEvent.REPORT_PLUGIN_REJECTED
-            .line()
-            .with("record", record.id())
-            .with(
-                "check",
-                setup.registry().find(record.definition()).map(RegisteredCheck::id).orElse("?"))
-            .with("violations", codes)
-            .log();
-        records.set(i, replace(record, codes));
-        files.set(i, List.of());
-        replaced.add(record.id());
-      }
+      OfeEvent.REPORT_PLUGIN_REJECTED
+          .line()
+          .with("record", record.id())
+          .with("check", checkId(record))
+          .with("violations", entry.getValue())
+          .log();
+      records.set(i, replace(record, entry.getValue()));
+      files.set(i, List.of());
+      replaced.add(record.id());
     }
     if (!replaced.isEmpty()) {
       // the files of replaced records are dropped; the remaining items are numbered again
@@ -333,6 +360,58 @@ public final class Assessor {
         .log();
     return EngineValidation.valid(
         new AssessmentResult(issued, stored, bound.binding(), bound.origin()));
+  }
+
+  private String checkId(AssertionRecord record) {
+    return setup.registry().find(record.definition()).map(RegisteredCheck::id).orElse("?");
+  }
+
+  /**
+   * Judges the records with the {@code DefinitionPlugin}s: those loaded in this process here, those
+   * of plug-in checks that are not loaded here in the job's check runner, in one {@code validate}
+   * (PROJ-19 AC-10, EC-7, EC-12).
+   *
+   * @return the violation codes of every rejected record by index, in record order
+   */
+  private Map<Integer, List<String>> pluginPass(
+      CheckRunner.Job job, List<AssertionRecord> records, FitnessReport body) {
+    ReportContext context = ReportContext.of(body);
+    CheckRegistry registry = setup.registry();
+    SupportedDefinitions withPlugins = registry.definitionsWithPlugins();
+    Set<ArtifactRef> remote = registry.remoteDefinitionPlugins();
+    Map<Integer, List<String>> rejected = new TreeMap<>();
+    List<AssertionRecord> toRunner = new ArrayList<>();
+    List<Integer> runnerIndexes = new ArrayList<>();
+    for (int i = 0; i < records.size(); i++) {
+      AssertionRecord record = records.get(i);
+      if (remote.contains(record.definition())) {
+        toRunner.add(record);
+        runnerIndexes.add(i);
+        continue;
+      }
+      SupportedDefinition supported = withPlugins.find(record.definition()).orElse(null);
+      if (supported == null || supported.isGenericOnly()) {
+        continue;
+      }
+      List<String> codes =
+          DefinitionPluginPass.judge(withPlugins, record, context, checkId(record));
+      if (!codes.isEmpty()) {
+        rejected.put(i, codes);
+      }
+    }
+    if (!toRunner.isEmpty()) {
+      Map<String, List<String>> verdicts = job.validate(toRunner, context);
+      for (int i : runnerIndexes) {
+        List<String> codes = verdicts.get(records.get(i).id());
+        if (codes == null) {
+          throw new IllegalStateException("the check runner's answer misses a record");
+        }
+        if (!codes.isEmpty()) {
+          rejected.put(i, codes.stream().distinct().sorted().toList());
+        }
+      }
+    }
+    return rejected;
   }
 
   /** Numbers the items and writes each record's references into it. */

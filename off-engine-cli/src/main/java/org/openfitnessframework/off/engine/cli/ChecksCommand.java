@@ -11,6 +11,7 @@ import org.openfitnessframework.off.core.json.JsonValue;
 import org.openfitnessframework.off.core.model.ArtifactRef;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
 import org.openfitnessframework.off.engine.registry.CheckSource;
+import org.openfitnessframework.off.engine.registry.PluginLoading;
 import org.openfitnessframework.off.engine.registry.RegisteredCheck;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Mixin;
@@ -27,16 +28,20 @@ final class ChecksCommand {
 
   /**
    * {@code ofe checks list}: every registered check with id, version, implemented definitions and
-   * source (built-in, plug-in JAR, or {@code external: <directory>} for an external check), plus
-   * the registry digest. A registry problem (missing plug-in directory, unreadable JAR, definition
-   * digest mismatch, duplicate check, …) exits 2 with every problem on stderr.
+   * source (built-in, plug-in JAR with its SHA-256, or {@code external: <directory>} for an
+   * external check), plus the registry digest. Plug-in JARs are read from their manifests only and
+   * none of their code runs (PROJ-19 AC-16); {@code --verify} loads their classes on purpose and
+   * checks them against the manifests (AC-17). A registry problem (missing plug-in directory,
+   * invalid manifest, definition digest mismatch, duplicate check, manifest mismatch, …) exits 2
+   * with every problem on stderr.
    */
   @Command(
       name = "list",
       description = {
         "List every registered check with id, version, definitions (id and digest) and source",
-        "(built-in, plug-in JAR file name, or external: <check directory>), plus the registry",
-        "digest."
+        "(built-in, plug-in JAR file name with its SHA-256, or external: <check directory>),",
+        "plus the registry digest. Plug-in JARs are read from their manifests",
+        "(META-INF/ofe/plugin-manifest.json) only; none of their code runs."
       })
   static final class ListChecks implements Callable<Integer> {
 
@@ -47,9 +52,20 @@ final class ChecksCommand {
     @Option(names = "--json", description = "Print one JSON document.")
     boolean json;
 
+    @Option(
+        names = "--verify",
+        description = {
+          "Also load the plug-in classes and check that they match their manifests",
+          "(PLUGIN_MANIFEST_MISMATCH, exit 2). This RUNS PLUGIN CODE in this process."
+        })
+    boolean verify;
+
     @Override
     public Integer call() {
-      CheckRegistry registry = CliSupport.checkRegistry(CliSupport.loadConfig(spec, options));
+      CheckRegistry registry =
+          CliSupport.checkRegistry(
+              CliSupport.loadConfig(spec, options),
+              verify ? PluginLoading.LOAD_CLASSES : PluginLoading.MANIFEST_ONLY);
       PrintWriter out = spec.commandLine().getOut();
       if (json) {
         out.println(CliSupport.json(toJson(registry)));
@@ -64,7 +80,9 @@ final class ChecksCommand {
           "registry digest: " + registry.digest().algorithm() + " " + registry.digest().value());
       out.println(registry.checks().size() + " check(s)");
       for (RegisteredCheck check : registry.checks()) {
-        out.println(check.id() + " " + check.version() + "  [" + check.source() + "]");
+        String jar =
+            registry.jarDigest(check).map(d -> " " + d.algorithm() + ":" + d.value()).orElse("");
+        out.println(check.id() + " " + check.version() + "  [" + check.source() + jar + "]");
         for (ArtifactRef ref : check.definitions()) {
           out.println(
               "  " + ref.id() + "  " + ref.digest().algorithm() + " " + ref.digest().value());
@@ -87,6 +105,7 @@ final class ChecksCommand {
         if (jar != null) {
           members.put("jar", CliSupport.string(jar));
         }
+        registry.jarDigest(check).ifPresent(d -> members.put("jarDigest", d.toJson()));
         String directory = source.externalDirectory();
         if (directory != null) {
           members.put("directory", CliSupport.string(directory));
