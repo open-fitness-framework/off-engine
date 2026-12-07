@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: OFF Engine (OFE) HTTP API
-  version: 0.5.0
+  version: 0.6.0
   summary: Job API of the OFF Engine. Produces evidence only; never decides fitness.
   description: |
     Hand-written contract of the OFE's HTTP API. An endpoint that is not in this document does not
@@ -365,7 +365,7 @@ paths:
         `health.tokenFile`). Components that are not configured are left out: `runner` only with
         `checks.runner=remote`, `gateway-jwks` only with a gateway, `ofc` only with publishing to
         the OFF Catalogue configured (never critical; its entry also carries the `pending` and
-        `failed` publications). Each component counts as
+        `failed` publications and, when the service publishes its own artifact set, `artifacts`). Each component counts as
         `down` with `error: "timeout"` when it does not answer within 3 s; results are reused for
         2 s, and a running check is shared by concurrent requests. `status` is `down` (HTTP 503)
         when a critical component is down, `degraded` (HTTP 200) when only non-critical ones are,
@@ -641,6 +641,44 @@ components:
           type: integer
           minimum: 0
           description: Only for `ofc`, the publications that failed since the service started.
+        artifacts:
+          type: object
+          description: >-
+            Only for `ofc`: the publication of the OFE's own artifact set (manifest format, method,
+            shipped definitions, check configuration) at this start (PROJ-18). It never changes the
+            component's own `status`.
+          additionalProperties: false
+          required: [status]
+          properties:
+            status:
+              type: string
+              enum: [pending, published, failed]
+              description: >-
+                `pending` until the set is published or has failed (also while waiting for a
+                retry), `published` when the OFC holds every artifact, `failed` after a collision,
+                a permanent refusal or the end of the retry period.
+            code:
+              type: string
+              description: >-
+                Only with `failed`: `ARTIFACT_ID_COLLISION`, the OFC's problem code,
+                `OFC_HTTP_<status>`, or the OFE's own code (e.g. `OFC_UNREACHABLE`).
+            collisions:
+              type: array
+              description: Only with `ARTIFACT_ID_COLLISION`, the ids that hold other documents.
+              minItems: 1
+              items:
+                type: string
+          if:
+            properties:
+              status:
+                const: failed
+          then:
+            required: [status, code]
+          else:
+            not:
+              anyOf:
+                - required: [code]
+                - required: [collisions]
       oneOf:
         - required: [latencyMs]
         - required: [error]

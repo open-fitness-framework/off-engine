@@ -3,7 +3,9 @@ package org.openfitnessframework.off.engine.server.internal;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.engine.publish.Publisher;
@@ -70,7 +72,7 @@ public final class HealthComponents {
       DirectoryProbe jobs,
       @Nullable RemoteChecks runner,
       @Nullable GatewayJwks gatewayJwks) {
-    return of(signingKey, issuerJwks, data, jobs, runner, gatewayJwks, null);
+    return of(signingKey, issuerJwks, data, jobs, runner, gatewayJwks, null, null);
   }
 
   /**
@@ -83,6 +85,7 @@ public final class HealthComponents {
    * @param runner the check runner connection, or {@code null}
    * @param gatewayJwks the gateway's JWKS cache, or {@code null}
    * @param publications the background publisher, or {@code null} without publishing
+   * @param artifacts the publishing of the OFE's artifact set (PROJ-18), or {@code null}
    * @return the components in report order
    */
   public static List<HealthComponent> of(
@@ -92,7 +95,8 @@ public final class HealthComponents {
       DirectoryProbe jobs,
       @Nullable RemoteChecks runner,
       @Nullable GatewayJwks gatewayJwks,
-      @Nullable Publications publications) {
+      @Nullable Publications publications,
+      @Nullable ArtifactSetPublishing artifacts) {
     Set<String> published = kids(issuerJwks);
     List<HealthComponent> components = new ArrayList<>();
     components.add(new HealthComponent(SIGNING_KEY, true, () -> signingKey(signingKey, published)));
@@ -125,7 +129,13 @@ public final class HealthComponents {
                       .checkPublisher(Publisher.HEALTH_TIMEOUT)
                       .check()
                       .healthError(),
-              publications::healthDetails));
+              () -> {
+                Map<String, Object> details = new LinkedHashMap<>(publications.healthDetails());
+                if (artifacts != null) {
+                  details.put("artifacts", artifacts.healthMember());
+                }
+                return details;
+              }));
     }
     return List.copyOf(components);
   }

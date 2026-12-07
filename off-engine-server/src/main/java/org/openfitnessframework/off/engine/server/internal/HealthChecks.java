@@ -73,7 +73,7 @@ public final class HealthChecks {
    * @param up whether it is up
    * @param latencyMs how long the check took, in milliseconds (when up)
    * @param error the fixed error text (when down)
-   * @param details the component's extra numbers, read when the result is returned
+   * @param details the component's extra members, read when the result is returned
    */
   public record Result(
       String name,
@@ -81,7 +81,7 @@ public final class HealthChecks {
       boolean up,
       long latencyMs,
       @Nullable String error,
-      Map<String, Long> details) {
+      Map<String, Object> details) {
 
     /** Copies the details. */
     public Result {
@@ -89,7 +89,7 @@ public final class HealthChecks {
     }
 
     /**
-     * A result without extra numbers.
+     * A result without extra members.
      *
      * @param name the component
      * @param critical whether it is critical
@@ -102,7 +102,7 @@ public final class HealthChecks {
       this(name, critical, up, latencyMs, error, Map.of());
     }
 
-    Result withDetails(Map<String, Long> extra) {
+    Result withDetails(Map<String, Object> extra) {
       return new Result(name, critical, up, latencyMs, error, extra);
     }
   }
@@ -187,7 +187,7 @@ public final class HealthChecks {
     return status;
   }
 
-  private static Map<String, Long> details(HealthComponent component) {
+  private static Map<String, Object> details(HealthComponent component) {
     try {
       return component.details().get();
     } catch (RuntimeException e) {
