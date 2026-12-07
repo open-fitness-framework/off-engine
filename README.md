@@ -13,7 +13,106 @@ The OFE produces evidence only. It never reads thresholds or decides fitness; th
 
 The first version covers the OFF core. It ships schema-conformity and attribute-completeness checks for CSV and GeoPackage data, a CLI and an optional HTTP job API.
 
-**Status:** not yet implemented. See the [briefing](docs/briefing.md) for the planned scope.
+**Status:** the OFF core of specification `0.3-draft` is implemented; `0.1.0` is the first release. [CHANGELOG.md](CHANGELOG.md) lists what each version contains.
+
+## Installing
+
+Every release is published three ways, from one tagged commit (replace `0.1.0` with the [latest version](https://github.com/open-fitness-framework/off-engine/releases)):
+
+- **Maven modules** on Maven Central (Java 21 or newer), each with sources and javadoc JARs, GPG signatures and a CycloneDX SBOM (classifier `cyclonedx`);
+- **the runnable JAR** `ofe-<version>.jar` and the Python reference check `python-attribute-completeness-<version>.tar.gz` on the [GitHub Release](https://github.com/open-fitness-framework/off-engine/releases), with `SHA256SUMS`;
+- **the image** `ghcr.io/open-fitness-framework/off-engine:<version>` (also `:<major>.<minor>`; there is no `latest` tag) for `linux/amd64` and `linux/arm64`. Only the amd64 image is runtime-tested before a release; the arm64 image is built from the same sources and contains the same JAR.
+
+### Maven and Gradle
+
+Embed the engine (`off-engine-core`) or write a check plug-in against the SPI (`off-engine-spi`). The other modules are `off-engine-checks` (the first checks), `off-engine-server` (HTTP adapter) and `off-engine-cli` (the CLI; classifier `all` is the runnable JAR).
+
+Maven:
+
+```xml
+<dependency>
+  <groupId>org.open-fitness-framework</groupId>
+  <artifactId>off-engine-core</artifactId>
+  <version>0.1.0</version>
+</dependency>
+```
+
+Gradle (Kotlin DSL):
+
+```kotlin
+implementation("org.open-fitness-framework:off-engine-core:0.1.0")
+```
+
+Gradle (Groovy DSL):
+
+```groovy
+implementation 'org.open-fitness-framework:off-engine-core:0.1.0'
+```
+
+For a plug-in, use `off-engine-spi` the same way.
+
+### The runnable JAR
+
+```
+VERSION=0.1.0
+curl -fLO "https://github.com/open-fitness-framework/off-engine/releases/download/v$VERSION/ofe-$VERSION.jar"
+java -jar "ofe-$VERSION.jar" version
+java -jar "ofe-$VERSION.jar" keys generate --issuer https://issuer.example.org/ofe --out signing-key.jwk
+java -jar "ofe-$VERSION.jar" bind buildings.gpkg --out binding.json \
+  --asset-id https://data.example.org/buildings \
+  --representation-id https://data.example.org/buildings/geopackage \
+  --snapshot-id https://data.example.org/buildings/snapshots/2026-11-01
+java -jar "ofe-$VERSION.jar" assess --issuer https://issuer.example.org/ofe --signing-key signing-key.jwk \
+  --profile-file profile.json --data buildings.gpkg --binding binding.json --out report.jws
+```
+
+`ofe assess` runs the checks locally (in the CLI's own process); `ofe --help` lists every command. The same JAR is on Maven Central as `off-engine-cli-<version>-all.jar`.
+
+### The image: `ofe serve` with the runner
+
+The image runs `ofe serve` by default and `ofe runner` (the check runner) from the same image. When the OFE serves HTTP, checks run only in the runner: a second container without network, sharing the job volume. `deploy/compose.test.yml` is a complete example with test values (a generated signing key, a test health token, a gateway that cannot be reached):
+
+```
+IMAGE=ghcr.io/open-fitness-framework/off-engine:0.1.0 docker compose -f deploy/compose.test.yml up -d
+curl -fsS http://localhost:8080/readyz
+```
+
+For a real deployment, take the users, limits and mounts of that file and the settings and secrets in [docs/operations.md](docs/operations.md). Every CLI command also runs from the image, for example:
+
+```
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/open-fitness-framework/off-engine:0.1.0 \
+  ofe assess --issuer https://issuer.example.org/ofe --signing-key signing-key.jwk \
+  --profile-file profile.json --data buildings.gpkg --binding binding.json --out report.jws
+```
+
+## Verifying a release
+
+**GPG signature** (every file on Maven Central has a `.asc`). The Maven artifacts are signed with the CI signing subkey of the OFF release key (the same key as off-core), published on `keys.openpgp.org` and `keyserver.ubuntu.com`; `gpg` shows the primary key's fingerprint as the signer:
+
+```
+VERSION=0.1.0
+BASE="https://repo.maven.apache.org/maven2/org/open-fitness-framework/off-engine-core/$VERSION"
+curl -fLO "$BASE/off-engine-core-$VERSION.jar"
+curl -fLO "$BASE/off-engine-core-$VERSION.jar.asc"
+gpg --keyserver hkps://keys.openpgp.org --auto-key-retrieve --verify "off-engine-core-$VERSION.jar.asc" "off-engine-core-$VERSION.jar"
+```
+
+**Checksums** of the GitHub Release files:
+
+```
+curl -fLO "https://github.com/open-fitness-framework/off-engine/releases/download/v$VERSION/SHA256SUMS"
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+**Build provenance:** every published JAR, the runnable JAR, the Python tarball and the image have a GitHub artifact attestation. It proves that the file was built by the release workflow of this repository from the tagged commit:
+
+```
+gh attestation verify "ofe-$VERSION.jar" --repo open-fitness-framework/off-engine
+gh attestation verify "off-engine-core-$VERSION.jar" --repo open-fitness-framework/off-engine
+gh attestation verify "oci://ghcr.io/open-fitness-framework/off-engine:$VERSION" --repo open-fitness-framework/off-engine
+```
+
+The image digests are in the release notes; pull by digest (`docker pull ghcr.io/open-fitness-framework/off-engine@sha256:…`) to get exactly the tested image. The image also carries an SBOM and a provenance attestation of its build (`docker buildx imagetools inspect ghcr.io/open-fitness-framework/off-engine:$VERSION --format '{{ json .SBOM }}'`).
 
 ## The specification's example (Appendix A)
 
