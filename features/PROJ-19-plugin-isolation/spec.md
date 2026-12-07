@@ -19,11 +19,12 @@
 - As a CLI user I want to be told when plug-in code runs in the same process as my signing key, so that installing a JAR is a visible trust decision.
 
 ## Out of Scope
-- A fresh runner JVM per job or per plug-in (cross-job memory carry-over, plug-ins tampering with each other inside the runner): own feature later
-- An operator allowlist of plug-in JARs by digest or signature, marketplace signing and vetting: own feature later
-- Digests of external check directories in the registry digest: later, together with the allowlist
-- The implementation's digest in the report's `assessment.tools`: needs an issue on the specification repository first
-- A KMS or HSM signer: own feature later
+- A fresh runner JVM per job or per plug-in (cross-job memory carry-over, plug-ins tampering with each other inside the runner): PROJ-20
+- An operator allowlist of plug-in JARs by digest or signature, marketplace signing and vetting: PROJ-21
+- Digests of external check directories in the registry digest: PROJ-21, together with the allowlist
+- The implementation's digest in the report's `assessment.tools`: PROJ-22, after an issue on the specification repository
+- A KMS or HSM signer: PROJ-23
+- Artifact access for external checks: PROJ-24
 - Running `ofe assess` (CLI) through the check runner; the CLI keeps running checks in its own process
 - Isolating plug-ins from each other inside the runner; network isolation per check
 - Tooling that generates manifests (Maven plugin, generator command); `ofe checks list --verify` checks them
