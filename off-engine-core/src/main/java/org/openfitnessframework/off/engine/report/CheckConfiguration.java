@@ -52,10 +52,12 @@ public final class CheckConfiguration {
 
   private final ArtifactRef ref;
   private final Map<String, JsonObject> entries;
+  private final byte[] bytes;
 
-  private CheckConfiguration(ArtifactRef ref, Map<String, JsonObject> entries) {
+  private CheckConfiguration(ArtifactRef ref, Map<String, JsonObject> entries, byte[] bytes) {
     this.ref = ref;
     this.entries = Map.copyOf(entries);
+    this.bytes = bytes.clone();
   }
 
   /**
@@ -180,7 +182,8 @@ public final class CheckConfiguration {
     if (!problems.isEmpty() || id == null) {
       return Checked.failed(problems);
     }
-    return Checked.ok(new CheckConfiguration(new ArtifactRef(id, Digests.sha256(bytes)), entries));
+    return Checked.ok(
+        new CheckConfiguration(new ArtifactRef(id, Digests.sha256(bytes)), entries, bytes));
   }
 
   private static byte @Nullable [] read(Path file) throws IOException {
@@ -203,6 +206,15 @@ public final class CheckConfiguration {
    */
   public ArtifactRef ref() {
     return ref;
+  }
+
+  /**
+   * The exact bytes of the file, as pinned by {@link #ref()} (published to the OFC by PROJ-18).
+   *
+   * @return a fresh copy of the bytes
+   */
+  public byte[] bytes() {
+    return bytes.clone();
   }
 
   /**
