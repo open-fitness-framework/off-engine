@@ -52,4 +52,13 @@ public final class RecordingListener implements EventListener {
   public long count(String name) {
     return seen.stream().filter(s -> s.name().equals(name)).count();
   }
+
+  /**
+   * Every event seen, in order.
+   *
+   * @return a copy
+   */
+  public List<Seen> seen() {
+    return List.copyOf(seen);
+  }
 }

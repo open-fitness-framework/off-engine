@@ -106,7 +106,7 @@ public final class OfcContract {
           schema.path("type").asString("").equals("integer") && value.matches("\\d+")
               ? JSON.getNodeFactory().numberNode(Long.parseLong(value))
               : JSON.getNodeFactory().stringNode(value);
-      for (Error e : validate(schema, instanceValue)) {
+      for (Error e : validate(schema(schema), instanceValue)) {
         problems.add(where + ": parameter " + name + ": " + e.getMessage());
       }
     }

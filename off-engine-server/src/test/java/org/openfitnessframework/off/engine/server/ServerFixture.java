@@ -31,6 +31,7 @@ import org.openfitnessframework.off.engine.download.TestHttpsServer;
 import org.openfitnessframework.off.engine.download.TestTls;
 import org.openfitnessframework.off.engine.keys.KeyStore;
 import org.openfitnessframework.off.engine.order.OrderFormat;
+import org.openfitnessframework.off.engine.publish.ArtifactSet;
 import org.openfitnessframework.off.engine.publish.PublishSettings;
 import org.openfitnessframework.off.engine.report.AssessFixture;
 import org.openfitnessframework.off.engine.report.AssessmentSetup;
@@ -72,6 +73,8 @@ final class ServerFixture implements AutoCloseable {
 
   /** The publishing setup of the next start (PROJ-17); none means publishing off. */
   @Nullable PublishSettings publish;
+
+  @Nullable ArtifactSet artifacts;
 
   ServerFixture(Path root) throws IOException {
     this.root = root;
@@ -152,7 +155,8 @@ final class ServerFixture implements AutoCloseable {
         null,
         health == null ? HealthSetup.withoutToken() : health,
         metrics == null ? MetricsSetup.off() : metrics,
-        publish);
+        publish,
+        artifacts);
   }
 
   ServerConfig config() {
