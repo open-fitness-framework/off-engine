@@ -72,7 +72,7 @@ Dockerfile                               image (PROJ-2)
 **Rules**
 - The engine (`off-engine-core`) knows neither HTTP nor picocli. Adapters only translate between their protocol and the engine API.
 - Every check result passes off-core's definition validation before the OFE builds a record; invalid check output is never signed. A crash or timeout becomes `earl:cantTell` / EXECUTION_ERROR or `executionStatus: error`, never `earl:failed`.
-- Check code runs only in the runner when the OFE serves HTTP (`checks.runner=remote`); `checks.runner=local` is an explicit opt-in that logs a warning. The CLI runs checks locally.
+- Check execution runs only in the runner when the OFE serves HTTP (`checks.runner=remote`): `execute` of Java plug-ins and every external check program. Until PROJ-19, the OFE process still loads plug-in JARs to build its registry and runs their `DefinitionPlugin`s on every report, so plug-in JARs are trusted code; PROJ-19 removes all plug-in code from the OFE process. `checks.runner=local` is an explicit opt-in that logs a warning. The CLI runs checks locally.
 - Versioned artifacts (manifest format, external check protocol, OpenAPI document, the definitions) carry a version; an incompatible change is a new version. Their JSON shapes are decided in the specs of PROJ-4 and PROJ-11.
 - No record contents, tokens, key material or URL query strings in logs, errors or exception messages.
 - Clock and randomness are injected (`Clock`, id generator) so that tests are deterministic.
