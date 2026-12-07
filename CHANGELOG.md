@@ -8,7 +8,7 @@ While the OFF specification is a draft, versions stay at `0.x`.
 
 ## [Unreleased]
 
-## [0.1.0]
+## [0.1.0] - 2026-12-07
 
 The first release: the OFF core of specification `0.3-draft` as an engine with a CLI and an
 optional HTTP job API, built on off-core 0.1.0.
