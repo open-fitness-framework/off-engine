@@ -152,6 +152,33 @@ class PluginManifestsTest {
   }
 
   @Test
+  void aManifestPathNamingADirectoryEntryIsInvalid() throws IOException {
+    Map<String, byte[]> entries = new LinkedHashMap<>();
+    entries.put(PluginManifestFormat.ENTRY, utf8(manifest("canary", "false")));
+    entries.put("canary/", new byte[0]);
+    Path jar = zip("dirpath.jar", entries);
+    PluginManifests.Read read = PluginManifests.read(jar, "dirpath.jar");
+    assertThat(read.entries()).isEmpty();
+    assertThat(read.problems())
+        .singleElement()
+        .satisfies(p -> {
+          assertThat(p.code()).isEqualTo(OfeCode.PLUGIN_MANIFEST_INVALID);
+          assertThat(p.source()).isEqualTo("plug-in dirpath.jar");
+          assertThat(p.message()).contains("/checks/0/definitions/0/path").contains("directory");
+        });
+  }
+
+  @Test
+  void aManifestPathNamingAFileNextToADirectoryOfTheSameNameIsValid() throws IOException {
+    Map<String, byte[]> entries = new LinkedHashMap<>();
+    entries.put(PluginManifestFormat.ENTRY, utf8(manifest("canary", "false")));
+    entries.put("canary", utf8("{}"));
+    entries.put("canary/", new byte[0]);
+    Path jar = zip("both.jar", entries);
+    assertThat(PluginManifests.read(jar, "both.jar").problems()).isEmpty();
+  }
+
+  @Test
   void definitionsAreOpenedByExactEntryOnly() throws IOException {
     Map<String, byte[]> entries = new LinkedHashMap<>();
     entries.put("d/a.json", utf8("{}"));

@@ -113,6 +113,8 @@ public final class PluginManifests {
       return invalid(jar, fileName, null, source, "the JAR cannot be read");
     }
     byte[] bytes;
+    List<String> problems = new ArrayList<>();
+    List<Entry> entries = List.of();
     try (ZipFile zip = new ZipFile(jar.toFile())) {
       ZipEntry entry = zip.getEntry(PluginManifestFormat.ENTRY);
       if (entry == null
@@ -130,6 +132,12 @@ public final class PluginManifests {
       try (InputStream in = zip.getInputStream(entry)) {
         bytes = in.readNBytes(PluginManifestFormat.MAX_BYTES + 1);
       }
+      if (bytes.length <= PluginManifestFormat.MAX_BYTES) {
+        entries = parse(bytes, problems);
+        if (problems.isEmpty()) {
+          directoryPaths(zip, entries, problems);
+        }
+      }
     } catch (IOException | RuntimeException e) {
       return invalid(
           jar,
@@ -146,8 +154,6 @@ public final class PluginManifests {
           source,
           "the plug-in manifest is larger than " + PluginManifestFormat.MAX_BYTES + " bytes");
     }
-    List<String> problems = new ArrayList<>();
-    List<Entry> entries = parse(bytes, problems);
     if (!problems.isEmpty()) {
       List<Problem> list = new ArrayList<>();
       for (String problem : problems.subList(0, Math.min(problems.size(), 20))) {
@@ -160,6 +166,31 @@ public final class PluginManifests {
       return new Read(jar, fileName, sha256, List.of(), list);
     }
     return new Read(jar, fileName, sha256, entries, List.of());
+  }
+
+  /**
+   * Reports manifest paths that name a directory entry of the JAR (EC-2), for example {@code
+   * canary} when the JAR has the entry {@code canary/}.
+   *
+   * @param zip the open JAR
+   * @param entries the parsed manifest checks
+   * @param problems receives one problem per such path, as {@code <pointer>: <message>}
+   */
+  private static void directoryPaths(ZipFile zip, List<Entry> entries, List<String> problems) {
+    for (int c = 0; c < entries.size(); c++) {
+      List<Definition> definitions = entries.get(c).definitions();
+      for (int d = 0; d < definitions.size(); d++) {
+        ZipEntry entry = zip.getEntry(definitions.get(d).path());
+        if (entry != null && entry.isDirectory()) {
+          problems.add(
+              "/checks/"
+                  + c
+                  + "/definitions/"
+                  + d
+                  + "/path: names a directory entry of the JAR, not a file");
+        }
+      }
+    }
   }
 
   /**
