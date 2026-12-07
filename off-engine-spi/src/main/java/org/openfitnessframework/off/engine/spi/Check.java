@@ -15,7 +15,10 @@ import org.openfitnessframework.off.core.model.ArtifactRef;
  * META-INF/services/org.openfitnessframework.off.engine.spi.Check}; it needs a public no-argument
  * constructor. The OFE calls {@link #id()}, {@link #version()}, {@link #definitions()}, {@link
  * #openDefinition(ArtifactRef)} and {@link #definitionPlugin(ArtifactRef)} once at startup and
- * keeps the answers; a check whose answers are invalid stops startup. See the {@linkplain
+ * keeps the answers; a check whose answers are invalid stops startup. A check in a plug-in JAR is
+ * described by the JAR's plug-in manifest ({@code META-INF/ofe/plugin-manifest.json}); its answers
+ * must equal its manifest entry ({@code PLUGIN_MANIFEST_MISMATCH} otherwise), and processes that do
+ * not run plug-in code (the OFE with the check runner) use only the manifest. See the {@linkplain
  * org.openfitnessframework.off.engine.spi package documentation} for all rules and the failure
  * mapping.
  *
@@ -54,7 +57,9 @@ public interface Check {
   /**
    * Opens the bytes of the definition document for one of {@link #definitions()}, usually a
    * resource next to the check class ({@code getClass().getResourceAsStream(…)}). The OFE reads the
-   * stream up to its size limit, closes it and verifies the bytes against the digest.
+   * stream up to its size limit, closes it and verifies the bytes against the digest. For a check in
+   * a plug-in JAR the OFE reads the document at the manifest's {@code path} instead and never calls
+   * this method.
    *
    * @param definition one of {@link #definitions()}
    * @return the stream, or {@code null} if the document is not available ({@code
@@ -65,8 +70,10 @@ public interface Check {
 
   /**
    * An optional off-core plug-in with definition-specific consistency rules for one of {@link
-   * #definitions()}. The OFE runs it on the final report, not when the check runs. The default has
-   * none.
+   * #definitions()}. The OFE runs it on the final report, not when the check runs (with the check
+   * runner: in the runner). A check in a plug-in JAR declares it in its manifest entry ({@code
+   * definitionPlugin: true}); a plug-in that throws replaces its record ({@code
+   * DEFINITION_PLUGIN_FAILED}). The default has none.
    *
    * @param definition one of {@link #definitions()}
    * @return the plug-in, whose {@link DefinitionPlugin#definition()} equals {@code definition}, or

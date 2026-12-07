@@ -148,8 +148,9 @@
             </configuration>
           </execution>
           <!--
-            The check runner end-to-end test (PROJ-14) starts `ofe serve` and `ofe runner` from the
-            runnable JAR as two processes sharing a job directory; it needs no BASE_URL.
+            The check runner end-to-end tests (PROJ-14, PROJ-19 canary) start `ofe serve` and `ofe
+            runner` from the runnable JAR as two processes sharing a job directory; they need no
+            BASE_URL.
           -->
           <execution>
             <id>runner</id>
@@ -160,6 +161,7 @@
             <configuration>
               <includes>
                 <include>**/RunnerProcessIT.java</include>
+                <include>**/PluginIsolationIT.java</include>
               </includes>
               <failIfNoTests>true</failIfNoTests>
               <reportsDirectory>${project.build.directory}/failsafe-reports-runner</reportsDirectory>
