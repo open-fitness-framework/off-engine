@@ -43,14 +43,31 @@ public final class PluginDirectory {
    *     in manifest order
    * @param jars every JAR whose manifest could be read
    * @param problems all problems; when not empty, the engine must not start
+   * @param files the file each JAR was read from (the JAR or its private copy), by file name
    */
-  public record Result(List<ManifestCheck> checks, List<PluginJar> jars, List<Problem> problems) {
+  public record Result(
+      List<ManifestCheck> checks,
+      List<PluginJar> jars,
+      List<Problem> problems,
+      Map<String, Path> files) {
 
     /** Copies the lists. */
     public Result {
       checks = List.copyOf(checks);
       jars = List.copyOf(jars);
       problems = List.copyOf(problems);
+      files = Map.copyOf(files);
+    }
+
+    /**
+     * A result without file paths.
+     *
+     * @param checks the checks
+     * @param jars the JARs
+     * @param problems the problems
+     */
+    public Result(List<ManifestCheck> checks, List<PluginJar> jars, List<Problem> problems) {
+      this(checks, jars, problems, Map.of());
     }
   }
 
@@ -87,10 +104,32 @@ public final class PluginDirectory {
       PluginLoading loading,
       ClassLoader parent,
       @Nullable PluginAllowlist allowlist) {
+    return load(directory, loading, parent, allowlist, null);
+  }
+
+  /**
+   * Reads a plug-in directory as {@link #load(Path, PluginLoading, ClassLoader, PluginAllowlist)},
+   * with the private copies of an allowlist below a given folder instead of the temporary directory
+   * (the check runner has no shared temporary directory, PROJ-20 AC-7).
+   *
+   * @param directory the plug-in directory
+   * @param loading whether the classes are loaded
+   * @param parent the class loader with the engine and the SPI
+   * @param allowlist the allowlist to enforce, or {@code null} to accept every JAR
+   * @param snapshotParent the existing folder for the private copies, or {@code null} for the
+   *     temporary directory
+   * @return the checks, the JARs, the problems and the file each JAR was read from
+   */
+  public static Result load(
+      Path directory,
+      PluginLoading loading,
+      ClassLoader parent,
+      @Nullable PluginAllowlist allowlist,
+      @Nullable Path snapshotParent) {
     List<Problem> problems = new ArrayList<>();
     SortedMap<String, Path> files = PluginJars.list(directory, problems);
     if (allowlist != null && !files.isEmpty()) {
-      files = allowed(files, allowlist, problems);
+      files = allowed(files, allowlist, problems, snapshotParent);
       if (!problems.isEmpty()) {
         return new Result(List.of(), List.of(), problems);
       }
@@ -124,7 +163,7 @@ public final class PluginDirectory {
         checks.addAll(matched);
       }
     });
-    return new Result(checks, jars, problems);
+    return new Result(checks, jars, problems, files);
   }
 
   /**
@@ -133,10 +172,13 @@ public final class PluginDirectory {
    * cannot be read or is not listed (then every copy is deleted).
    */
   private static SortedMap<String, Path> allowed(
-      SortedMap<String, Path> files, PluginAllowlist allowlist, List<Problem> problems) {
+      SortedMap<String, Path> files,
+      PluginAllowlist allowlist,
+      List<Problem> problems,
+      @Nullable Path snapshotParent) {
     JarSnapshots snapshots;
     try {
-      snapshots = JarSnapshots.create();
+      snapshots = JarSnapshots.create(snapshotParent);
     } catch (IOException | RuntimeException e) {
       problems.add(
           new Problem(
@@ -192,11 +234,18 @@ public final class PluginDirectory {
       Map<ArtifactRef, DefinitionPlugin> plugins) {}
 
   /**
-   * Compares the loaded checks with the manifest (AC-7): one check per entry and one entry per
-   * check, same id, version and definitions, and a {@code DefinitionPlugin} exactly where the
-   * manifest says so.
+   * Compares the loaded checks of one JAR with its manifest (PROJ-19 AC-7): one check per entry and
+   * one entry per check, same id, version and definitions, and a {@code DefinitionPlugin} exactly
+   * where the manifest says so. A check worker uses it for the JAR it loads (PROJ-20).
+   *
+   * @param read the JAR's manifest
+   * @param sha256 the SHA-256 of the JAR
+   * @param classes the checks loaded from the JAR
+   * @param problems receives every problem ({@code PLUGIN_MANIFEST_MISMATCH}, {@code
+   *     INVALID_CHECK})
+   * @return the checks in manifest order, or {@code null} after a problem
    */
-  private static @Nullable List<ManifestCheck> match(
+  public static @Nullable List<ManifestCheck> match(
       PluginManifests.Read read, Digest sha256, List<Check> classes, List<Problem> problems) {
     String source = "plug-in " + read.fileName();
     Map<String, PluginManifests.Entry> entries = new LinkedHashMap<>();

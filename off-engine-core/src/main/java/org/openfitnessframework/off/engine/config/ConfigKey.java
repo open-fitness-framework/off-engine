@@ -53,6 +53,9 @@ public enum ConfigKey {
   CHECK_PARALLELISM("checkParallelism", "OFE_CHECK_PARALLELISM", "--check-parallelism", false),
   /** The deadline of one check, an ISO 8601 duration; default 10 minutes. */
   CHECK_TIMEOUT("checkTimeout", "OFE_CHECK_TIMEOUT", "--check-timeout", false),
+  /** The largest heap of a check worker of {@code ofe runner} in bytes (PROJ-20); default 1 GiB. */
+  CHECK_WORKER_MAX_HEAP(
+      "checkWorkerMaxHeap", "OFE_CHECK_WORKER_MAX_HEAP", "--check-worker-max-heap", false),
   /**
    * The local directories profiles are resolved from (PROJ-7), index or content-addressed; none by
    * default. Several directories are separated by the platform path separator ({@code :} on Unix);
