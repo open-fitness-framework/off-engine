@@ -4,7 +4,7 @@
 **Tested on:** 2026-12-08 · **Commit:** see the pull request (head of `factory/85`)
 
 ## Result
-**Production-ready:** Yes, with one open decision (metric transport, see "Open decision")
+**Production-ready:** Yes (the metric transport was decided on #85, see "Decision on worker start times")
 - Acceptance criteria: 21 of 21 implemented; AC-18's container tests (`WorkerContainerE2EIT`) run only in the pipeline's test environment (image and Docker), not in the factory container
 - Bugs: Critical 0 · High 0 · Medium 0 · Low 0 (open)
 
