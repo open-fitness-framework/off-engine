@@ -16,6 +16,9 @@ While the OFF specification is a draft, versions stay at `0.x`.
   and drops the bundle, pre-release on GitHub). The GitHub Release also carries the image SBOM of each
   platform, each platform's image gets an SBOM attestation, and `X.Y` moves only if no higher patch of
   that line is released. Coordinates, image tags and the other release files are unchanged.
+  The release component signs the build provenance and SBOM attestations, so verifying them needs
+  `gh attestation verify … --repo open-fitness-framework/off-engine --signer-repo thorsten-reitz/factory-pipelines`
+  (README, "Verifying a release").
 - To prepare a release, `scripts/release/prepare X.Y.Z` now turns the entries under "Unreleased" into
   the version's section itself.
 
