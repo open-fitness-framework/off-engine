@@ -1,38 +1,50 @@
-# Release of the OFE (PROJ-16), following off-core's release flow. Project-owned, like ci.yml.
+# .github/workflows/release.yml: release of the OFE (PROJ-16, PROJ-26) on the release component of
+# factory-pipelines (java-release/README.md there). Configuration: .factory/release.json.
+# One call of the wrapper java-release.yml (off-engine has no gate of its own):
 #
-# - Tag v<major>.<minor>.<patch> pushed on a commit of main: a release. Checks on Java 21 and
-#   25, reproducibility, the multi-platform image built once and tested (amd64: test
-#   environment, E2E tests, image scan). Then the job "publish" waits for approval in the
-#   environment "release", signs with the CI signing subkey and uploads one bundle to the Central
-#   Portal (automatic publishing after validation); the tested image digest is pushed to GHCR
-#   (no rebuild); then the GitHub Release with attestations and the pull request to the next
-#   -SNAPSHOT.
-# - Manual run (dry-run: true) and pull requests that change the release setup: a dry run.
-#   Same checks, the same image tests and the same signed bundle, with a GPG key generated for
-#   the run; no secret is referenced and nothing is uploaded or pushed. The bundle is kept as a
-#   workflow artifact.
+#   build    mode and tag, checks on Java 21 and 25 (with scripts/release/check-report-version),
+#            reproducible build, the six modules staged for Maven Central (unsigned) and a bundle
+#            signed with a throwaway key, ofe.jar and the Python tarball, the image for linux/amd64
+#            and linux/arm64 built once, tested (scripts/release/test-image: test environment,
+#            /health, E2E) and scanned
+#   publish  waits for approval in the environment "release", runs the preflight, signs exactly the
+#            staged files with the CI signing subkey and uploads them to the Central Portal, pushes
+#            the tested image by digest, attestations, the GitHub Release and the pull request to
+#            the next -SNAPSHOT
 #
-# Secrets are referenced only in the job "publish", which is bound to the environment "release".
-# Runbook: docs/operations.md section 10.
+# - Tag vX.Y.Z on a commit of main: a release.
+# - Tag vX.Y.Z-rc.N: a rehearsal of the whole publish path; the image goes only to
+#   ghcr.io/open-fitness-framework/off-engine-rehearsal, the Central Portal validates the bundle and
+#   the component drops it, the GitHub Release is a pre-release.
+# - Manual run (dry-run: true) and pull requests that change the release setup: a dry run; nothing is
+#   uploaded, pushed, attested or released.
+# Bump the factory-pipelines version together with delivery.yml and the schema URLs of the
+# "delivery-config" and "release-config" checks in .factory/setup.json.
+# Runbook: docs/operations.md section 10, "Release".
 name: release
 
 on:
   push:
+    # Every tag starts the run, so that a wrong tag form (v1.2, v1.2.3-beta.1, 1.2.3) fails visibly
+    # in the first job, before anything is built
     tags:
-      - "v*"
+      - "**"
   workflow_dispatch:
     inputs:
       dry-run:
-        description: Dry run (a release starts only from a tag)
+        description: Dry run (a release starts only from a tag vX.Y.Z on main)
         type: boolean
         default: true
       version:
-        description: "Version to dry-run, e.g. 0.1.0 (default: the POM version without -SNAPSHOT)"
+        description: "Version to dry-run, e.g. 0.3.0 (default: the POM version without -SNAPSHOT)"
         type: string
         required: false
+  # Not CHANGELOG.md: most feature pull requests touch it, and a version-preparation pull request
+  # changes the POMs anyway (PROJ-26)
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - .factory/release.json
       - scripts/release/**
       - Dockerfile
       - .dockerignore
@@ -44,552 +56,22 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  # A newer push to a PR replaces its dry run; releases and manual runs always finish.
+  # A newer push to a PR replaces its dry run; releases and manual runs always finish
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  IMAGE_NAME: ghcr.io/open-fitness-framework/off-engine
-
 jobs:
-  prepare:
-    name: Mode and tag
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      version: ${{ steps.mode.outputs.version }}
-      dry-run: ${{ steps.mode.outputs.dry-run }}
-      changelog: ${{ steps.mode.outputs.changelog }}
-    steps:
-      - name: Check out (with main, to check the tag)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-
-      - name: Decide release or dry run; check the tag before any build
-        id: mode
-        env:
-          INPUT_DRY_RUN: ${{ inputs.dry-run }}
-          INPUT_VERSION: ${{ inputs.version }}
-        run: scripts/release/resolve-mode
-
-      - name: Release script tests
-        run: python3 -m unittest discover -s scripts/release/tests -t scripts/release/tests
-
-  checks:
-    name: Release checks (Java ${{ matrix.java }})
-    needs: prepare
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        java: ["21", "25"]
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-      CHANGELOG: ${{ needs.prepare.outputs.changelog }}
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Java ${{ matrix.java }} (Temurin)
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: ${{ matrix.java }}
-
-      # restore-keys fall back to the previous cache when a pom.xml changed, so a release does
-      # not start with an empty Maven repository.
-      - name: Maven repository and wrapper cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.m2/wrapper
-          key: maven-${{ runner.os }}-${{ hashFiles('**/pom.xml', '.mvn/wrapper/maven-wrapper.properties') }}
-          restore-keys: |
-            maven-${{ runner.os }}-
-
-      - name: Set the version (dry run only)
-        if: ${{ needs.prepare.outputs.dry-run == 'true' }}
-        run: scripts/release/set-version "$VERSION"
-
-      - name: Version and CHANGELOG.md
-        run: scripts/release/check-version "$VERSION" --changelog "$CHANGELOG"
-
-      - name: ./mvnw -B verify
-        run: ./mvnw -B verify
-
-      - name: JAR checks (LICENSE, Implementation-Version, ofe version)
-        run: |
-          scripts/release/check-jars "$VERSION" \
-            "off-engine-spi/target/off-engine-spi-$VERSION.jar" \
-            "off-engine-core/target/off-engine-core-$VERSION.jar" \
-            "off-engine-checks/target/off-engine-checks-$VERSION.jar" \
-            "off-engine-server/target/off-engine-server-$VERSION.jar" \
-            "off-engine-cli/target/off-engine-cli-$VERSION.jar" \
-            off-engine-cli/target/ofe.jar
-
-      - name: Version in a report's tools (Appendix A demo)
-        run: scripts/release/check-report-version "$VERSION"
-
-      - name: Reproducible build
-        if: ${{ matrix.java == '21' }}
-        run: scripts/release/check-reproducible --working-tree
-
-  image:
-    name: Image (amd64 + arm64; amd64 tested)
-    needs: prepare
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    outputs:
-      index-digest: ${{ steps.digests.outputs.index }}
-      amd64-digest: ${{ steps.digests.outputs.amd64 }}
-      arm64-digest: ${{ steps.digests.outputs.arm64 }}
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-      LOCAL_IMAGE: localhost:5000/off-engine
-    # A registry that lives only in this job: the image is built once into it, tested by
-    # digest and exported unchanged. Nothing reaches GHCR before the approval.
-    services:
-      registry:
-        image: registry:3.1.3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
-        ports:
-          - 5000:5000
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Java 21 (Temurin, for the E2E tests)
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Maven repository and wrapper cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.m2/wrapper
-          key: maven-${{ runner.os }}-${{ hashFiles('**/pom.xml', '.mvn/wrapper/maven-wrapper.properties') }}
-          restore-keys: |
-            maven-${{ runner.os }}-
-
-      - name: Set the version (dry run only)
-        if: ${{ needs.prepare.outputs.dry-run == 'true' }}
-        run: scripts/release/set-version "$VERSION"
-
-      - name: Set up QEMU (arm64)
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-        with:
-          platforms: arm64
-
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
-          driver-opts: network=host
-
-      # No build cache: a release image is built from the tagged sources only.
-      - name: Build amd64 + arm64 from the Dockerfile (with SBOM and provenance)
-        id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ env.LOCAL_IMAGE }}:${{ env.VERSION }}
-          build-args: |
-            GIT_COMMIT=${{ github.sha }}
-            APP_VERSION=${{ env.VERSION }}
-          sbom: true
-          provenance: mode=max
-
-      - name: Digests of the index and of each platform
-        id: digests
-        env:
-          INDEX: ${{ steps.build.outputs.digest }}
-        run: |
-          docker buildx imagetools inspect --raw "$LOCAL_IMAGE@$INDEX" >"$RUNNER_TEMP/index.json"
-          python3 - "$RUNNER_TEMP/index.json" "$INDEX" >>"$GITHUB_OUTPUT" <<'PY'
-          import json, sys
-          index = json.load(open(sys.argv[1]))
-          found = {}
-          for manifest in index.get("manifests", []):
-              platform = manifest.get("platform", {})
-              key = f"{platform.get('os')}/{platform.get('architecture')}"
-              if key in ("linux/amd64", "linux/arm64"):
-                  found[key.split("/")[1]] = manifest["digest"]
-          if set(found) != {"amd64", "arm64"}:
-              sys.exit(f"the index has platforms {sorted(found)}, expected amd64 and arm64")
-          print(f"index={sys.argv[2]}")
-          for arch, digest in sorted(found.items()):
-              print(f"{arch}={digest}")
-          PY
-          cat "$GITHUB_OUTPUT"
-
-      - name: Maven build for the E2E tests
-        run: ./mvnw -B -q -DskipTests install
-
-      - name: Test the amd64 image (labels, ofe version, /health, test environment, E2E)
-        env:
-          INDEX: ${{ steps.digests.outputs.index }}
-        run: scripts/release/test-image "$LOCAL_IMAGE@$INDEX" "$VERSION" "$GITHUB_SHA"
-
-      # Pinned to the commit (v0.36.0), as in factory-pipelines: the action's tags were re-set in
-      # March 2026. Critical findings with a fix stop the release (AC-11).
-      - name: Image scan (no critical vulnerability with a fix)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        env:
-          TRIVY_INSECURE: "true"
-        with:
-          image-ref: ${{ env.LOCAL_IMAGE }}@${{ steps.digests.outputs.index }}
-          severity: CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
-
-      # Critical findings without a fix do not stop a release; the notes list them (EC-3).
-      - name: Image scan report (critical, with and without a fix)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        env:
-          TRIVY_INSECURE: "true"
-        with:
-          image-ref: ${{ env.LOCAL_IMAGE }}@${{ steps.digests.outputs.index }}
-          severity: CRITICAL
-          format: json
-          output: trivy-critical.json
-          exit-code: "0"
-
-      - name: Export the tested image unchanged (OCI archive, digests preserved)
-        if: ${{ needs.prepare.outputs.dry-run == 'false' }}
-        env:
-          INDEX: ${{ steps.digests.outputs.index }}
-        run: |
-          command -v skopeo >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q skopeo; }
-          mkdir -p image
-          skopeo copy --all --preserve-digests --src-tls-verify=false \
-            "docker://$LOCAL_IMAGE@$INDEX" "oci-archive:image/off-engine-oci.tar:off-engine"
-          echo "$INDEX" >image/index-digest
-
-      - name: Keep the tested image for the push after approval
-        if: ${{ needs.prepare.outputs.dry-run == 'false' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: image-${{ needs.prepare.outputs.version }}
-          path: image/
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Keep the scan report
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: image-scan-${{ needs.prepare.outputs.version }}
-          path: trivy-critical.json
-          if-no-files-found: error
-          retention-days: 30
-
-  dry-run:
-    name: Dry run (throwaway key, no upload)
-    needs: [prepare, checks, image]
-    if: ${{ needs.prepare.outputs.dry-run == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Java 21 (Temurin)
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Maven repository and wrapper cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.m2/wrapper
-          key: maven-${{ runner.os }}-${{ hashFiles('**/pom.xml', '.mvn/wrapper/maven-wrapper.properties') }}
-          restore-keys: |
-            maven-${{ runner.os }}-
-
-      - name: Download the scan report
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: image-scan-${{ needs.prepare.outputs.version }}
-          path: scan
-
-      - name: Build, sign with a throwaway key and check the bundle
-        run: |
-          scripts/release/set-version "$VERSION"
-          eval "$(scripts/release/throwaway-gpg)"
-          scripts/release/build-bundle
-          scripts/release/check-bundle target/central-publishing/central-bundle.zip "$VERSION" \
-            --runtime-deps . --verify-signatures
-          {
-            echo "### Dry run of $VERSION"
-            echo
-            echo "Signed with a throwaway key, nothing uploaded or pushed. Bundle contents:"
-            echo
-            echo '```text'
-            python3 -c 'import sys, zipfile; print("\n".join(sorted(zipfile.ZipFile(sys.argv[1]).namelist())))' \
-              target/central-publishing/central-bundle.zip
-            echo '```'
-          } >>"$GITHUB_STEP_SUMMARY"
-
-      - name: GitHub Release files and notes (preview)
-        env:
-          INDEX: ${{ needs.image.outputs.index-digest }}
-          AMD64: ${{ needs.image.outputs.amd64-digest }}
-          ARM64: ${{ needs.image.outputs.arm64-digest }}
-        run: |
-          mkdir -p dist
-          cp off-engine-cli/target/ofe.jar "dist/ofe-$VERSION.jar"
-          scripts/release/python-tarball "$VERSION" dist >/dev/null
-          (cd dist && sha256sum -- * >SHA256SUMS && cat SHA256SUMS)
-          {
-            echo "### Release notes of $VERSION (preview)"
-            echo
-            scripts/release/release-notes "$VERSION" --image "$IMAGE_NAME" --index-digest "$INDEX" \
-              --platform-digest "linux/amd64=$AMD64" --platform-digest "linux/arm64=$ARM64" \
-              --scan scan/trivy-critical.json --fallback-unreleased
-          } >>"$GITHUB_STEP_SUMMARY"
-
-      - name: Keep the bundle and the release files
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-${{ needs.prepare.outputs.version }}-dry-run
-          path: |
-            target/central-publishing/central-bundle.zip
-            dist/
-          if-no-files-found: error
-          retention-days: 14
-
-  publish:
-    name: Publish to Maven Central
-    needs: [prepare, checks, image]
-    if: ${{ needs.prepare.outputs.dry-run == 'false' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    # Waits for the required reviewer; only tags v* may deploy to this environment.
-    environment:
-      name: release
-      url: https://central.sonatype.com/artifact/org.open-fitness-framework/off-engine-core/${{ needs.prepare.outputs.version }}
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Java 21 (Temurin, no cache)
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Version and CHANGELOG.md
-        run: scripts/release/check-version "$VERSION"
-
-      - name: Import the signing subkey
-        env:
-          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
-        run: |
-          eval "$(scripts/release/import-signing-key)"
-          echo "GNUPGHOME=$GNUPGHOME" >>"$GITHUB_ENV"
-
-      - name: Build, sign and check the bundle
-        env:
-          MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
-        run: |
-          scripts/release/build-bundle
-          scripts/release/check-bundle target/central-publishing/central-bundle.zip "$VERSION" \
-            --runtime-deps . --verify-signatures
-
-      - name: Upload to the Central Portal and wait for the result
-        env:
-          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-          MAVEN_CENTRAL_TOKEN: ${{ secrets.MAVEN_CENTRAL_TOKEN }}
-        run: scripts/release/upload-bundle target/central-publishing/central-bundle.zip "off-engine $VERSION"
-
-      - name: Remove the signing key
-        if: ${{ always() }}
-        run: |
-          if [ -n "${GNUPGHOME:-}" ]; then
-            gpgconf --kill gpg-agent || true
-            rm -rf "$GNUPGHOME"
-          fi
-
-      - name: Collect the published JARs and the release files
-        run: |
-          mkdir -p dist/maven dist/release
-          for module in spi core checks server cli; do
-            for suffix in "" -sources -javadoc; do
-              cp "off-engine-$module/target/off-engine-$module-$VERSION$suffix.jar" dist/maven/
-            done
-          done
-          cp off-engine-cli/target/ofe.jar "dist/maven/off-engine-cli-$VERSION-all.jar"
-          cp off-engine-cli/target/ofe.jar "dist/release/ofe-$VERSION.jar"
-          scripts/release/python-tarball "$VERSION" dist/release >/dev/null
-
-      - name: Hand the files to the GitHub Release job
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-files-${{ needs.prepare.outputs.version }}
-          path: dist/
-          if-no-files-found: error
-          retention-days: 7
-
-  push-image:
-    name: Push the tested image to GHCR
-    needs: [prepare, image, publish]
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+  release:
+    uses: thorsten-reitz/factory-pipelines/.github/workflows/java-release.yml@v0.4.0
     permissions:
-      contents: read
+      contents: write
       packages: write
-      id-token: write
       attestations: write
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-      INDEX: ${{ needs.image.outputs.index-digest }}
-    steps:
-      - name: Download the tested image
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: image-${{ needs.prepare.outputs.version }}
-          path: image
-
-      - name: Push <version> and <major>.<minor> (same digest, no rebuild, no latest)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ACTOR: ${{ github.actor }}
-        run: |
-          command -v skopeo >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q skopeo; }
-          [ "$(cat image/index-digest)" = "$INDEX" ] || { echo "::error::the image archive is not the tested image $INDEX"; exit 1; }
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin >/dev/null
-          minor=$(echo "$VERSION" | cut -d. -f1,2)
-          digest_of() { echo "sha256:$(skopeo inspect --raw "docker://$1" | sha256sum | cut -d' ' -f1)"; }
-          skopeo copy --all --preserve-digests "oci-archive:image/off-engine-oci.tar:off-engine" "docker://$IMAGE_NAME:$VERSION"
-          [ "$(digest_of "$IMAGE_NAME:$VERSION")" = "$INDEX" ] || { echo "::error::$IMAGE_NAME:$VERSION does not have the tested digest $INDEX"; exit 1; }
-          skopeo copy --all --preserve-digests "docker://$IMAGE_NAME@$INDEX" "docker://$IMAGE_NAME:$minor"
-          [ "$(digest_of "$IMAGE_NAME:$minor")" = "$INDEX" ] || { echo "::error::$IMAGE_NAME:$minor does not have the tested digest $INDEX"; exit 1; }
-          {
-            echo "### Image"
-            echo
-            echo "\`$IMAGE_NAME:$VERSION\` and \`$IMAGE_NAME:$minor\` → \`$INDEX\`"
-          } >>"$GITHUB_STEP_SUMMARY"
-
-      - name: Build provenance attestation of the image
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: ${{ env.IMAGE_NAME }}
-          subject-digest: ${{ needs.image.outputs.index-digest }}
-          push-to-registry: true
-
-  github-release:
-    name: GitHub Release and attestations
-    needs: [prepare, image, publish, push-image]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
       id-token: write
-      attestations: write
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Stop if the release already exists
-        run: |
-          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "::error::A GitHub Release v$VERSION already exists; not creating a second one"
-            exit 1
-          fi
-
-      - name: Download the release files
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-files-${{ needs.prepare.outputs.version }}
-          path: dist
-
-      - name: Download the scan report
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: image-scan-${{ needs.prepare.outputs.version }}
-          path: scan
-
-      - name: SHA256SUMS
-        working-directory: dist/release
-        run: |
-          sha256sum -- * >SHA256SUMS
-          cat SHA256SUMS
-
-      - name: Build provenance attestations (every published JAR, the runnable JAR, the tarball)
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            dist/maven/*.jar
-            dist/release/ofe-*.jar
-            dist/release/*.tar.gz
-
-      - name: Create the GitHub Release
-        env:
-          INDEX: ${{ needs.image.outputs.index-digest }}
-          AMD64: ${{ needs.image.outputs.amd64-digest }}
-          ARM64: ${{ needs.image.outputs.arm64-digest }}
-        run: |
-          scripts/release/release-notes "$VERSION" --image "$IMAGE_NAME" --index-digest "$INDEX" \
-            --platform-digest "linux/amd64=$AMD64" --platform-digest "linux/arm64=$ARM64" \
-            --scan scan/trivy-critical.json >"$RUNNER_TEMP/notes.md"
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "off-engine $VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
-            "dist/release/ofe-$VERSION.jar" \
-            "dist/release/python-attribute-completeness-$VERSION.tar.gz" \
-            dist/release/SHA256SUMS
-
-  next-snapshot:
-    name: Pull request to the next -SNAPSHOT
-    needs: [prepare, github-release]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
       pull-requests: write
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - name: Check out main
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: main
-
-      - name: Open the pull request
-        run: |
-          branch="release/next-snapshot-$VERSION"
-          git switch -c "$branch"
-          next=$(scripts/release/next-snapshot "$VERSION")
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "chore(PROJ-16): prepare the next development version $next"
-          git push origin "$branch"
-          gh pr create --base main --head "$branch" \
-            --title "chore(PROJ-16): prepare the next development version $next" \
-            --body "Released $VERSION. This sets all POMs to $next and adds an empty \"Unreleased\" section to CHANGELOG.md. CI does not start on its own for pull requests opened by the workflow: close and reopen this pull request to run the checks (docs/operations.md section 10)."
+      actions: read
+    with:
+      dry-run: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry-run) || '' }}
+      version: ${{ inputs.version }}
+    # The secrets of the environment "release" (GPG_*, MAVEN_CENTRAL_*), used only by the publish job
+    # bound to that environment, and those of the GitHub App (RELEASE_APP_*) when they exist
+    secrets: inherit

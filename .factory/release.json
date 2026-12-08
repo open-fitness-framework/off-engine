@@ -1,0 +1,30 @@
+{
+  "$schema": "https://raw.githubusercontent.com/thorsten-reitz/factory-pipelines/v0.4.0/schema/release.schema.json",
+  "name": "off-engine",
+  "java": ["21", "25"],
+  "checks": ["scripts/release/check-report-version \"$VERSION\""],
+  "central": {
+    "namespace": "org.open-fitness-framework",
+    "modules": [
+      { "artifactId": "off-engine-parent", "packaging": "pom" },
+      { "artifactId": "off-engine-spi" },
+      { "artifactId": "off-engine-core" },
+      { "artifactId": "off-engine-checks" },
+      { "artifactId": "off-engine-server" },
+      { "artifactId": "off-engine-cli", "classifiers": ["all"] }
+    ],
+    "exclude": ["*-tests.jar"]
+  },
+  "jar": {
+    "path": "off-engine-cli/target/ofe.jar",
+    "asset": "ofe-{version}.jar",
+    "probe": { "args": ["version"], "expect": "^ofe {version} \\(" }
+  },
+  "image": {
+    "name": "ghcr.io/open-fitness-framework/off-engine",
+    "platforms": ["linux/amd64", "linux/arm64"],
+    "test": "./mvnw -B -q -DskipTests install && scripts/release/test-image \"$IMAGE\" \"$VERSION\" \"$COMMIT\""
+  },
+  "assets": ["scripts/release/python-tarball \"$VERSION\" \"$ASSETS\""],
+  "snapshot": { "message": "chore(PROJ-16): prepare the next development version {next}" }
+}

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Tests a release image (PROJ-16 AC-6, AC-11): the image as it will be published, by digest.
+# The release component runs it as image.test (.factory/release.json) against the image in its
+# job registry, after ./mvnw -B -q -DskipTests install.
 #
 #   scripts/release/test-image <image reference> <version> [<commit>]
 #
@@ -28,7 +30,7 @@ TOKEN=$(tr -d '\r\n' <deploy/test-health-token)
 
 error() {
   echo "ERROR: $1" >&2
-  [ "${GITHUB_ACTIONS:-}" = true ] && echo "::error::$1"
+  [ "${GITHUB_ACTIONS:-}" = true ] && echo "::error::$1" >&2
   exit 1
 }
 
