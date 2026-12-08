@@ -29,7 +29,7 @@ Next free ID: PROJ-26
 | PROJ-21 | Plug-in allowlist: opt-in `pluginAllowlist` of SHA-256 digests, unlisted JARs refused before parsing (`PLUGIN_NOT_ALLOWED`), checked bytes are the used bytes, `checks list` shows the entry to approve | Product | Done | [PROJ-21-plugin-allowlist](PROJ-21-plugin-allowlist/) |
 | PROJ-22 | Implementation digests in reports: `assessment.tools` names the exact build of each check (JAR or check directory digest), so that trust policies can pin implementations; needs an issue on the specification repository first | Product | Roadmap | – |
 | PROJ-23 | KMS / HSM signer: a `Signer` that keeps the private key outside the OFE process, so that even code running in the OFE can never take the key away | Product | Roadmap | – |
-| PROJ-24 | External check protocol v2 with artifact access: declared artifact pointers (`artifactParameters`), verified read-only copies in the process's private directory, v1 unchanged, `ofe check-protocol --version 2` | Product | Planned | [PROJ-24-external-check-protocol-v2](PROJ-24-external-check-protocol-v2/) |
+| PROJ-24 | External check protocol v2 with artifact access: declared artifact pointers (`artifactParameters`), verified read-only copies in the process's private directory, v1 unchanged, `ofe check-protocol --version 2` | Product | Done | [PROJ-24-external-check-protocol-v2](PROJ-24-external-check-protocol-v2/) |
 | PROJ-25 | Pinning external check directories: a digest of each external check directory in the registry digest and allowlist entries for it (how links and files outside the directory count is decided in the spec) | Product | Roadmap | – |
 
 **Build order:**
