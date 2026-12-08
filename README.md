@@ -130,12 +130,13 @@ curl -fLO "https://github.com/open-fitness-framework/off-engine/releases/downloa
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-**Build provenance:** every published JAR, the runnable JAR, the Python tarball and the image have a GitHub artifact attestation. It proves that the file was built by the release workflow of this repository from the tagged commit:
+**Build provenance:** every published JAR, the runnable JAR, the Python tarball and the image have a GitHub artifact attestation. It proves that the file was built by the release workflow of this repository from the tagged commit. Releases after 0.2.0 are built by the release component of factory-pipelines, a reusable workflow that this repository's release workflow calls; that workflow signs the attestations, so `gh attestation verify` needs `--signer-repo thorsten-reitz/factory-pipelines` besides `--repo` (the commands in those release notes lack it). For 0.1.0 and 0.2.0, leave `--signer-repo` out:
 
 ```
-gh attestation verify "ofe-$VERSION.jar" --repo open-fitness-framework/off-engine
-gh attestation verify "off-engine-core-$VERSION.jar" --repo open-fitness-framework/off-engine
-gh attestation verify "oci://ghcr.io/open-fitness-framework/off-engine:$VERSION" --repo open-fitness-framework/off-engine
+SIGNER="--signer-repo thorsten-reitz/factory-pipelines"   # empty for 0.1.0 and 0.2.0
+gh attestation verify "ofe-$VERSION.jar" --repo open-fitness-framework/off-engine $SIGNER
+gh attestation verify "off-engine-core-$VERSION.jar" --repo open-fitness-framework/off-engine $SIGNER
+gh attestation verify "oci://ghcr.io/open-fitness-framework/off-engine:$VERSION" --repo open-fitness-framework/off-engine $SIGNER
 ```
 
 The image digests (the index and each platform) are in the release notes; pull by digest (`docker pull ghcr.io/open-fitness-framework/off-engine@sha256:…`) to get exactly the tested image. Only the amd64 image is runtime-tested (test environment and E2E tests); the arm64 image is built and scanned, not started.
@@ -143,7 +144,7 @@ The image digests (the index and each platform) are in the release notes; pull b
 **SBOMs:** every Maven module has a CycloneDX SBOM on Maven Central (classifier `cyclonedx`). The image has an SPDX SBOM per platform, attached to the GitHub Release and attested; the image also carries the SBOM and provenance of its build (`docker buildx imagetools inspect ghcr.io/open-fitness-framework/off-engine:$VERSION --format '{{ json .SBOM }}'`):
 
 ```
-gh attestation verify "oci://ghcr.io/open-fitness-framework/off-engine:$VERSION" --repo open-fitness-framework/off-engine \
+gh attestation verify "oci://ghcr.io/open-fitness-framework/off-engine:$VERSION" --repo open-fitness-framework/off-engine $SIGNER \
   --predicate-type https://spdx.dev/Document/v2.3
 ```
 
