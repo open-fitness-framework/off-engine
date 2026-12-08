@@ -92,6 +92,31 @@ class RunnerCommandTest {
   }
 
   @Test
+  void anInvalidWorkerHeapStopsTheRunnerWithInvalidConfig() {
+    // PROJ-20 AC-15: a permitted runner setting; not a positive number of bytes stops startup
+    assertThat(
+            run(
+                Map.of("OFE_JOB_DIR", jobs.toString(), "OFE_CHECK_WORKER_MAX_HEAP", "0"),
+                "runner",
+                "--state-dir",
+                state.toString()))
+        .isEqualTo(2);
+    assertThat(err.toString())
+        .contains("INVALID_CONFIG")
+        .contains("checkWorkerMaxHeap")
+        .doesNotContain("RUNNER_CONFIG_NOT_ALLOWED");
+    assertThat(
+            run(
+                Map.of("OFE_JOB_DIR", jobs.toString()),
+                "runner",
+                "--check-worker-max-heap",
+                "1g",
+                "--state-dir",
+                state.toString()))
+        .isEqualTo(2);
+  }
+
+  @Test
   void aMissingJobDirectoryIsAnInternalError() {
     assertThat(run(Map.of(), "runner", "--job-dir", jobs.resolve("missing").toString()))
         .isEqualTo(3);
