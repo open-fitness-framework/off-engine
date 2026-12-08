@@ -126,6 +126,37 @@ class BindingCommandsTest {
     assertThat(Files.readAllBytes(file)).isEqualTo(CheckProtocol.v1().bytes());
   }
 
+  @Test
+  void checkProtocolVersionChoosesTheSchemaAndV1StaysTheDefault() throws IOException {
+    // PROJ-24 AC-1
+    assertThat(run("check-protocol", "--version", "1")).isZero();
+    assertThat(out.toByteArray()).isEqualTo(CheckProtocol.v1().bytes());
+    assertThat(run("check-protocol", "--version", "2")).isZero();
+    assertThat(out.toByteArray()).isEqualTo(CheckProtocol.v2().bytes());
+    assertThat(stdout())
+        .contains("\"$id\": \"https://open-fitness-framework.org/ofe/check-protocol/v2\"");
+    for (String flag : List.of("--ref", "--json")) {
+      assertThat(run("check-protocol", "--version", "2", flag)).isZero();
+      assertThat(stdout())
+          .isEqualTo(
+              "{\"digest\":{\"algorithm\":\"sha-256\",\"value\":\""
+                  + Digests.sha256(CheckProtocol.v2().bytes()).value()
+                  + "\"},\"id\":\"https://open-fitness-framework.org/ofe/check-protocol/v2\"}");
+    }
+    Path file = tmp.resolve("protocol-v2.json");
+    assertThat(run("check-protocol", "--version", "2", "--out", file.toString())).isZero();
+    assertThat(Files.readAllBytes(file)).isEqualTo(CheckProtocol.v2().bytes());
+    assertThat(run("check-protocol", "--version", "3")).isEqualTo(2);
+    assertThat(err.toString()).contains("Unknown protocol version 3");
+    assertThat(stdout()).isEmpty();
+    assertThat(run("check-protocol", "--version", "two")).isEqualTo(2);
+    assertThat(run("check-protocol", "--help")).isZero();
+    CommandLine protocol =
+        java.util.Objects.requireNonNull(
+            new CommandLine(new Ofe(out)).getSubcommands().get("check-protocol"));
+    assertThat(protocol.getUsageMessage()).contains("--version=<n>").doesNotContain("-V,");
+  }
+
   // ---------------------------------------------------------------- bind
 
   @Test

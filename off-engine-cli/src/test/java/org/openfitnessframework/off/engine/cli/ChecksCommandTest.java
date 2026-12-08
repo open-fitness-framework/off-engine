@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.openfitnessframework.off.engine.OffEngineInfo;
 import org.openfitnessframework.off.engine.checks.OfeDefinitions;
+import org.openfitnessframework.off.engine.testchecks.ArtifactReaderChecks;
 import org.openfitnessframework.off.engine.testchecks.TestDefinitions;
 import org.openfitnessframework.off.engine.testchecks.TestDefinitions.Definition;
 import org.openfitnessframework.off.engine.testchecks.TestJars;
@@ -292,7 +293,53 @@ class ChecksCommandTest {
                 + REFERENCE_CHECKS.resolve("python-attribute-completeness")
                 + "\",\"id\":\""
                 + PYTHON_ID
-                + "\",\"source\":\"external\",\"version\":\"1.0.0\"}");
+                + "\",\"protocol\":\"https://open-fitness-framework.org/ofe/check-protocol/v1\","
+                + "\"protocolVersion\":1,\"source\":\"external\",\"version\":\"1.0.0\"}");
+  }
+
+  // ------------------------------------------------------------------- protocol v2 (PROJ-24)
+
+  @Test
+  void listsTheProtocolVersionAndTheArtifactPointers() throws IOException {
+    // AC-14
+    Path ext = Files.createDirectories(temp.resolve("ext"));
+    Path v2 = ArtifactReaderChecks.v2Check(ext);
+    assertThat(run("checks", "list", "--external-checks-dir", ext.toString())).isZero();
+    assertThat(out.toString())
+        .contains(ArtifactReaderChecks.V2_ID + " 1.0.0  [external: " + v2 + "]")
+        .contains(
+            "  protocol v2  artifactParameters: "
+                + String.join(", ", ArtifactReaderChecks.POINTERS));
+    out.getBuffer().setLength(0);
+    assertThat(
+            run(
+                "checks",
+                "list",
+                "--external-checks-dir",
+                REFERENCE_CHECKS.toString(),
+                "--checks-disable",
+                JAVA_COMPLETENESS))
+        .isZero();
+    assertThat(out.toString()).contains("  protocol v1").doesNotContain("artifactParameters");
+  }
+
+  @Test
+  void listsTheProtocolVersionAndTheArtifactPointersAsJson() throws IOException {
+    // AC-14
+    Path ext = Files.createDirectories(temp.resolve("ext"));
+    ArtifactReaderChecks.v2Check(ext);
+    assertThat(run("checks", "list", "--json", "--external-checks-dir", ext.toString())).isZero();
+    StringBuilder pointers = new StringBuilder();
+    for (String pointer : ArtifactReaderChecks.POINTERS) {
+      pointers.append(pointers.isEmpty() ? "" : ",").append('"').append(pointer).append('"');
+    }
+    assertThat(out.toString())
+        .contains("{\"artifactParameters\":[" + pointers + "],\"definitions\":")
+        .contains(
+            "\"id\":\""
+                + ArtifactReaderChecks.V2_ID
+                + "\",\"protocol\":\"https://open-fitness-framework.org/ofe/check-protocol/v2\","
+                + "\"protocolVersion\":2,\"source\":\"external\"");
   }
 
   @Test

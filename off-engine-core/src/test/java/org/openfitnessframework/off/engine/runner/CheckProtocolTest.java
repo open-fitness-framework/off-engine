@@ -293,11 +293,16 @@ public class CheckProtocolTest {
     String twice = declaration("").replace("[" + REF + "]", "[" + REF + "," + REF + "]");
     assertThat(violations(twice, "declaration")).isNotEmpty();
     assertThat(Declarations.read(twice.getBytes(StandardCharsets.UTF_8)).problems()).isNotEmpty();
-    String other = declaration("").replace("/v1", "/v2");
+    String other = declaration("").replace("/v1", "/v3");
     assertThat(violations(other, "declaration")).isNotEmpty();
     Declarations.Result read = Declarations.read(other.getBytes(StandardCharsets.UTF_8));
     assertThat(read.problems()).isEmpty();
-    assertThat(read.unsupportedProtocol()).endsWith("/v2");
+    assertThat(read.unsupportedProtocol()).endsWith("/v3");
+    // PROJ-24: v2 is spoken now, but a v1 schema never accepts it
+    String v2 = declaration("").replace("/v1", "/v2");
+    assertThat(violations(v2, "declaration")).isNotEmpty();
+    assertThat(Declarations.read(v2.getBytes(StandardCharsets.UTF_8)).unsupportedProtocol())
+        .isNull();
     assertThat(Declarations.read("{".getBytes(StandardCharsets.UTF_8)).problems()).isNotEmpty();
   }
 }

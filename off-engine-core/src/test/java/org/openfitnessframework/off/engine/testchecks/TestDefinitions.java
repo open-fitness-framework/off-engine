@@ -47,6 +47,22 @@ public final class TestDefinitions {
             .value());
   }
 
+  /** A test definition whose parameters may be any object (PROJ-24: artifact references). */
+  public static Definition open(String id) {
+    return of(
+        AssertionDefinition.builder()
+            .id(id)
+            .version("1.0.0")
+            .kind(RecordKind.TEST)
+            .name("Test definition " + id)
+            .assessedProperty("artifacts readable")
+            .parameterSchema(json("{\"type\":\"object\"}"))
+            .interpretation("passed when the check ran")
+            .indeterminateCases(List.of())
+            .build()
+            .value());
+  }
+
   /**
    * A measurement definition: integer in {@link #UNIT}, range 0 … 100, required detail {@code
    * count}; parameters need a string {@code layer}.
