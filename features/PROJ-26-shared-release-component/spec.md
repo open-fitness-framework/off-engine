@@ -6,7 +6,7 @@
 ## Dependencies
 - PROJ-16 (release: what is published, the image test, the Python tarball, the report version check; its spec is amended by this feature)
 - PROJ-2 (CI, `Dockerfile`, `deploy/compose.test.yml`), PROJ-10 (`scripts/appendix-a-demo`), PROJ-11 (the Python reference check in the tarball)
-- External: the release component `java-release` of factory-pipelines **v0.4.0**: the wrapper `.github/workflows/java-release.yml`, `schema/release.schema.json`, `templates/java-release.yml`, `templates/java-release-prepare.sh`; docs `java-release/README.md`, plan `java-release/MIGRATION-OFF.md`, section "off-engine"
+- External: the release component `java-release` of factory-pipelines **v0.4.0**: the stages `.github/workflows/java-release-build.yml` and `java-release-publish.yml`, `schema/release.schema.json`, `templates/java-release.yml`, `templates/java-release-prepare.sh`; docs `java-release/README.md`, plan `java-release/MIGRATION-OFF.md`, section "off-engine"
 - External: `delivery.yml` of factory-pipelines v0.4.0 (docs-only skip, `actions: read`)
 
 ## Prerequisites (human)
@@ -36,9 +36,9 @@ Needed before the first rehearsal after the merge, not for building this feature
 ## Acceptance Criteria
 
 **Release workflow**
-- [ ] AC-1: Given `.github/workflows/release.yml`, then it has one job that calls `thorsten-reitz/factory-pipelines/.github/workflows/java-release.yml@v0.4.0` (build, approval and publish in one call, no gate of its own), passes the inputs `dry-run` (only on a manual run) and `version`, and `secrets: inherit`.
+- [ ] AC-1: Given `.github/workflows/release.yml`, then it calls the two stages of factory-pipelines v0.4.0 directly, with no gate between them: the job `build` calls `thorsten-reitz/factory-pipelines/.github/workflows/java-release-build.yml@v0.4.0` with the inputs `dry-run` (only on a manual run) and `version`; the job `publish` needs it, does not run in a dry run, and calls `java-release-publish.yml@v0.4.0` (the same version) with the build stage's `result` and the secrets `GPG_PRIVATE_KEY`, `GPG_PASSPHRASE`, `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_TOKEN`, `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY` passed **by name**, never with `secrets: inherit`. _(changed after off-core's rehearsal `v0.2.0-rc.2`)_
 - [ ] AC-2: Given the workflow, then it starts on every tag (so that a wrong tag form fails visibly), on a manual run with the inputs `dry-run` (default on) and `version`, and on pull requests that change `.github/workflows/release.yml`, `.factory/release.json`, `scripts/release/**`, `Dockerfile`, `.dockerignore`, a `pom.xml` or `.mvn/**`; a pull request that changes only `CHANGELOG.md` does not start it. A newer push to a pull request cancels its running dry run; releases and manual runs always finish.
-- [ ] AC-3: Given the workflow, then the default permission is `contents: read`, and the release job gets exactly `contents: write`, `packages: write`, `attestations: write`, `id-token: write`, `pull-requests: write` and `actions: read`. `actionlint` passes.
+- [ ] AC-3: Given the workflow, then the default permission is `contents: read`; the job `build` gets exactly `contents: read`, `id-token: write`, `actions: read` and `packages: read`, and the job `publish` exactly `contents: write`, `packages: write`, `attestations: write`, `id-token: write` and `pull-requests: write` (the sets of the component's README for the two stages). `actionlint` passes. _(changed after off-core's rehearsal `v0.2.0-rc.2`)_
 
 **Configuration**
 - [ ] AC-4: Given `.factory/release.json`, then it is valid against `schema/release.schema.json` of factory-pipelines v0.4.0 and configures: name `off-engine`; checks on Java 21 and 25; the own check `scripts/release/check-report-version "$VERSION"`; Maven Central under the namespace `org.open-fitness-framework` with exactly the modules `off-engine-parent` (POM), `off-engine-spi`, `off-engine-core`, `off-engine-checks`, `off-engine-server` and `off-engine-cli` (with the classifier `all`), and the test JARs (`*-tests.jar`) excluded from the bundle; the runnable JAR `off-engine-cli/target/ofe.jar`, published as `ofe-X.Y.Z.jar`, whose `version` command must print a first line starting with `ofe X.Y.Z (`; the image `ghcr.io/open-fitness-framework/off-engine` for `linux/amd64` and `linux/arm64`, tested with `scripts/release/test-image` after a Maven install; the extra release file from `scripts/release/python-tarball "$VERSION" "$ASSETS"`; the snapshot commit message `chore(PROJ-16): prepare the next development version X.Y.Z+1-SNAPSHOT`. Everything else keeps the component's defaults (environment `release`, scan, `X.Y` tag, rehearsal image `off-engine-rehearsal`, `CHANGELOG.md`, per-module SBOMs and `META-INF/LICENSE` checks).
@@ -88,14 +88,15 @@ Needed before the first rehearsal after the merge, not for building this feature
 
 ## Technical Requirements (optional)
 - The configuration follows the draft of `java-release/MIGRATION-OFF.md` (v0.4.0), section "off-engine". Whether `build.reproducible` keeps the component's default (all modules) is decided in the build; the published JARs and `ofe.jar` must be compared.
-- `.github/workflows/release.yml` follows `templates/java-release.yml` of v0.4.0 and `scripts/release/prepare` follows `templates/java-release-prepare.sh`; only comments and messages are translated to English.
+- `.github/workflows/release.yml` follows the two-stage form of `java-release/README.md` (v0.4.0, "Eigene Gates", without a gate) instead of `templates/java-release.yml`, with named secrets; `scripts/release/prepare` follows `templates/java-release-prepare.sh` (its version lookup also matches `java-release-build.yml@`); only comments and messages are translated to English.
 - Bumping factory-pipelines later changes `release.yml`, `delivery.yml`, and the schema URLs of the `delivery-config` and `release-config` checks together.
 
 ## Open Questions
 - [ ] _none_
 
 ## Product Decisions
-- off-engine's release moves onto the shared component of factory-pipelines v0.4.0 through the wrapper `java-release.yml`, last of the three OFF repositories, because it has no gate of its own (2026-12-08).
+- off-engine's release moves onto the shared component of factory-pipelines v0.4.0, last of the three OFF repositories; it has no gate of its own (2026-12-08).
+- `release.yml` calls the two stages directly and passes the secrets by name, instead of the wrapper `java-release.yml` with `secrets: inherit`: off-core's rehearsal `v0.2.0-rc.2` failed in the preflight after the approval because all four secrets of the environment `release` arrived empty. `secrets: inherit` only works for reusable workflows of the same organization or enterprise, factory-pipelines belongs to another owner, and an environment secret the caller does not pass resolves to an empty string (GitHub docs, "Reuse workflows"). The two-stage form has one hop, so it does not depend on the wrapper forwarding them with `inherit`; the same change as off-core#86 (user decision, 2026-12-08).
 - Built in this session as one pull request instead of through the factory: it is workflow and configuration work whose proof is the release dry run on GitHub, as for off-catalogue PROJ-17 (2026-12-08).
 - The release notes no longer say that the arm64 image is not runtime-tested; `README.md` says it for every release (2026-12-08).
 - A `release-config` check validates `.factory/release.json` on every CI run and factory build, like `delivery-config` (2026-12-08).

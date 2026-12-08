@@ -50,7 +50,7 @@
 **Dry run**
 - [ ] AC-15: Given the workflow started manually with `dry-run: true` and a version, or the component's commands locally, then AC-1 to AC-3, AC-6, AC-10 and AC-11 run, signing uses a key generated for the run, no secret of `release` is accessed, and nothing is uploaded or pushed; the staged artifacts and the bundle are checked against the Central rules and kept as workflow artifacts (PROJ-26: the build stage of the release component).
 - [ ] AC-16: Given a pull request that changes the release workflow, `.factory/release.json` (PROJ-26), its scripts, the `Dockerfile` or POM packaging, then CI runs the dry run.
-- [ ] AC-17: Given the release workflow, then actions are pinned to commit SHAs (in the component), `actionlint` passes, and the secrets of `release` are read only by the publish job bound to `release`; the project's workflow passes them with `secrets: inherit` (PROJ-26).
+- [ ] AC-17: Given the release workflow, then actions are pinned to commit SHAs (in the component), `actionlint` passes, and the secrets of `release` are read only by the publish job bound to `release`; the project's workflow passes them by name, never with `secrets: inherit`, which passes nothing to a reusable workflow of another owner (PROJ-26).
 
 **Documentation**
 - [ ] AC-18: Given `CHANGELOG.md`, then it exists in Keep a Changelog form with a section for `0.1.0` and an "Unreleased" section.
