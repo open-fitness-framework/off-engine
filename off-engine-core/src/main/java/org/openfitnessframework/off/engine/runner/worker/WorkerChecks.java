@@ -87,7 +87,11 @@ public final class WorkerChecks implements JobChecks {
       Path privateDirectory,
       Instant deadline)
       throws IOException {
-    endJob();
+    if (current != null) {
+      // normally ended by the server already; the wipe runs only then, never during this run,
+      // whose private directory below the state directory exists already
+      endJob();
+    }
     before = descendants();
     long started = System.nanoTime();
     WorkerJob job =
