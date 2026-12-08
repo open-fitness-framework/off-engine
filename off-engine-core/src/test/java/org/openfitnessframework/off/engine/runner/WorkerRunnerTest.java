@@ -31,6 +31,9 @@ import org.openfitnessframework.off.engine.runner.worker.WorkerChecks;
 import org.openfitnessframework.off.engine.runner.worker.WorkerSettings;
 import org.openfitnessframework.off.engine.runner.worker.WorkerTestChecks;
 import org.openfitnessframework.off.engine.runner.worker.WorkerTesting;
+import org.openfitnessframework.off.engine.spi.Check;
+import org.openfitnessframework.off.engine.testchecks.TestDefinitions;
+import org.openfitnessframework.off.engine.testchecks.TestDefinitions.Definition;
 import org.slf4j.LoggerFactory;
 
 /**
@@ -63,20 +66,22 @@ class WorkerRunnerTest {
     start(settings, WorkerTesting.settings());
   }
 
-  private void start(ExecutionSettings settings, WorkerSettings workerSettings)
+  private void start(
+      ExecutionSettings settings, WorkerSettings workerSettings, ExternalCheck... external)
       throws InterruptedException {
+    List<Check> all =
+        new java.util.ArrayList<>(
+            List.of(
+                new WorkerTestChecks.Pass(),
+                new WorkerTestChecks.Exit(),
+                new WorkerTestChecks.Hang(),
+                new WorkerTestChecks.Counter(),
+                new WorkerTestChecks.Spawn(),
+                new WorkerTestChecks.Noisy(),
+                new WorkerTestChecks.Tamper()));
     fixture =
         new RunnerFixture(
-            volume,
-            privateRoot,
-            settings,
-            new WorkerTestChecks.Pass(),
-            new WorkerTestChecks.Exit(),
-            new WorkerTestChecks.Hang(),
-            new WorkerTestChecks.Counter(),
-            new WorkerTestChecks.Spawn(),
-            new WorkerTestChecks.Noisy(),
-            new WorkerTestChecks.Tamper());
+            volume, privateRoot, settings, List.of(external), all.toArray(new Check[0]));
     checks =
         new WorkerChecks(
             fixture.registry,
@@ -86,7 +91,11 @@ class WorkerRunnerTest {
             Clock.systemUTC(),
             ArtifactDirectories.none(),
             workers,
-            wipes::incrementAndGet);
+            () -> {
+              wipes.incrementAndGet();
+              // the real wipe of the runner's state directory (here: the private root)
+              RunnerHost.wipe(privateRoot, java.util.Set.of());
+            });
     RunnerServer server =
         RunnerServer.start(volume, fixture.registry, checks, fixture.hello, privateRoot, null);
     remote = fixture.remote();
@@ -280,5 +289,43 @@ class WorkerRunnerTest {
     start(SETTINGS, WorkerTesting.settings().withLauncher(List.of(), "org.example.Missing"));
     assertRunnerFailed();
     assertThat(lines()).anySatisfy(l -> assertThat(l).startsWith("runner.worker_not_ready"));
+  }
+
+  @Test
+  void anExternalCheckOfAJobWithWorkersRunsAndItsEvidenceIsSealed(@TempDir Path dir)
+      throws Exception {
+    // EC-1 / AC-20: external checks run in the runner as before, next to the job's workers; the
+    // wipe between jobs never removes the running job's private directory
+    Definition ext = TestDefinitions.test("https://example.org/w/external");
+    ExternalTestChecks.python(
+        dir,
+        "ext",
+        "https://example.org/checks/w-ext",
+        List.of(ext),
+        """
+        with open(os.path.join(req['outputDir'], 'ext.txt'), 'w') as f:
+            f.write('external')
+        respond({'protocol': P, 'result': {'kind': 'test', 'outcome': 'earl:passed'},
+                 'evidence': [{'path': 'ext.txt', 'mediaType': 'text/plain', 'role': 'log'}]})
+        """);
+    fixture.close();
+    checks.close();
+    start(
+        SETTINGS,
+        WorkerTesting.settings(),
+        ExternalTestChecks.load(dir, LaunchSettings.defaults()));
+    for (int i = 0; i < 2; i++) {
+      List<StatementResult> results =
+          run(
+              RunnerFixture.statement("a", WorkerTestChecks.PASS),
+              RunnerFixture.statement("b", ext));
+      assertThat(results.get(0).record().result().outcome()).isEqualTo(Outcome.PASSED);
+      assertThat(results.get(1).record().result().outcome())
+          .as("%s", results.get(1).record())
+          .isEqualTo(Outcome.PASSED);
+      assertThat(results.get(1).evidence())
+          .singleElement()
+          .satisfies(e -> assertThat(e.sealedSha256()).isNotNull());
+    }
   }
 }

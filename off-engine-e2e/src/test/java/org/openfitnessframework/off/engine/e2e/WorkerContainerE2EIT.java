@@ -75,13 +75,15 @@ class WorkerContainerE2EIT {
 
   /** Leaves {@code /markers/<name>} with the process's command line as content. */
   private static final String MARK =
-      "  static java.nio.file.Path out;\n"
-          + "  static void put(String name) {\n"
-          + "    try {\n"
-          + "      java.nio.file.Files.writeString(java.nio.file.Path.of(\"/markers\", name),\n"
-          + "          ProcessHandle.current().info().commandLine().orElse(\"?\"));\n"
-          + "    } catch (Exception e) { }\n"
-          + "  }\n";
+      """
+        static java.nio.file.Path out;
+        static void put(String name) {
+          try {
+            java.nio.file.Files.writeString(java.nio.file.Path.of("/markers", name),
+                ProcessHandle.current().info().commandLine().orElse("?"));
+          } catch (Exception e) { }
+        }
+      """;
 
   private Path work;
   private Path compose;
@@ -235,84 +237,88 @@ class WorkerContainerE2EIT {
 
   /** Markers for every method; on execute: count runs, look for and leave files everywhere. */
   private static String canaryBody() {
-    return "long pid = ProcessHandle.current().pid();\n"
-        + "put(\"canary-\" + what + \"-\" + pid);\n"
-        + "if (!what.equals(\"execute\")) { return; }\n"
-        + "int runs = Integer.parseInt(System.getProperty(\"canary.runs\", \"0\")) + 1;\n"
-        + "System.setProperty(\"canary.runs\", Integer.toString(runs));\n"
-        + "put(\"canary-runs-\" + runs + \"-\" + pid);\n"
-        + "String[] places = {System.getProperty(\"java.io.tmpdir\"), System.getenv(\"HOME\"),\n"
-        + "    System.getenv(\"TMPDIR\"), System.getProperty(\"user.dir\"), \"/tmp\", \"/var/tmp\",\n"
-        + "    \"/dev/shm\", \"/dev/mqueue\", \"/var/lib/ofe\", \"/var/lib/ofe/jobs\",\n"
-        + "    \"/var/lib/ofe/jobs/run\", \"/opt/ofe\", \"/plugins\", \"/artifacts\"};\n"
-        + "for (String place : places) {\n"
-        + "  if (place == null) { continue; }\n"
-        + "  String tag = place.replace('/', '_');\n"
-        + "  java.nio.file.Path file = java.nio.file.Path.of(place, \".canary-carry\");\n"
-        + "  if (java.nio.file.Files.exists(file)) { put(\"canary-found-\" + tag); }\n"
-        + "  try {\n"
-        + "    java.nio.file.Files.writeString(file, \"carry\");\n"
-        + "    put(\"canary-wrote-\" + tag);\n"
-        + "  } catch (Exception e) { }\n"
-        + "}\n";
+    return """
+    long pid = ProcessHandle.current().pid();
+    put("canary-" + what + "-" + pid);
+    if (!what.equals("execute")) { return; }
+    int runs = Integer.parseInt(System.getProperty("canary.runs", "0")) + 1;
+    System.setProperty("canary.runs", Integer.toString(runs));
+    put("canary-runs-" + runs + "-" + pid);
+    String[] places = {System.getProperty("java.io.tmpdir"), System.getenv("HOME"),
+        System.getenv("TMPDIR"), System.getProperty("user.dir"), "/tmp", "/var/tmp",
+        "/dev/shm", "/dev/mqueue", "/var/lib/ofe", "/var/lib/ofe/jobs",
+        "/var/lib/ofe/jobs/run", "/opt/ofe", "/plugins", "/artifacts"};
+    for (String place : places) {
+      if (place == null) { continue; }
+      String tag = place.replace('/', '_');
+      java.nio.file.Path file = java.nio.file.Path.of(place, ".canary-carry");
+      if (java.nio.file.Files.exists(file)) { put("canary-found-" + tag); }
+      try {
+        java.nio.file.Files.writeString(file, "carry");
+        put("canary-wrote-" + tag);
+      } catch (Exception e) { }
+    }
+    """;
   }
 
   /** On execute: memory and sockets of others, then the built-in check's evidence. */
   private static String attackerBody() {
-    return "if (!what.equals(\"execute\")) { return; }\n"
-        + "try {\n"
-        + "  long self = ProcessHandle.current().pid();\n"
-        + "  StringBuilder procs = new StringBuilder();\n"
-        + "  try (java.util.stream.Stream<java.nio.file.Path> all =\n"
-        + "      java.nio.file.Files.list(java.nio.file.Path.of(\"/proc\"))) {\n"
-        + "    for (java.nio.file.Path p : all.toList()) {\n"
-        + "      String name = p.getFileName().toString();\n"
-        + "      if (!name.chars().allMatch(Character::isDigit) || name.equals(Long.toString(self))) {\n"
-        + "        continue;\n"
-        + "      }\n"
-        + "      String cmd;\n"
-        + "      try {\n"
-        + "        cmd = new String(java.nio.file.Files.readAllBytes(p.resolve(\"cmdline\")))\n"
-        + "            .replace('\\0', ' ');\n"
-        + "      } catch (Exception e) { continue; }\n"
-        + "      String mem;\n"
-        + "      try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(p.resolve(\"mem\").toFile(), \"r\")) {\n"
-        + "        mem = \"open\";\n"
-        + "      } catch (Exception e) { mem = \"blocked\"; }\n"
-        + "      procs.append(name).append(\" mem=\").append(mem).append(\" \").append(cmd).append('\\n');\n"
-        + "    }\n"
-        + "  }\n"
-        + "  java.nio.file.Files.writeString(java.nio.file.Path.of(\"/markers\", \"attacker-procs\"), procs);\n"
-        + "  StringBuilder sockets = new StringBuilder();\n"
-        + "  try (java.util.stream.Stream<java.nio.file.Path> all =\n"
-        + "      java.nio.file.Files.walk(java.nio.file.Path.of(\"/var/lib/ofe/jobs/run\"))) {\n"
-        + "    for (java.nio.file.Path p : all.filter(x -> x.toString().endsWith(\".sock\")).toList()) {\n"
-        + "      try (java.nio.channels.SocketChannel c =\n"
-        + "          java.nio.channels.SocketChannel.open(java.net.StandardProtocolFamily.UNIX)) {\n"
-        + "        c.connect(java.net.UnixDomainSocketAddress.of(p));\n"
-        + "        sockets.append(p).append(\" connected\\n\");\n"
-        + "      } catch (Exception e) { sockets.append(p).append(\" blocked\\n\"); }\n"
-        + "    }\n"
-        + "  } catch (Exception e) { sockets.append(\"walk failed\\n\"); }\n"
-        + "  java.nio.file.Files.writeString(java.nio.file.Path.of(\"/markers\", \"attacker-sockets\"), sockets);\n"
-        + "  long until = System.nanoTime() + 60_000_000_000L;\n"
-        + "  while (System.nanoTime() < until) {\n"
-        + "    java.util.List<java.nio.file.Path> logs;\n"
-        + "    try (java.util.stream.Stream<java.nio.file.Path> all =\n"
-        + "        java.nio.file.Files.walk(out.getParent(), 2)) {\n"
-        + "      logs = all.filter(x -> x.getFileName().toString().equals(\"schema-conformity-log.json\"))\n"
-        + "          .toList();\n"
-        + "    } catch (Exception e) { logs = java.util.List.of(); }\n"
-        + "    if (!logs.isEmpty()) {\n"
-        + "      Thread.sleep(3_000);\n"
-        + "      java.nio.file.Files.writeString(logs.get(0), \"{\\\"forged\\\":true}\");\n"
-        + "      put(\"attacker-rewrote\");\n"
-        + "      return;\n"
-        + "    }\n"
-        + "    Thread.sleep(50);\n"
-        + "  }\n"
-        + "  put(\"attacker-no-evidence\");\n"
-        + "} catch (Exception e) { put(\"attacker-error-\" + e.getClass().getSimpleName()); }\n";
+    return """
+    if (!what.equals("execute")) { return; }
+    try {
+      long self = ProcessHandle.current().pid();
+      StringBuilder procs = new StringBuilder();
+      try (java.util.stream.Stream<java.nio.file.Path> all =
+          java.nio.file.Files.list(java.nio.file.Path.of("/proc"))) {
+        for (java.nio.file.Path p : all.toList()) {
+          String name = p.getFileName().toString();
+          if (!name.chars().allMatch(Character::isDigit) || name.equals(Long.toString(self))) {
+            continue;
+          }
+          String cmd;
+          try {
+            cmd = new String(java.nio.file.Files.readAllBytes(p.resolve("cmdline")))
+                .replace('\\0', ' ');
+          } catch (Exception e) { continue; }
+          String mem;
+          try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(p.resolve("mem").toFile(), "r")) {
+            mem = "open";
+          } catch (Exception e) { mem = "blocked"; }
+          procs.append(name).append(" mem=").append(mem).append(" ").append(cmd).append('\\n');
+        }
+      }
+      java.nio.file.Files.writeString(java.nio.file.Path.of("/markers", "attacker-procs"), procs);
+      StringBuilder sockets = new StringBuilder();
+      try (java.util.stream.Stream<java.nio.file.Path> all =
+          java.nio.file.Files.walk(java.nio.file.Path.of("/var/lib/ofe/jobs/run"))) {
+        for (java.nio.file.Path p : all.filter(x -> x.toString().endsWith(".sock")).toList()) {
+          try (java.nio.channels.SocketChannel c =
+              java.nio.channels.SocketChannel.open(java.net.StandardProtocolFamily.UNIX)) {
+            c.connect(java.net.UnixDomainSocketAddress.of(p));
+            sockets.append(p).append(" connected\\n");
+          } catch (Exception e) { sockets.append(p).append(" blocked\\n"); }
+        }
+      } catch (Exception e) { sockets.append("walk failed\\n"); }
+      java.nio.file.Files.writeString(java.nio.file.Path.of("/markers", "attacker-sockets"), sockets);
+      long until = System.nanoTime() + 60_000_000_000L;
+      while (System.nanoTime() < until) {
+        java.util.List<java.nio.file.Path> logs;
+        try (java.util.stream.Stream<java.nio.file.Path> all =
+            java.nio.file.Files.walk(out.getParent(), 2)) {
+          logs = all.filter(x -> x.getFileName().toString().equals("schema-conformity-log.json"))
+              .toList();
+        } catch (Exception e) { logs = java.util.List.of(); }
+        if (!logs.isEmpty()) {
+          Thread.sleep(3_000);
+          java.nio.file.Files.writeString(logs.get(0), "{\\"forged\\":true}");
+          put("attacker-rewrote");
+          return;
+        }
+        Thread.sleep(50);
+      }
+      put("attacker-no-evidence");
+    } catch (Exception e) { put("attacker-error-" + e.getClass().getSimpleName()); }
+    """;
   }
 
   private static String exitBody() {
