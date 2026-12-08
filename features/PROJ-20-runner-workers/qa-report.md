@@ -24,7 +24,7 @@
 - ✅ AC-13: timeout → `CHECK_TIMEOUT`, the same worker runs the next statement (`WorkerRunnerTest.aTimeoutLeavesTheWorkerRunning…`).
 - ✅ AC-14: stderr at most 64 KiB, escaped, `runner.worker_stderr`; stdout discarded (`WorkerRunnerTest.stderrIsLoggedEscapedAndAtMost64KiB`, `WorkerProcessTest`).
 - ✅ AC-15: `checkWorkerMaxHeap` (file, env, CLI), default 1 GiB, `-Xmx` on every worker incl. verification workers, invalid → `INVALID_CONFIG` (`WorkerSettingsTest`, `RunnerCommandTest`).
-- ✅ AC-16: `runner.worker_started` with source and duration; histogram `ofe_runner_worker_start_seconds` (`OfeMetricsTest`); start time never counts against `checkTimeout` (job deadline moves by the start, at most 20 s). See "Open decision".
+- ✅ AC-16: `runner.worker_started` with source and duration; histogram `ofe_runner_worker_start_seconds` (`OfeMetricsTest`); start time never counts against `checkTimeout` (job deadline moves by the start, at most 20 s); the times reach the OFE through `workerStarts` in `result` and are filtered as untrusted. See "Decision on worker start times".
 - ✅ AC-17: `--probe` unchanged; ready file now `run/ofe-runner.ready` on the job volume, no `/tmp` needed (`RunnerCommandTest`).
 - ✅ AC-18: compose files: 3 GiB, 1024 processes, runner heap via `JAVA_OPTS`, no `/tmp`; `WorkerContainerE2EIT` covers AC-3, AC-6, AC-8, AC-10, AC-20 against the built image (pipeline only).
 - ✅ AC-19: `docs/operations.md`, `docs/stack.md`, `CHANGELOG.md` updated (worker model, sizing rule, `/tmp`, setting, events, metric, limitations, Yama, protocol v4).
@@ -52,8 +52,8 @@
 - Remaining, documented: same-user signals and file access within a job, the race before a statement reports, external checks' standard streams via `/proc/<pid>/fd`.
 - No record contents, tokens or keys in logs; worker stderr escaped and capped.
 
-## Open decision
-The spec says runner protocol v4 changes only the evidence digests (Technical Requirements). To make `ofe_runner_worker_start_seconds` visible at all (the runner has no metrics port), `result` also carries an optional `workerStarts` member, which the OFE logs and records. This is asked on the issue.
+## Decision on worker start times
+Resolved: to make `ofe_runner_worker_start_seconds` visible at all (the runner has no metrics port), `result` also carries an optional `workerStarts` member, which the OFE logs and records. The human chose this option on #85 and revised the spec (#86, AC-16, AC-20). The OFE filters the reported times as untrusted (longer than the wait, duplicate sources, more starts than statements are left out); `RunnerRoundTripTest.implausibleWorkerStartsAreIgnored` covers this.
 
 ## Automated Tests
 - Unit/integration (core): `WorkerRunnerTest` (10), `PluginValidationTest` (+5), `WorkerMainTest` (7), `WorkerSettingsTest`, `WorkerChecksTest`, `WorkerProcessTest`, `MemoryJarLoaderTest`, `RunnerHostTest`, `EvidenceSealsTest`, `EvidenceSealTest`, `RunnerMessagesTest` (+2); server `OfeMetricsTest` (+1); CLI `RunnerCommandTest` (+1). Workers in tests run with the coverage agent.
