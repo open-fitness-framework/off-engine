@@ -22,7 +22,7 @@
 - Separate OS users, PID or mount namespaces or kernel file sandboxes (such as Landlock) per worker; preventing a worker from sending signals to its siblings or from reaching their files in the same job (accepted limitations, see AC-9)
 - One process per statement
 - A timing budget as an acceptance criterion; the cost is made visible instead (AC-16)
-- Changes to reports; changes to the runner protocol beyond the evidence digests of AC-20
+- Changes to reports; changes to the runner protocol beyond the evidence digests of AC-20 and the worker start times of AC-16; a metrics port on the runner
 - The plug-in allowlist (PROJ-21) and pinning external check directories (PROJ-25)
 
 ## Acceptance Criteria
@@ -51,7 +51,7 @@
 
 **Resources and visibility**
 - [ ] AC-15: Given the check setting `checkWorkerMaxHeap` (`OFE_CHECK_WORKER_MAX_HEAP`, `--check-worker-max-heap`; bytes; default 1 GiB; a permitted runner setting), then every worker, including verification workers, runs with at most that heap; a value that is not a positive number of bytes stops startup with `INVALID_CONFIG`.
-- [ ] AC-16: Given a worker start, then the runner logs `runner.worker_started` (job, source, start duration) and records the start duration in the metric `ofe_runner_worker_start_seconds` (histogram, PROJ-15); the start time of a worker does not count against any statement's `checkTimeout`.
+- [ ] AC-16: Given a worker start, then the runner logs `runner.worker_started` (job, source, start duration) and reports each worker's start duration to the OFE in the job's `result` (optional member `workerStarts`: source and duration per worker, runner protocol v4); the OFE records the durations in the metric `ofe_runner_worker_start_seconds` (histogram, PROJ-15) of its own `/metrics`, treating them as untrusted like the statements' run times (PROJ-15); the start time of a worker does not count against any statement's `checkTimeout`.
 - [ ] AC-17: Given `ofe runner --probe`, then it still answers as specified in PROJ-14 AC-19 without the shared `/tmp`.
 
 **Test environment and documentation**
@@ -59,7 +59,7 @@
 - [ ] AC-19: Given `docs/operations.md`, `docs/stack.md` and the CHANGELOG, then they describe the worker model, the sizing rule (runner process plus workers per job times `checkWorkerMaxHeap`), the removed shared `/tmp`, the new setting, events and metric, the accepted limitations of AC-9, the host setting of AC-21 and runner protocol v4 (AC-20); the CHANGELOG lists the larger memory need of the runner container and protocol v4 (OFE and runner must be updated together) under "Changed".
 
 **Sealed evidence and host check**
-- [ ] AC-20: Given a statement's result arrives from a worker, then the runner takes the SHA-256 of every evidence file the result references at that moment and sends it with the raw result in `result`, which makes this runner protocol v4 (`https://open-fitness-framework.org/ofe/runner-protocol/v4`; otherwise unchanged from v3; an OFE and a runner of different versions do not match, `RUNNER_MISMATCH`); when the OFE collects the evidence (PROJ-8), a file whose bytes no longer match its digest makes that record `CHECK_OUTPUT_INVALID` (as an invalid evidence reference, PROJ-6 AC-18); a test plug-in that rewrites a built-in check's evidence file after that check reported causes exactly this, and the other records are unaffected.
+- [ ] AC-20: Given a statement's result arrives from a worker, then the runner takes the SHA-256 of every evidence file the result references at that moment and sends it with the raw result in `result`, which makes this runner protocol v4 (`https://open-fitness-framework.org/ofe/runner-protocol/v4`; otherwise unchanged from v3 apart from AC-16's `workerStarts`; an OFE and a runner of different versions do not match, `RUNNER_MISMATCH`); when the OFE collects the evidence (PROJ-8), a file whose bytes no longer match its digest makes that record `CHECK_OUTPUT_INVALID` (as an invalid evidence reference, PROJ-6 AC-18); a test plug-in that rewrites a built-in check's evidence file after that check reported causes exactly this, and the other records are unaffected.
 - [ ] AC-21: Given `ofe runner` starts on Linux, then it checks whether the kernel stops processes from attaching to processes other than their descendants (Yama `ptrace_scope` 1 or higher); if not, or if Yama is absent, it logs exactly one WARN line `runner.isolation_degraded` naming the missing setting and runs anyway; `docs/operations.md` states that AC-8's memory isolation needs this host setting.
 
 ## Edge Cases
@@ -77,7 +77,7 @@
 
 ## Technical Requirements (optional)
 - Workers are the same image and binary as the runner; the worker protocol between runner and worker is internal and not versioned publicly.
-- Runner protocol v4 replaces v3; the only change is the evidence digests in `result` (AC-20).
+- Runner protocol v4 replaces v3; its only changes are in `result`: the evidence digests (AC-20) and the optional worker start times `workerStarts` (AC-16).
 - New events `runner.worker_started`, `runner.worker_stderr` and `runner.isolation_degraded`, the metric `ofe_runner_worker_start_seconds` and the setting `checkWorkerMaxHeap` in the documented enums and in `docs/operations.md`.
 
 ## Open Questions
@@ -89,6 +89,7 @@
 - Isolation bar: separate processes without access to each other's memory or files, private writable directories, nothing writable survives a job (2026-12-08). Separate OS users and namespaces were rejected because they need privileges the hardened runner container doesn't have; the remaining ability to send signals allows sabotage (inconclusive records), never forgery, and is documented.
 - Revision after the `/to-factory` pre-check (2026-12-08): processes of the same OS user can always reach each other's files, and PROJ-14 makes every record's output directory writable for the runner user, so file isolation between workers of the same job was not achievable as written. The promise is narrowed (workers of one job can reach each other's files, documented like signals), and evidence is sealed instead: the runner takes each evidence file's digest when its statement reports, and the OFE rejects files changed afterwards (runner protocol v4, AC-20). The remaining race, a file changed before its statement reports, is documented. A kernel file sandbox per worker (Landlock) was rejected for now: Java 21 would need a native helper to apply it, and older kernels a fallback.
 - Memory isolation between sibling workers relies on the host kernel (Yama `ptrace_scope` ≥ 1, the Ubuntu default); on hosts without it the runner warns and runs (AC-21) instead of refusing to start, so deployments on hosts with other defaults keep working (2026-12-08).
+- Revision after the factory's question in #85 (2026-12-08): the runner has no network and no metrics port, so a histogram kept in the runner would never be scraped. The runner reports the worker start times in `result` (optional `workerStarts`), and the OFE records `ofe_runner_worker_start_seconds` in its own `/metrics`, treating the times as untrusted, exactly as PROJ-15 did for the statements' run times. A runner that only logs the times, with dashboards reading them from the log, and a metrics port on the runner (which would need network) were rejected.
 - Failure mapping (2026-12-08): a worker that dies after starting costs only its own source's unfinished statements (`CHECK_FAILED`), during `validate` its records (`DEFINITION_PLUGIN_FAILED`); a worker that cannot be started fails the job (`RUNNER_FAILED`), because infrastructure problems must not produce polluted reports (PROJ-14).
 - Memory is a setting, `checkWorkerMaxHeap`, default 1 GiB per worker (2026-12-08); splitting the container's memory automatically was rejected because jobs with many sources would starve every worker.
 - Start cost is made visible (metric, log), not budgeted in a test (2026-12-08): timing tests are flaky on CI; worker start time never counts against `checkTimeout`, so slow starts never become false timeouts.
