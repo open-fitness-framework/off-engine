@@ -13,11 +13,11 @@ The OFE produces evidence only. It never reads thresholds or decides fitness; th
 
 The first version covers the OFF core. It ships schema-conformity and attribute-completeness checks for CSV and GeoPackage data, a CLI and an optional HTTP job API.
 
-**Status:** the OFF core of specification `0.3-draft` is implemented; `0.1.0` is the first release. [CHANGELOG.md](CHANGELOG.md) lists what each version contains.
+**Status:** the OFF core of specification `0.3-draft` is implemented; the current release is `0.2.0`. [CHANGELOG.md](CHANGELOG.md) lists what each version contains.
 
 ## Installing
 
-Every release is published three ways, from one tagged commit (replace `0.1.0` with the [latest version](https://github.com/open-fitness-framework/off-engine/releases)):
+Every release is published three ways, from one tagged commit (replace `0.2.0` with the [latest version](https://github.com/open-fitness-framework/off-engine/releases)):
 
 - **Maven modules** on Maven Central (Java 21 or newer), each with sources and javadoc JARs, GPG signatures and a CycloneDX SBOM (classifier `cyclonedx`);
 - **the runnable JAR** `ofe-<version>.jar` and the Python reference check `python-attribute-completeness-<version>.tar.gz` on the [GitHub Release](https://github.com/open-fitness-framework/off-engine/releases), with `SHA256SUMS`;
@@ -33,20 +33,20 @@ Maven:
 <dependency>
   <groupId>org.open-fitness-framework</groupId>
   <artifactId>off-engine-core</artifactId>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
 </dependency>
 ```
 
 Gradle (Kotlin DSL):
 
 ```kotlin
-implementation("org.open-fitness-framework:off-engine-core:0.1.0")
+implementation("org.open-fitness-framework:off-engine-core:0.2.0")
 ```
 
 Gradle (Groovy DSL):
 
 ```groovy
-implementation 'org.open-fitness-framework:off-engine-core:0.1.0'
+implementation 'org.open-fitness-framework:off-engine-core:0.2.0'
 ```
 
 For a plug-in, use `off-engine-spi` the same way. Every plug-in JAR carries a plug-in manifest `META-INF/ofe/plugin-manifest.json` (format: `ofe plugin-manifest`; how to write it: the Javadoc of the package `org.openfitnessframework.off.engine.spi`). `ofe checks list` shows each plug-in check with the SHA-256 of its JAR; `ofe checks list --verify` also loads the classes and checks them against the manifest (this runs plug-in code).
@@ -58,7 +58,7 @@ For a plug-in, use `off-engine-spi` the same way. Every plug-in JAR carries a pl
 ### The runnable JAR
 
 ```
-VERSION=0.1.0
+VERSION=0.2.0
 curl -fLO "https://github.com/open-fitness-framework/off-engine/releases/download/v$VERSION/ofe-$VERSION.jar"
 java -jar "ofe-$VERSION.jar" version
 java -jar "ofe-$VERSION.jar" keys generate --issuer https://issuer.example.org/ofe --out signing-key.jwk
@@ -77,14 +77,14 @@ java -jar "ofe-$VERSION.jar" assess --issuer https://issuer.example.org/ofe --si
 The image runs `ofe serve` by default and `ofe runner` (the check runner) from the same image. When the OFE serves HTTP, check execution and all plug-in code run only in the runner: a second container without network, sharing the job volume (runner protocol v3; the `ofe` container registers plug-ins from their manifests and runs none of their code). `deploy/compose.test.yml` is a complete example with test values (a generated signing key, a test health token, a gateway that cannot be reached):
 
 ```
-IMAGE=ghcr.io/open-fitness-framework/off-engine:0.1.0 docker compose -f deploy/compose.test.yml up -d
+IMAGE=ghcr.io/open-fitness-framework/off-engine:0.2.0 docker compose -f deploy/compose.test.yml up -d
 curl -fsS http://localhost:8080/readyz
 ```
 
 For a real deployment, take the users, limits and mounts of that file and the settings and secrets in [docs/operations.md](docs/operations.md). Every CLI command also runs from the image, for example:
 
 ```
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/open-fitness-framework/off-engine:0.1.0 \
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/open-fitness-framework/off-engine:0.2.0 \
   ofe assess --issuer https://issuer.example.org/ofe --signing-key signing-key.jwk \
   --profile-file profile.json --data buildings.gpkg --binding binding.json --out report.jws
 ```
@@ -116,7 +116,7 @@ Before the process starts, the OFE resolves every `ArtifactRef` these pointers m
 **GPG signature** (every file on Maven Central has a `.asc`). The Maven artifacts are signed with the CI signing subkey of the OFF release key (the same key as off-core), published on `keys.openpgp.org` and `keyserver.ubuntu.com`; `gpg` shows the primary key's fingerprint as the signer:
 
 ```
-VERSION=0.1.0
+VERSION=0.2.0
 BASE="https://repo.maven.apache.org/maven2/org/open-fitness-framework/off-engine-core/$VERSION"
 curl -fLO "$BASE/off-engine-core-$VERSION.jar"
 curl -fLO "$BASE/off-engine-core-$VERSION.jar.asc"

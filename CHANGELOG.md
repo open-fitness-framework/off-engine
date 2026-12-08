@@ -8,6 +8,8 @@ While the OFF specification is a draft, versions stay at `0.x`.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
 ### Changed
 - **Breaking: every plug-in JAR needs a plug-in manifest** `META-INF/ofe/plugin-manifest.json`
   (plug-in manifest format v1, `ofe plugin-manifest` prints its schema). A JAR without one, or
