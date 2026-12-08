@@ -19,15 +19,16 @@
 - Detecting artifact references in `parameters` automatically; only declared pointers are resolved
 - Artifacts from anywhere but the configured artifact directories (from the order, downloaded, from the OFC)
 - A shipped v2 reference check, and moving the Python reference check (PROJ-11) to v2
-- Changes to the response format
+- Changes to the response format other than its `protocol` id
 - Pinning external check directories (PROJ-25)
 - Network access for external checks
+- A file system sandbox for external checks in the CLI (they run as the operator's user, PROJ-11)
 
 ## Acceptance Criteria
 
 **Protocol v2**
 - [ ] AC-1: Given the engine, when `ofe check-protocol --version 2` runs (with `--ref` / `--json`), then it returns one JSON Schema 2020-12 document with `$id` `https://open-fitness-framework.org/ofe/check-protocol/v2` (or its `ArtifactRef`); v2 bytes never change; without `--version`, and with `--version 1`, it returns v1 exactly as today.
-- [ ] AC-2: Given the v2 schema, then v2 equals v1 except for exactly these changes: `protocol` is the v2 id; the declaration may have `artifactParameters`, a non-empty array of JSON Pointers into `parameters` in which a segment `*` matches every element of an array; the request has `artifacts` if and only if the declaration has `artifactParameters`; `artifacts` is an array whose entries are either `{"artifact": <ArtifactRef>, "path": <absolute path>}` or `{"artifact": <ArtifactRef>, "available": false}`; the response is unchanged. The schema's descriptions state every rule of AC-5 to AC-8 that the schema cannot express.
+- [ ] AC-2: Given the v2 schema, then v2 equals v1 except for exactly these changes: `protocol` is the v2 id in declaration, request and response; the declaration may have `artifactParameters`, a non-empty array of JSON Pointers into `parameters` in which a segment `*` matches every element of an array; the request has `artifacts` if and only if the declaration has `artifactParameters`; `artifacts` is an array whose entries are either `{"artifact": <ArtifactRef>, "path": <absolute path>}` or `{"artifact": <ArtifactRef>, "available": false}`; the response is otherwise unchanged. The schema's descriptions state every rule of AC-5 to AC-8 that the schema cannot express.
 - [ ] AC-3: Given external checks, then a declaration chooses its protocol with `protocol`: v1 checks keep working exactly as today, v2 checks get the request of AC-2; a v1 declaration with `artifactParameters` fails startup with `INVALID_DECLARATION`; any other protocol fails with `UNSUPPORTED_PROTOCOL` as today.
 - [ ] AC-4: Given a v2 declaration whose `artifactParameters` contains an entry that is not a valid JSON Pointer (with `*` segments allowed), then startup fails with `INVALID_DECLARATION` naming the check directory and the entry.
 
@@ -35,7 +36,7 @@
 - [ ] AC-5: Given a statement for a v2 check, when the OFE prepares its process, then every value in the statement's `parameters` that a declared pointer matches and that is an `ArtifactRef` is resolved exactly as for Java checks (PROJ-6 AC-24): only from the configured artifact directories, with off-core's local resolvers, verified against id and digest, at most off-core's per-artifact limit (16 MiB), nothing downloaded.
 - [ ] AC-6: Given a resolved artifact, then the process gets a read-only copy with exactly the verified bytes inside its private directory (PROJ-11 AC-14), listed in `artifacts` with the copy's absolute path; an artifact that is missing, does not match its digest, is too large or cannot be read is listed with `"available": false`, without a reason; the process never gets a path into the artifact directories, and no artifact content travels in the request itself.
 - [ ] AC-7: Given the same `ArtifactRef` at several matched pointers, then it is copied once and listed once; `artifacts` is sorted by `id`, then by digest value; it is an empty array when the declaration has pointers but none of them matches an `ArtifactRef` in this statement.
-- [ ] AC-8: Given a statement has ended, then the copies are deleted with the private directory, as everything else in it except accepted evidence (PROJ-11, PROJ-8); a test check that tries to modify its copy is refused on Linux (read-only file); the artifact directories are never writable for the process.
+- [ ] AC-8: Given a statement has ended, then the copies are deleted with the private directory, as everything else in it except accepted evidence (PROJ-11, PROJ-8); a test check that tries to modify its copy is refused on Linux (read-only file); in the runner, the artifact directories are not writable for the process (mounted read-only, PROJ-14 AC-20); in the CLI the process gets no path into them (AC-6), and its file access is not restricted beyond PROJ-11.
 - [ ] AC-9: Given creating a copy fails (for example the job volume is full), then the record is replaced as `CHECK_FAILED` (PROJ-6) and the process is not started.
 
 **Runner and results**
@@ -73,3 +74,4 @@
 - "Not available" without a reason (2026-12-08), exactly as Java checks see it, so that the same artifact directories give the same view in both languages.
 - v1 stays the default of `ofe check-protocol` and stays supported unchanged (2026-12-08): existing checks and scripts that pin the v1 `ArtifactRef` keep working; v2 is opt-in per declaration.
 - A test-only v2 check proves the protocol (2026-12-08); a shipped v2 reference check was rejected because it would need a JSON Schema library beyond Python's standard library and a second reference check to maintain; a real example can come from the INSPIRE-TN repository later.
+- Pre-check clarifications (2026-12-08): a v2 response carries the v2 id like declaration and request, and a wrong id is handled as in v1 (AC-11); the artifact directories are unwritable for external checks only in the runner (read-only mount), while in the CLI they run as the operator's user without a file system sandbox (PROJ-11), so the spec promises only that the process gets no path into them there.
