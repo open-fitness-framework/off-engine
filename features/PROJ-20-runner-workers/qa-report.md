@@ -32,7 +32,7 @@
 - ✅ AC-21: one WARN `runner.isolation_degraded` for `0`, garbage or missing Yama; nothing for ≥ 1 (`RunnerHostTest`).
 
 ## Edge Cases
-- ✅ EC-1: no worker for a job with only external checks (sources come from Java statements only; external checks run as before).
+- ✅ EC-1: no worker for a job with only external checks (sources come from Java statements only); external checks run in the runner as before, also next to workers (`WorkerRunnerTest`, `LogLeakIT`).
 - ✅ EC-2: one worker per source, global `checkParallelism` (built-in + two plug-in JARs in `PluginValidationTest`).
 - ✅ EC-3: static initialiser that throws → verification problem at startup, `CHECK_FAILED` in a job.
 - ✅ EC-4: 100 KiB stderr → 64 KiB logged.
@@ -45,7 +45,7 @@
 - ✅ EC-11: degraded host → warning, jobs run (`RunnerHostTest`).
 
 ## Bugs
-- None open. Found and fixed during QA: a missing job volume was created by the runner instead of failing (`RunnerCommandTest.aMissingJobDirectoryIsAnInternalError`); the worker start times were read after the job's workers were stopped, so the OFE never got them; every worker wrote an SLF4J info line to stderr; an `execute` without `definition` ended the worker with an NPE instead of a protocol error.
+- None open. Found and fixed during QA: the wipe at the start of a job deleted the job's private directory in `run/`, so external checks of a job failed with `CHECK_FAILED` (found by `LogLeakIT`; regression test `WorkerRunnerTest.anExternalCheckOfAJobWithWorkersRuns…`); a missing job volume was created by the runner instead of failing (`RunnerCommandTest.aMissingJobDirectoryIsAnInternalError`); the worker start times were read after the job's workers were stopped, so the OFE never got them; every worker wrote an SLF4J info line to stderr; an `execute` without `definition` ended the worker with an NPE instead of a protocol error.
 
 ## Security
 - Worker channel: Unix socket in a `0700` directory, one-time token per worker, `load` only after all workers authenticated, socket deleted then; answers matched per worker. JVM attach and perf data off. Plug-in classes only from verified bytes in memory.
@@ -56,7 +56,7 @@
 The spec says runner protocol v4 changes only the evidence digests (Technical Requirements). To make `ofe_runner_worker_start_seconds` visible at all (the runner has no metrics port), `result` also carries an optional `workerStarts` member, which the OFE logs and records. This is asked on the issue.
 
 ## Automated Tests
-- Unit/integration (core): `WorkerRunnerTest` (9), `PluginValidationTest` (+5), `WorkerMainTest` (7), `WorkerSettingsTest`, `WorkerChecksTest`, `WorkerProcessTest`, `MemoryJarLoaderTest`, `RunnerHostTest`, `EvidenceSealsTest`, `EvidenceSealTest`, `RunnerMessagesTest` (+2); server `OfeMetricsTest` (+1); CLI `RunnerCommandTest` (+1). Workers in tests run with the coverage agent.
+- Unit/integration (core): `WorkerRunnerTest` (10), `PluginValidationTest` (+5), `WorkerMainTest` (7), `WorkerSettingsTest`, `WorkerChecksTest`, `WorkerProcessTest`, `MemoryJarLoaderTest`, `RunnerHostTest`, `EvidenceSealsTest`, `EvidenceSealTest`, `RunnerMessagesTest` (+2); server `OfeMetricsTest` (+1); CLI `RunnerCommandTest` (+1). Workers in tests run with the coverage agent.
 - E2E: `PluginIsolationIT` and `RunnerProcessIT` (runnable JAR); `WorkerContainerE2EIT`, `ContainerRunnerE2EIT` (built image, pipeline).
 
 ## Screenshots
