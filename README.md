@@ -20,8 +20,8 @@ The first version covers the OFF core. It ships schema-conformity and attribute-
 Every release is published three ways, from one tagged commit (replace `0.2.0` with the [latest version](https://github.com/open-fitness-framework/off-engine/releases)):
 
 - **Maven modules** on Maven Central (Java 21 or newer), each with sources and javadoc JARs, GPG signatures and a CycloneDX SBOM (classifier `cyclonedx`);
-- **the runnable JAR** `ofe-<version>.jar` and the Python reference check `python-attribute-completeness-<version>.tar.gz` on the [GitHub Release](https://github.com/open-fitness-framework/off-engine/releases), with `SHA256SUMS`;
-- **the image** `ghcr.io/open-fitness-framework/off-engine:<version>` (also `:<major>.<minor>`; there is no `latest` tag) for `linux/amd64` and `linux/arm64`. Only the amd64 image is runtime-tested before a release; the arm64 image is built from the same sources and contains the same JAR.
+- **the runnable JAR** `ofe-<version>.jar` and the Python reference check `python-attribute-completeness-<version>.tar.gz` on the [GitHub Release](https://github.com/open-fitness-framework/off-engine/releases), with the image SBOM of each platform (`off-engine-<version>-image-amd64.spdx.json`, `…-arm64.spdx.json`) and `SHA256SUMS`;
+- **the image** `ghcr.io/open-fitness-framework/off-engine:<version>` (also `:<major>.<minor>`, which points to the highest released patch of that line; there is no `latest` tag) for `linux/amd64` and `linux/arm64`. Only the amd64 image is runtime-tested before a release; the arm64 image is built from the same sources and contains the same JAR.
 
 ### Maven and Gradle
 
@@ -138,7 +138,14 @@ gh attestation verify "off-engine-core-$VERSION.jar" --repo open-fitness-framewo
 gh attestation verify "oci://ghcr.io/open-fitness-framework/off-engine:$VERSION" --repo open-fitness-framework/off-engine
 ```
 
-The image digests are in the release notes; pull by digest (`docker pull ghcr.io/open-fitness-framework/off-engine@sha256:…`) to get exactly the tested image. The image also carries an SBOM and a provenance attestation of its build (`docker buildx imagetools inspect ghcr.io/open-fitness-framework/off-engine:$VERSION --format '{{ json .SBOM }}'`).
+The image digests (the index and each platform) are in the release notes; pull by digest (`docker pull ghcr.io/open-fitness-framework/off-engine@sha256:…`) to get exactly the tested image. Only the amd64 image is runtime-tested (test environment and E2E tests); the arm64 image is built and scanned, not started.
+
+**SBOMs:** every Maven module has a CycloneDX SBOM on Maven Central (classifier `cyclonedx`). The image has an SPDX SBOM per platform, attached to the GitHub Release and attested; the image also carries the SBOM and provenance of its build (`docker buildx imagetools inspect ghcr.io/open-fitness-framework/off-engine:$VERSION --format '{{ json .SBOM }}'`):
+
+```
+gh attestation verify "oci://ghcr.io/open-fitness-framework/off-engine:$VERSION" --repo open-fitness-framework/off-engine \
+  --predicate-type https://spdx.dev/Document/v2.3
+```
 
 ## The specification's example (Appendix A)
 
