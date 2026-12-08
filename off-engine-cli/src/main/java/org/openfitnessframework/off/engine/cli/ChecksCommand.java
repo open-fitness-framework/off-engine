@@ -16,6 +16,7 @@ import org.openfitnessframework.off.engine.registry.PluginAllowlist;
 import org.openfitnessframework.off.engine.registry.PluginJar;
 import org.openfitnessframework.off.engine.registry.PluginLoading;
 import org.openfitnessframework.off.engine.registry.RegisteredCheck;
+import org.openfitnessframework.off.engine.runner.ExternalCheck;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Model.CommandSpec;
@@ -52,7 +53,8 @@ final class ChecksCommand {
         "plus the registry digest. Plug-in JARs are read from their manifests",
         "(META-INF/ofe/plugin-manifest.json) only; none of their code runs. Each plug-in JAR is",
         "listed with its pluginAllowlist entry (sha-256:<hex>) and its status: allowed,",
-        "not allowed or no allowlist."
+        "not allowed or no allowlist. Each external check also shows its protocol version",
+        "(v1 or v2) and, for v2, its artifactParameters (JSON Pointers)."
       })
   static final class ListChecks implements Callable<Integer> {
 
@@ -99,6 +101,13 @@ final class ChecksCommand {
         String jar =
             registry.jarDigest(check).map(d -> " " + d.algorithm() + ":" + d.value()).orElse("");
         out.println(check.id() + " " + check.version() + "  [" + check.source() + jar + "]");
+        if (check.check() instanceof ExternalCheck external) {
+          String pointers =
+              external.artifactParameters().isEmpty()
+                  ? ""
+                  : "  artifactParameters: " + String.join(", ", external.artifactParameters());
+          out.println("  protocol v" + external.protocol().version() + pointers);
+        }
         for (ArtifactRef ref : check.definitions()) {
           out.println(
               "  " + ref.id() + "  " + ref.digest().algorithm() + " " + ref.digest().value());
@@ -136,6 +145,21 @@ final class ChecksCommand {
         String directory = source.externalDirectory();
         if (directory != null) {
           members.put("directory", CliSupport.string(directory));
+        }
+        if (check.check() instanceof ExternalCheck external) {
+          members.put("protocol", CliSupport.string(external.protocol().id()));
+          members.put(
+              "protocolVersion",
+              new org.openfitnessframework.off.core.json.JsonNumber(
+                  Integer.toString(external.protocol().version())));
+          if (external.protocol().version() >= 2) {
+            members.put(
+                "artifactParameters",
+                new JsonArray(
+                    external.artifactParameters().stream()
+                        .map(p -> (JsonValue) CliSupport.string(p))
+                        .toList()));
+          }
         }
         members.put(
             "definitions",
