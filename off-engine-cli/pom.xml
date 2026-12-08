@@ -74,10 +74,43 @@
 
   <build>
     <plugins>
-      <!-- Runnable JAR target/ofe.jar (the image runs it); the module's own JAR stays the published artifact -->
+      <!--
+        Runnable JAR target/ofe.jar (the image runs it); the module's own JAR stays the published artifact.
+        The second execution writes the same shaded JAR as target/off-engine-cli-<version>-all.jar: the release
+        component of factory-pipelines (PROJ-26) checks and stages a classifier as <artifactId>-<version>-<classifier>.jar
+        under target/, in every build (JAR check after verify, reproducible second build). Both executions share
+        this configuration and run in this order within the package phase.
+      -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-shade-plugin</artifactId>
+        <configuration>
+          <createDependencyReducedPom>false</createDependencyReducedPom>
+          <filters>
+            <filter>
+              <artifact>*:*</artifact>
+              <excludes>
+                <exclude>module-info.class</exclude>
+                <exclude>META-INF/versions/*/module-info.class</exclude>
+                <exclude>META-INF/*.SF</exclude>
+                <exclude>META-INF/*.DSA</exclude>
+                <exclude>META-INF/*.RSA</exclude>
+                <exclude>META-INF/MANIFEST.MF</exclude>
+              </excludes>
+            </filter>
+          </filters>
+          <transformers>
+            <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+            <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+              <mainClass>org.openfitnessframework.off.engine.cli.Ofe</mainClass>
+              <manifestEntries>
+                <Multi-Release>true</Multi-Release>
+                <Implementation-Title>OFF Engine</Implementation-Title>
+                <Implementation-Version>${project.version}</Implementation-Version>
+              </manifestEntries>
+            </transformer>
+          </transformers>
+        </configuration>
         <executions>
           <execution>
             <id>runnable-jar</id>
@@ -88,31 +121,17 @@
             <configuration>
               <finalName>ofe</finalName>
               <shadedArtifactAttached>false</shadedArtifactAttached>
-              <createDependencyReducedPom>false</createDependencyReducedPom>
-              <filters>
-                <filter>
-                  <artifact>*:*</artifact>
-                  <excludes>
-                    <exclude>module-info.class</exclude>
-                    <exclude>META-INF/versions/*/module-info.class</exclude>
-                    <exclude>META-INF/*.SF</exclude>
-                    <exclude>META-INF/*.DSA</exclude>
-                    <exclude>META-INF/*.RSA</exclude>
-                    <exclude>META-INF/MANIFEST.MF</exclude>
-                  </excludes>
-                </filter>
-              </filters>
-              <transformers>
-                <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
-                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
-                  <mainClass>org.openfitnessframework.off.engine.cli.Ofe</mainClass>
-                  <manifestEntries>
-                    <Multi-Release>true</Multi-Release>
-                    <Implementation-Title>OFF Engine</Implementation-Title>
-                    <Implementation-Version>${project.version}</Implementation-Version>
-                  </manifestEntries>
-                </transformer>
-              </transformers>
+            </configuration>
+          </execution>
+          <execution>
+            <id>runnable-jar-classifier-all</id>
+            <goals>
+              <goal>shade</goal>
+            </goals>
+            <phase>package</phase>
+            <configuration>
+              <!-- neither replaces the module's JAR nor is attached; the release profile attaches it -->
+              <outputFile>${project.build.directory}/${project.artifactId}-${project.version}-all.jar</outputFile>
             </configuration>
           </execution>
         </executions>
@@ -121,7 +140,7 @@
   </build>
 
   <profiles>
-    <!-- Release (PROJ-16 AC-1): the runnable JAR target/ofe.jar is published with classifier "all" -->
+    <!-- Release (PROJ-16 AC-1, PROJ-26): the runnable JAR is published with classifier "all" -->
     <profile>
       <id>release</id>
       <build>
@@ -140,7 +159,7 @@
                 <configuration>
                   <artifacts>
                     <artifact>
-                      <file>${project.build.directory}/ofe.jar</file>
+                      <file>${project.build.directory}/${project.artifactId}-${project.version}-all.jar</file>
                       <type>jar</type>
                       <classifier>all</classifier>
                     </artifact>
