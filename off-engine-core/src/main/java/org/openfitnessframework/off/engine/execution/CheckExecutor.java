@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
@@ -64,6 +65,10 @@ import org.openfitnessframework.off.engine.spi.CheckResult;
  * exit code than 0 is {@code CHECK_FAILED}; an empty, non-JSON or invalid response is {@code
  * CHECK_OUTPUT_INVALID}; a valid response is validated like the result of a Java check. The private
  * directory of the process is {@code <work directory>/external-<i>}.
+ *
+ * <p>A result from the check runner carries sealed evidence (runner protocol v4, PROJ-20 AC-20): an
+ * evidence file without a seal, or whose bytes no longer match the SHA-256 the runner took when the
+ * statement reported, is {@code CHECK_OUTPUT_INVALID} with {@code DIGEST_MISMATCH}.
  *
  * <p>The records never depend on the parallelism. A check that ignores its deadline keeps running
  * on its abandoned daemon thread; it no longer counts against the limit.
@@ -295,7 +300,14 @@ public final class CheckExecutor {
     Path output = task.outputDirectory();
     return switch (outcome) {
       case LaunchOutcome.Completed completed ->
-          accept(index, check, statement, definition, output, completed.result());
+          accept(
+              index,
+              check,
+              statement,
+              definition,
+              output,
+              completed.result(),
+              completed.evidenceSha256());
       case LaunchOutcome.Failed failed ->
           failed(index, check, statement, definition.kind(), output, failed.cause());
       case LaunchOutcome.TimedOut timedOut -> {
@@ -361,13 +373,22 @@ public final class CheckExecutor {
       CheckStatement statement,
       AssertionDefinition definition,
       Path output,
-      CheckResult result) {
+      CheckResult result,
+      @Nullable Map<String, String> seals) {
     List<Violation> problems = new ArrayList<>();
     List<AcceptedEvidence> evidence = List.of();
     Validation<List<AcceptedEvidence>> files =
         EvidenceFiles.accept(output, statement.recordId(), result.evidence());
     if (files.isValid()) {
       evidence = files.value();
+      if (seals != null) {
+        Validation<List<AcceptedEvidence>> sealed = EvidenceFiles.checkSeals(evidence, seals);
+        if (sealed.isValid()) {
+          evidence = sealed.value();
+        } else {
+          problems.addAll(sealed.violations());
+        }
+      }
     } else {
       problems.addAll(files.violations());
     }

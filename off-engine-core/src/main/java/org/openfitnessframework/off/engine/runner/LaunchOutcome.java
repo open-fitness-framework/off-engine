@@ -1,7 +1,9 @@
 package org.openfitnessframework.off.engine.runner;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.engine.spi.CheckResult;
 
 /** What happened when an external check ran for one statement (PROJ-11 AC-3 to AC-5, AC-15). */
@@ -12,11 +14,26 @@ public sealed interface LaunchOutcome {
    * the same validation as the result of a Java check.
    *
    * @param result the result of the response
+   * @param evidenceSha256 the sealed evidence (runner protocol v4, PROJ-20 AC-20): the SHA-256
+   *     (lowercase hex) of each evidence file by the path the result gives, taken by the check
+   *     runner when the statement reported; a file of the result without a seal, or whose bytes no
+   *     longer match it, is invalid. {@code null} when the check ran in this process (no seal)
    */
-  record Completed(CheckResult result) implements LaunchOutcome {
-    /** Checks the result. */
+  record Completed(CheckResult result, @Nullable Map<String, String> evidenceSha256)
+      implements LaunchOutcome {
+    /** Checks the result and copies the seals. */
     public Completed {
       Objects.requireNonNull(result, "result");
+      evidenceSha256 = evidenceSha256 == null ? null : Map.copyOf(evidenceSha256);
+    }
+
+    /**
+     * A result without sealed evidence (the check ran in this process).
+     *
+     * @param result the result
+     */
+    public Completed(CheckResult result) {
+      this(result, null);
     }
   }
 
