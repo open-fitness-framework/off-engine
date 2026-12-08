@@ -1,21 +1,13 @@
 # .github/workflows/delivery.yml: calls the delivery pipeline of factory-pipelines; the logic lives there.
 name: delivery
 
+# No paths-ignore: the pipeline itself skips its checks for documentation-only changes ("docs" in
+# .factory/setup.json; docs/operations.md counts as code because EventCatalogueDocTest reads it) and
+# still reports success, so that a required check never waits for a run that does not start (PROJ-26)
 on:
   pull_request:
-    # Skipped when a change touches only documentation or specs (every changed file matches).
-    # The required checks (verify-commits, gitleaks) run in their own workflows and are not filtered.
-    paths-ignore:
-      - "docs/**"
-      - "features/**"
-      - "*.md"
   push:
     branches: [main]
-    # Same filter for pushes to main.
-    paths-ignore:
-      - "docs/**"
-      - "features/**"
-      - "*.md"
   workflow_dispatch:
     inputs:
       action:
@@ -41,10 +33,18 @@ permissions:
   id-token: write
   issues: write
   pull-requests: write
+  # read: finds the evidence of earlier runs (a code state already checked) among the artifacts
+  actions: read
+
+# A newer push to a pull request cancels its running checks. Runs on main and manual actions (a group
+# per run) always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   delivery:
-    uses: thorsten-reitz/factory-pipelines/.github/workflows/delivery.yml@v0.3.2
+    uses: thorsten-reitz/factory-pipelines/.github/workflows/delivery.yml@v0.4.0
     with:
       config: .factory/delivery.json
       action: ${{ inputs.action }}
