@@ -2,6 +2,8 @@
 
 **Spec:** [spec.md](spec.md)
 
+> **Superseded in part by PROJ-26 (2026-12-08):** the release now runs on the release component of factory-pipelines v0.4.0 (`.factory/release.json`). The workflow jobs and the scripts below, except `check-report-version`, `python-tarball` and `test-image`, no longer exist; this document records the original design.
+
 The release follows off-core's release flow (off-core PROJ-14): the same scripts, adapted to six Maven modules, plus an image part that off-core does not have. No application code changes: the versions shown by `ofe version`, the manifests, `/health` and the report already come from the build (PROJ-2, PROJ-3, PROJ-7); the release only sets the version and checks that every place shows it.
 
 ## A) Components

@@ -8,6 +8,17 @@ While the OFF specification is a draft, versions stay at `0.x`.
 
 ## [Unreleased]
 
+### Changed
+- **Release on the shared release component of factory-pipelines v0.4.0** (PROJ-26). The Maven
+  artifacts are staged and checked before the approval and signed only after it, from exactly those
+  files; a preflight checks the secrets, the signing key and the Central login before anything goes
+  out; a tag `vX.Y.Z-rc.N` runs a publish rehearsal (image `off-engine-rehearsal`, Central validates
+  and drops the bundle, pre-release on GitHub). The GitHub Release also carries the image SBOM of each
+  platform, each platform's image gets an SBOM attestation, and `X.Y` moves only if no higher patch of
+  that line is released. Coordinates, image tags and the other release files are unchanged.
+- To prepare a release, `scripts/release/prepare X.Y.Z` now turns the entries under "Unreleased" into
+  the version's section itself.
+
 ## [0.2.0] - 2026-12-08
 
 ### Changed
