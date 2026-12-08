@@ -1,15 +1,20 @@
 package org.openfitnessframework.off.engine.execution.internal;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.Validation;
@@ -80,6 +85,56 @@ public final class EvidenceFiles {
       }
     }
     return problems.isEmpty() ? Validation.valid(accepted) : Validation.invalid(problems);
+  }
+
+  /**
+   * Checks accepted evidence files against the seals of the check runner (runner protocol v4,
+   * PROJ-20 AC-20): each file must have a seal for its path, and its bytes must still have that
+   * SHA-256; otherwise {@code DIGEST_MISMATCH} at {@code /evidence/<i>/path}.
+   *
+   * @param accepted the accepted files, in result order
+   * @param seals the SHA-256 (lowercase hex) by path
+   * @return the files with their seals, or every problem
+   */
+  public static Validation<List<AcceptedEvidence>> checkSeals(
+      List<AcceptedEvidence> accepted, Map<String, String> seals) {
+    List<Violation> problems = new ArrayList<>();
+    List<AcceptedEvidence> sealed = new ArrayList<>();
+    for (int i = 0; i < accepted.size(); i++) {
+      AcceptedEvidence file = accepted.get(i);
+      String expected = seals.get(file.path());
+      String actual = sha256(file.file());
+      if (expected == null || !expected.equals(actual)) {
+        problems.add(
+            new Violation(
+                ViolationCode.DIGEST_MISMATCH,
+                "/evidence/" + i + "/path",
+                "the file changed after its check reported"));
+      } else {
+        sealed.add(file.sealed(expected));
+      }
+    }
+    return problems.isEmpty() ? Validation.valid(sealed) : Validation.invalid(problems);
+  }
+
+  /**
+   * The SHA-256 of a file.
+   *
+   * @param file the file
+   * @return the lowercase hex digest, or {@code null} if it cannot be read
+   */
+  public static @Nullable String sha256(Path file) {
+    try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+      MessageDigest digest = MessageDigest.getInstance("SHA-256");
+      byte[] buffer = new byte[64 * 1024];
+      int n;
+      while ((n = in.read(buffer)) > 0) {
+        digest.update(buffer, 0, n);
+      }
+      return HexFormat.of().formatHex(digest.digest());
+    } catch (IOException | NoSuchAlgorithmException | RuntimeException e) {
+      return null;
+    }
   }
 
   private static @Nullable Path resolve(

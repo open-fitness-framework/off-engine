@@ -15,6 +15,7 @@ import java.util.Objects;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.Validation;
+import org.openfitnessframework.off.core.ViolationCode;
 import org.openfitnessframework.off.core.canon.Digests;
 import org.openfitnessframework.off.core.canon.Jcs;
 import org.openfitnessframework.off.core.json.JsonObject;
@@ -33,7 +34,8 @@ import org.openfitnessframework.off.engine.execution.AcceptedEvidence;
  * <p>{@link #limitCodes} decides, record by record in order, whether a record's output fits: {@code
  * details} above the details limit gives {@link OfeCode#DETAILS_TOO_LARGE}; with evidence on, a
  * file above the file limit, or new distinct files that would take the report's running total above
- * the per-report limit, give {@link OfeCode#EVIDENCE_TOO_LARGE}. {@link #number} numbers the items
+ * the per-report limit, give {@link OfeCode#EVIDENCE_TOO_LARGE}; a sealed file (PROJ-20) whose
+ * bytes no longer match its seal gives {@code DIGEST_MISMATCH}. {@link #number} numbers the items
  * of the remaining files {@code e1}, {@code e2}, … in order of first use, one per distinct
  * combination of bytes, media type, role and description.
  */
@@ -91,6 +93,11 @@ public final class EvidenceAssembly {
       byte[] bytes = read(file.file(), limits.evidenceFileBytes());
       if (bytes == null) {
         return new Checked(List.of(), List.of(OfeCode.EVIDENCE_TOO_LARGE.name()));
+      }
+      String sealed = file.sealedSha256();
+      if (sealed != null && !Digests.sha256(bytes).value().equals(sealed)) {
+        // changed after the check runner sealed it (PROJ-20 AC-20)
+        return new Checked(List.of(), List.of(ViolationCode.DIGEST_MISMATCH.name()));
       }
       files.add(new UsedFile(item(base, bytes, file), bytes.length, file.file()));
     }

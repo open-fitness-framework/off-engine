@@ -509,6 +509,14 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
     List<TimedOutcome> outcomes = outcomes(result, tasks, waited);
     long ignored = outcomes.stream().filter(o -> o.runTime() == null).count();
     OfeEvent.RUNNER_JOB_RESULT.line().with("runTimesIgnored", ignored).log();
+    for (RunnerMessages.WorkerStart start : result.workerStarts()) {
+      // the runner's worker starts, logged here as well so the OFE's metrics see them (PROJ-20)
+      OfeEvent.RUNNER_WORKER_STARTED
+          .line()
+          .with("source", start.source())
+          .with("durationMs", start.durationMs())
+          .log();
+    }
     return outcomes;
   }
 
@@ -556,9 +564,15 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
   private static LaunchOutcome outcome(RunnerMessages.ResultEntry entry) {
     if (entry.response() != null) {
       Validation<byte[]> bytes = Jcs.write(entry.response());
-      return bytes.isValid()
-          ? Responses.read(bytes.value())
-          : new LaunchOutcome.OutputInvalid(List.of("INVALID_VALUE"));
+      if (!bytes.isValid()) {
+        return new LaunchOutcome.OutputInvalid(List.of("INVALID_VALUE"));
+      }
+      LaunchOutcome read = Responses.read(bytes.value());
+      Map<String, String> seals = entry.evidenceSha256();
+      // protocol v4: every evidence file of a response is sealed (an absent member seals nothing)
+      return read instanceof LaunchOutcome.Completed completed
+          ? new LaunchOutcome.Completed(completed.result(), seals == null ? Map.of() : seals)
+          : read;
     }
     return switch (Objects.requireNonNull(entry.status())) {
       case RunnerProtocol.CRASHED -> new LaunchOutcome.Failed("runner: crashed");

@@ -309,9 +309,13 @@ public final class Assessor {
         records.add(result.record());
         files.add(checked.files());
       } else {
-        OfeEvent.EVIDENCE_LIMIT_EXCEEDED
-            .line()
-            .with("record", result.record().id())
+        (checked.codes().contains(ViolationCode.DIGEST_MISMATCH.name())
+                ? OfeEvent.CHECK_OUTPUT_INVALID
+                    .line()
+                    .with("statement", results.value().indexOf(result))
+                    .with("check", checkId(result.record()))
+                    .with("definition", result.record().definition().id())
+                : OfeEvent.EVIDENCE_LIMIT_EXCEEDED.line().with("record", result.record().id()))
             .with("violations", checked.codes())
             .log();
         records.add(replace(result.record(), checked.codes()));

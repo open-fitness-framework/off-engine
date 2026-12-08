@@ -4,8 +4,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 
 /**
- * The runner protocol {@value #ID} (PROJ-14, v2 by PROJ-15, v3 by PROJ-19) between the OFE and its
- * check runner ({@code ofe runner}).
+ * The runner protocol {@value #ID} (PROJ-14, v2 by PROJ-15, v3 by PROJ-19, v4 by PROJ-20) between
+ * the OFE and its check runner ({@code ofe runner}).
  *
  * <p>One JSON object per line (UTF-8, at most {@value #MAX_MESSAGE_BYTES} bytes per line) over the
  * Unix socket {@code run/runner.sock} on the job volume. Every message has the members {@code
@@ -25,7 +25,10 @@ import java.time.Duration;
  *       either {@code response} (the check's raw result as an external check protocol v1 response)
  *       or {@code status} ({@value #CRASHED}, {@value #TIMED_OUT} or {@value #NO_RESULT}), and (v2)
  *       {@code runTimeMs}, the statement's run time in whole milliseconds measured by the runner,
- *       for markers as well;
+ *       for markers as well, and (v4, with {@code response} only) {@code evidenceSha256}: for every
+ *       evidence path of the response that named a regular file in the output directory when the
+ *       statement reported, the lowercase hex SHA-256 of its bytes at that moment (sealed evidence,
+ *       PROJ-20 AC-20);
  *   <li>{@value #VALIDATE} (v3, OFE to runner, only after the job's {@code result} and before any
  *       other job): {@code jobId}, the report's {@code subject}, {@code assessment} and {@code
  *       evidence} items (metadata, never file contents) and the {@code records} whose definition
@@ -43,7 +46,7 @@ import java.time.Duration;
 public final class RunnerProtocol {
 
   /** The protocol id and version. */
-  public static final String ID = "https://open-fitness-framework.org/ofe/runner-protocol/v3";
+  public static final String ID = "https://open-fitness-framework.org/ofe/runner-protocol/v4";
 
   /** Directory of the socket on the job volume. */
   public static final String SOCKET_DIRECTORY = "run";

@@ -115,9 +115,42 @@ public final class RunnerMessages {
    * @param status {@code crashed}, {@code timedOut} or {@code noResult}, or {@code null}
    * @param runTimeMs the run time in milliseconds as the runner reported it; {@code null} when it
    *     is missing or not a whole number from 0 to {@value #MAX_RUN_TIME_MS}
+   * @param evidenceSha256 (v4) the SHA-256 (lowercase hex) of each evidence file by the path the
+   *     response gives, taken by the runner when the statement reported; {@code null} without seals
    */
   public record ResultEntry(
-      String id, @Nullable JsonValue response, @Nullable String status, @Nullable Long runTimeMs) {}
+      String id,
+      @Nullable JsonValue response,
+      @Nullable String status,
+      @Nullable Long runTimeMs,
+      @Nullable Map<String, String> evidenceSha256) {
+
+    /** Copies the seals. */
+    public ResultEntry {
+      evidenceSha256 = evidenceSha256 == null ? null : Map.copyOf(evidenceSha256);
+    }
+
+    /**
+     * An entry without sealed evidence.
+     *
+     * @param id the record id
+     * @param response the raw check result, or {@code null}
+     * @param status the status, or {@code null}
+     * @param runTimeMs the run time in milliseconds, or {@code null}
+     */
+    public ResultEntry(
+        String id,
+        @Nullable JsonValue response,
+        @Nullable String status,
+        @Nullable Long runTimeMs) {
+      this(id, response, status, runTimeMs, null);
+    }
+  }
+
+  /** The member of a {@code result} entry with the sealed evidence digests (v4). */
+  public static final String EVIDENCE_SHA256 = "evidenceSha256";
+
+  private static final Pattern SHA256_HEX = Pattern.compile("^[0-9a-f]{64}$");
 
   /** The largest run time read from a {@code result} entry: about 31 years in milliseconds. */
   public static final long MAX_RUN_TIME_MS = 1L << 50;
@@ -127,14 +160,44 @@ public final class RunnerMessages {
    *
    * @param jobId the job id
    * @param statements one entry per statement
+   * @param workerStarts the starts of the job's check workers (v4); empty when there were none
    */
-  public record Result(String jobId, List<ResultEntry> statements) {
+  public record Result(String jobId, List<ResultEntry> statements, List<WorkerStart> workerStarts) {
 
-    /** Copies the list. */
+    /** Copies the lists. */
     public Result {
       statements = List.copyOf(statements);
+      workerStarts = List.copyOf(workerStarts);
+    }
+
+    /**
+     * A result without worker starts.
+     *
+     * @param jobId the job id
+     * @param statements one entry per statement
+     */
+    public Result(String jobId, List<ResultEntry> statements) {
+      this(jobId, statements, List.of());
     }
   }
+
+  /**
+   * The start of one check worker of the job (v4, PROJ-20 AC-16): its source and the time from the
+   * process start until it was connected and loaded.
+   *
+   * @param source {@code built-in} or {@code plug-in <file>}
+   * @param durationMs the start time in milliseconds
+   */
+  public record WorkerStart(String source, long durationMs) {}
+
+  /** The optional member of a {@code result} with the worker starts (v4). */
+  public static final String WORKER_STARTS = "workerStarts";
+
+  private static final Set<String> RESULT_ALLOWED =
+      Set.of("protocol", "type", "jobId", "statements", WORKER_STARTS);
+
+  /** The longest source read from a {@code workerStarts} entry. */
+  private static final int MAX_SOURCE = 300;
 
   /**
    * A {@code validate} message (v3): the records to judge and the report context.
@@ -259,9 +322,25 @@ public final class RunnerMessages {
       if (runTime != null) {
         st.put(RUN_TIME, new JsonNumber(Long.toString(runTime)));
       }
+      Map<String, String> seals = e.evidenceSha256();
+      if (response != null && seals != null) {
+        Map<String, JsonValue> sealed = new java.util.TreeMap<>();
+        seals.forEach((path, hex) -> sealed.put(path, new JsonString(hex)));
+        st.put(EVIDENCE_SHA256, new JsonObject(sealed));
+      }
       statements.add(new JsonObject(st));
     }
     m.put("statements", new JsonArray(statements));
+    if (!result.workerStarts().isEmpty()) {
+      List<JsonValue> starts = new ArrayList<>();
+      for (WorkerStart start : result.workerStarts()) {
+        Map<String, JsonValue> w = new LinkedHashMap<>();
+        w.put("source", new JsonString(start.source()));
+        w.put("durationMs", new JsonNumber(Long.toString(start.durationMs())));
+        starts.add(new JsonObject(w));
+      }
+      m.put(WORKER_STARTS, new JsonArray(starts));
+    }
     return new JsonObject(m);
   }
 
@@ -433,14 +512,18 @@ public final class RunnerMessages {
    * or both of {@code response} and {@code status}, an unknown status or an unknown member comes
    * back as status {@code noResult}, so the statement is judged like a check without a result. A
    * {@code runTimeMs} that is missing or not a whole number from 0 to {@value #MAX_RUN_TIME_MS}
-   * comes back as {@code null} (PROJ-15 EC-5); the entry is read as before.
+   * comes back as {@code null} (PROJ-15 EC-5); the entry is read as before. Entries of the optional
+   * {@code workerStarts} (v4) that are not well-formed are left out.
    *
    * @param message the message
    * @return the raw results
    * @throws ProtocolException if it is not a well-formed result
    */
   public static Result readResult(JsonObject message) throws ProtocolException {
-    expect(message, RunnerProtocol.RESULT, RESULT);
+    if (!RunnerProtocol.RESULT.equals(type(message))) {
+      throw new ProtocolException("unexpected message type");
+    }
+    members(message, RESULT, RESULT_ALLOWED);
     String jobId = jobId(message);
     List<ResultEntry> entries = new ArrayList<>();
     for (JsonValue v : array(message, "statements")) {
@@ -454,17 +537,43 @@ public final class RunnerMessages {
           status instanceof JsonString s && STATUSES.contains(s.value()) ? s.value() : null;
       boolean hasRunTime = st.members().containsKey(RUN_TIME);
       Long runTime = runTime(st.members().get(RUN_TIME));
-      int size = st.members().size() - (hasRunTime ? 1 : 0);
-      boolean wellFormed = size == 2 && (response != null || known != null);
+      JsonValue sealValue = st.members().get(EVIDENCE_SHA256);
+      Map<String, String> seals = sealValue == null ? null : seals(sealValue);
+      int size = st.members().size() - (hasRunTime ? 1 : 0) - (sealValue != null ? 1 : 0);
+      boolean wellFormed =
+          size == 2
+              && (response != null || known != null)
+              && (sealValue == null || (response != null && seals != null));
       if (!wellFormed) {
         entries.add(new ResultEntry(id, null, RunnerProtocol.NO_RESULT, runTime));
       } else if (response != null) {
-        entries.add(new ResultEntry(id, response, null, runTime));
+        entries.add(new ResultEntry(id, response, null, runTime, seals == null ? Map.of() : seals));
       } else {
         entries.add(new ResultEntry(id, null, known, runTime));
       }
     }
-    return new Result(jobId, entries);
+    return new Result(jobId, entries, workerStarts(message.members().get(WORKER_STARTS)));
+  }
+
+  /** Reads {@code workerStarts} leniently: entries that are not well-formed are left out. */
+  private static List<WorkerStart> workerStarts(@Nullable JsonValue value) {
+    if (!(value instanceof JsonArray array)) {
+      return List.of();
+    }
+    List<WorkerStart> starts = new ArrayList<>();
+    for (JsonValue v : array.elements()) {
+      if (v instanceof JsonObject o
+          && o.members().size() == 2
+          && o.members().get("source") instanceof JsonString source
+          && !source.value().isEmpty()
+          && source.value().length() <= MAX_SOURCE) {
+        Long duration = runTime(o.members().get("durationMs"));
+        if (duration != null) {
+          starts.add(new WorkerStart(source.value(), duration));
+        }
+      }
+    }
+    return starts;
   }
 
   /**
@@ -570,6 +679,21 @@ public final class RunnerMessages {
     }
     codes.add(OfeCode.DEFINITION_PLUGIN_FAILED.name());
     return Set.copyOf(codes);
+  }
+
+  /** The seals of an entry, or {@code null} if they are not an object of SHA-256 hex strings. */
+  private static @Nullable Map<String, String> seals(JsonValue value) {
+    if (!(value instanceof JsonObject object)) {
+      return null;
+    }
+    Map<String, String> seals = new LinkedHashMap<>();
+    for (Map.Entry<String, JsonValue> e : object.members().entrySet()) {
+      if (!(e.getValue() instanceof JsonString hex) || !SHA256_HEX.matcher(hex.value()).matches()) {
+        return null;
+      }
+      seals.put(e.getKey(), hex.value());
+    }
+    return seals;
   }
 
   /** The run time of an entry, or {@code null} if it is missing or not plausible (EC-5). */
