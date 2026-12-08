@@ -2,7 +2,7 @@
 
 > Central overview. `/init` created the feature map, `/write-spec` writes the specs, the factory maintains the status.
 
-Next free ID: PROJ-26
+Next free ID: PROJ-27
 
 | ID | Feature | Type | Status | Folder |
 |----|---------|------|--------|--------|
@@ -31,6 +31,7 @@ Next free ID: PROJ-26
 | PROJ-23 | KMS / HSM signer: a `Signer` that keeps the private key outside the OFE process, so that even code running in the OFE can never take the key away | Product | Roadmap | – |
 | PROJ-24 | External check protocol v2 with artifact access: declared artifact pointers (`artifactParameters`), verified read-only copies in the process's private directory, v1 unchanged, `ofe check-protocol --version 2` | Product | Done | [PROJ-24-external-check-protocol-v2](PROJ-24-external-check-protocol-v2/) |
 | PROJ-25 | Pinning external check directories: a digest of each external check directory in the registry digest and allowlist entries for it (how links and files outside the directory count is decided in the spec) | Product | Roadmap | – |
+| PROJ-26 | Release on the shared release component of factory-pipelines v0.4.0 (`java-release.yml`): Central from the build stage, signed after approval, rehearsal tags `vX.Y.Z-rc.N`, image SBOM per platform; only the project's own release scripts stay | Platform | Planned | [PROJ-26-shared-release-component](PROJ-26-shared-release-component/) |
 
 **Build order:**
 ```
@@ -39,10 +40,11 @@ P1: PROJ-11 (after PROJ-10) ∥ PROJ-13 (after PROJ-8, PROJ-12) → PROJ-14 (aft
 P2: PROJ-17 (after PROJ-15 and off-catalogue PROJ-7, report ingest) → PROJ-18 (after PROJ-17 and off-catalogue PROJ-6, definition publication)
 P3: PROJ-19 (after PROJ-14, PROJ-15)
 P4, secure check execution: PROJ-21 → PROJ-20 → PROJ-24 (specs done; one at a time) → PROJ-25 (after PROJ-21) → PROJ-22 (after PROJ-21, PROJ-25 and a specification issue) · PROJ-23 independent
+Release: PROJ-26 (after PROJ-16; the shared release component of factory-pipelines v0.4.0)
 Product features start as soon as PROJ-2 is done.
 ```
 
-Dependencies in detail (summary of each spec's own Dependencies section, which decides; check it before every handover): PROJ-2 ← 1 · PROJ-3 ← 2, 5, 8, 13, 14 · PROJ-7 ← 4, 5, 6 · PROJ-8 ← 5, 6, 7 · PROJ-9 ← 6, 7, 8 · PROJ-10 ← 4, 5, 6, 7, 8, 9 · PROJ-11 ← 6, 7, 8, 9, 10 · PROJ-12 ← 4, 7 · PROJ-13 ← 2, 5, 7, 8, 12 · PROJ-14 ← 6, 8, 11, 13 · PROJ-15 ← 13, 14 · PROJ-16 ← 2, 10, 14 · PROJ-17 ← 3, 5, 7, 8, 13, 15 and off-catalogue PROJ-5, PROJ-7, PROJ-16 · PROJ-18 ← 3, 4, 7, 9, 11, 15, 17 and off-catalogue PROJ-4, PROJ-5, PROJ-6, PROJ-16 · PROJ-19 ← 6, 7, 10, 11, 14, 15, 18 · PROJ-20 ← 6, 8, 11, 14, 15, 19 · PROJ-21 ← 6, 14, 15, 19 · PROJ-24 ← 6, 11, 14 · Roadmap (provisional until each spec is written): PROJ-22 ← 19, 21, 25 and an off-specification issue · PROJ-23 ← 5 · PROJ-25 ← 4, 11, 21
+Dependencies in detail (summary of each spec's own Dependencies section, which decides; check it before every handover): PROJ-2 ← 1 · PROJ-3 ← 2, 5, 8, 13, 14 · PROJ-7 ← 4, 5, 6 · PROJ-8 ← 5, 6, 7 · PROJ-9 ← 6, 7, 8 · PROJ-10 ← 4, 5, 6, 7, 8, 9 · PROJ-11 ← 6, 7, 8, 9, 10 · PROJ-12 ← 4, 7 · PROJ-13 ← 2, 5, 7, 8, 12 · PROJ-14 ← 6, 8, 11, 13 · PROJ-15 ← 13, 14 · PROJ-16 ← 2, 10, 14 · PROJ-17 ← 3, 5, 7, 8, 13, 15 and off-catalogue PROJ-5, PROJ-7, PROJ-16 · PROJ-18 ← 3, 4, 7, 9, 11, 15, 17 and off-catalogue PROJ-4, PROJ-5, PROJ-6, PROJ-16 · PROJ-19 ← 6, 7, 10, 11, 14, 15, 18 · PROJ-20 ← 6, 8, 11, 14, 15, 19 · PROJ-21 ← 6, 14, 15, 19 · PROJ-24 ← 6, 11, 14 · PROJ-26 ← 2, 10, 11, 16 · Roadmap (provisional until each spec is written): PROJ-22 ← 19, 21, 25 and an off-specification issue · PROJ-23 ← 5 · PROJ-25 ← 4, 11, 21
 
 The JSON shapes of the manifest format (PROJ-4), the external check protocol (PROJ-11) and the plug-in manifest (PROJ-19) are decided in their `/write-spec` interviews.
 
