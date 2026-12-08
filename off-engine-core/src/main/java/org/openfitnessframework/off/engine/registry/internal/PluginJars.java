@@ -2,6 +2,7 @@ package org.openfitnessframework.off.engine.registry.internal;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.URL;
 import java.net.URLClassLoader;
@@ -99,19 +100,7 @@ public final class PluginJars {
               "the JAR cannot be read (" + e.getClass().getSimpleName() + ")"));
       return null;
     }
-    Set<String> seen = new HashSet<>();
-    boolean duplicate = false;
-    for (String provider : listed) {
-      if (!seen.add(provider)) {
-        duplicate = true;
-        problems.add(
-            new Problem(
-                OfeCode.DUPLICATE_CHECK,
-                source,
-                "the check " + provider + " is listed more than once in " + SERVICE_FILE));
-      }
-    }
-    if (duplicate) {
+    if (!noDuplicates(source, listed, problems)) {
       return null;
     }
     URLClassLoader loader;
@@ -125,6 +114,51 @@ public final class PluginJars {
               "the JAR cannot be opened (" + e.getClass().getSimpleName() + ")"));
       return null;
     }
+    List<Check> fromJar = loadWith(name, loader, problems);
+    if (fromJar == null || fromJar.isEmpty()) {
+      close(loader);
+    }
+    return fromJar;
+  }
+
+  /**
+   * Loads the checks of one JAR whose classes come from a given class loader (a check worker loads
+   * them from the JAR bytes in memory, PROJ-20): the same checks and problems as {@link
+   * #loadClasses(String, Path, ClassLoader, List)}. This runs plug-in code.
+   *
+   * @param name the JAR's file name
+   * @param listed the provider class names of the JAR's service file, in file order
+   * @param loader the class loader of the JAR
+   * @param problems receives every problem
+   * @return the checks in service file order, or {@code null} after a problem
+   */
+  public static @Nullable List<Check> loadClasses(
+      String name, List<String> listed, ClassLoader loader, List<Problem> problems) {
+    if (!noDuplicates("plug-in " + name, listed, problems)) {
+      return null;
+    }
+    return loadWith(name, loader, problems);
+  }
+
+  private static boolean noDuplicates(String source, List<String> listed, List<Problem> problems) {
+    Set<String> seen = new HashSet<>();
+    boolean duplicate = false;
+    for (String provider : listed) {
+      if (!seen.add(provider)) {
+        duplicate = true;
+        problems.add(
+            new Problem(
+                OfeCode.DUPLICATE_CHECK,
+                source,
+                "the check " + provider + " is listed more than once in " + SERVICE_FILE));
+      }
+    }
+    return !duplicate;
+  }
+
+  private static @Nullable List<Check> loadWith(
+      String name, ClassLoader loader, List<Problem> problems) {
+    String source = "plug-in " + name;
     List<Check> fromJar = new ArrayList<>();
     try {
       for (ServiceLoader.Provider<Check> provider :
@@ -141,33 +175,39 @@ public final class PluginJars {
               OfeCode.PLUGIN_LOAD_FAILED,
               source,
               "a check of the JAR cannot be loaded (" + e.getClass().getSimpleName() + ")"));
-      close(loader);
       return null;
-    }
-    if (fromJar.isEmpty()) {
-      close(loader);
     }
     return fromJar;
   }
 
   /** The provider class names of the JAR's service file, in file order, comments removed. */
   static List<String> listedProviders(Path jar) throws IOException {
-    List<String> providers = new ArrayList<>();
     try (JarFile file = new JarFile(jar.toFile())) {
       ZipEntry entry = file.getEntry(SERVICE_FILE);
       if (entry == null) {
-        return providers;
+        return new ArrayList<>();
       }
-      try (BufferedReader reader =
-          new BufferedReader(
-              new InputStreamReader(file.getInputStream(entry), StandardCharsets.UTF_8))) {
-        String line;
-        while ((line = reader.readLine()) != null) {
-          int comment = line.indexOf('#');
-          String name = (comment >= 0 ? line.substring(0, comment) : line).strip();
-          if (!name.isEmpty()) {
-            providers.add(name);
-          }
+      return listedProviders(file.getInputStream(entry));
+    }
+  }
+
+  /**
+   * The provider class names of a service file, in file order, comments removed.
+   *
+   * @param serviceFile the service file's content (closed afterwards)
+   * @return the class names
+   * @throws IOException if it cannot be read
+   */
+  public static List<String> listedProviders(InputStream serviceFile) throws IOException {
+    List<String> providers = new ArrayList<>();
+    try (BufferedReader reader =
+        new BufferedReader(new InputStreamReader(serviceFile, StandardCharsets.UTF_8))) {
+      String line;
+      while ((line = reader.readLine()) != null) {
+        int comment = line.indexOf('#');
+        String name = (comment >= 0 ? line.substring(0, comment) : line).strip();
+        if (!name.isEmpty()) {
+          providers.add(name);
         }
       }
     }

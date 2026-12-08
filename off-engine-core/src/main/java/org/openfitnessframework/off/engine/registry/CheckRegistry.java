@@ -99,6 +99,7 @@ public final class CheckRegistry {
   private final Set<ArtifactRef> remotePlugins;
   private final Map<String, Digest> jarDigests;
   private final @Nullable PluginAllowlist allowlist;
+  private final Map<String, Path> jarFiles;
 
   private CheckRegistry(
       List<RegisteredCheck> checks,
@@ -106,8 +107,10 @@ public final class CheckRegistry {
       SupportedDefinitions withPlugins,
       List<PluginJar> pluginJars,
       Set<ArtifactRef> remotePlugins,
-      @Nullable PluginAllowlist allowlist) {
+      @Nullable PluginAllowlist allowlist,
+      Map<String, Path> jarFiles) {
     this.allowlist = allowlist;
+    this.jarFiles = Map.copyOf(jarFiles);
     this.checks = List.copyOf(checks);
     Map<ArtifactRef, RegisteredCheck> index = new HashMap<>();
     for (RegisteredCheck check : checks) {
@@ -245,8 +248,41 @@ public final class CheckRegistry {
     return fromConfig(builtIn.value(), config, PluginLoading.MANIFEST_ONLY, false);
   }
 
+  /**
+   * Loads the registry from the merged configuration as {@link #fromConfig(EffectiveConfig,
+   * PluginLoading)}, with the private copies of an allowlist below a given folder instead of the
+   * temporary directory (the check runner, PROJ-20).
+   *
+   * @param config the merged configuration
+   * @param loading whether plug-in classes are loaded
+   * @param snapshotParent the existing folder for private JAR copies
+   * @return the registry, or every problem
+   */
+  public static Checked<CheckRegistry> fromConfig(
+      EffectiveConfig config, PluginLoading loading, Path snapshotParent) {
+    Checked<List<Check>> builtIn = builtInChecks();
+    if (!builtIn.isOk()) {
+      return Checked.failed(builtIn.problems());
+    }
+    return fromConfig(
+        builtIn.value(),
+        config,
+        loading,
+        true,
+        Objects.requireNonNull(snapshotParent, "snapshotParent"));
+  }
+
   private static Checked<CheckRegistry> fromConfig(
       List<Check> builtIn, EffectiveConfig config, PluginLoading loading, boolean enforce) {
+    return fromConfig(builtIn, config, loading, enforce, null);
+  }
+
+  private static Checked<CheckRegistry> fromConfig(
+      List<Check> builtIn,
+      EffectiveConfig config,
+      PluginLoading loading,
+      boolean enforce,
+      @Nullable Path snapshotParent) {
     List<Problem> problems = new ArrayList<>();
     Checked<Optional<PluginAllowlist>> allowlist = PluginAllowlist.from(config);
     if (!allowlist.isOk()) {
@@ -282,7 +318,8 @@ public final class CheckRegistry {
             disabled,
             loading,
             allowlist.value().orElse(null),
-            enforce);
+            enforce,
+            snapshotParent);
     if (!problems.isEmpty()) {
       problems.addAll(registry.problems());
       return Checked.failed(problems);
@@ -326,7 +363,7 @@ public final class CheckRegistry {
       List<ExternalCheck> external,
       Set<String> disabled,
       PluginLoading loading) {
-    return load(builtIn, pluginDirectory, external, disabled, loading, null, true);
+    return load(builtIn, pluginDirectory, external, disabled, loading, null, true, null);
   }
 
   /**
@@ -351,7 +388,7 @@ public final class CheckRegistry {
       Set<String> disabled,
       PluginLoading loading,
       @Nullable PluginAllowlist allowlist) {
-    return load(builtIn, pluginDirectory, external, disabled, loading, allowlist, true);
+    return load(builtIn, pluginDirectory, external, disabled, loading, allowlist, true, null);
   }
 
   private static Checked<CheckRegistry> load(
@@ -361,10 +398,12 @@ public final class CheckRegistry {
       Set<String> disabled,
       PluginLoading loading,
       @Nullable PluginAllowlist allowlist,
-      boolean enforce) {
+      boolean enforce,
+      @Nullable Path snapshotParent) {
     Map<Check, CheckSource> candidates = new LinkedHashMap<>();
     List<Problem> problems = new ArrayList<>();
     List<PluginJar> jars = List.of();
+    Map<String, Path> jarFiles = Map.of();
     builtIn.forEach(check -> candidates.put(check, CheckSource.BUILT_IN));
     if (pluginDirectory != null) {
       PluginDirectory.Result plugins =
@@ -372,9 +411,11 @@ public final class CheckRegistry {
               pluginDirectory,
               Objects.requireNonNull(loading, "loading"),
               CheckRegistry.class.getClassLoader(),
-              enforce ? allowlist : null);
+              enforce ? allowlist : null,
+              snapshotParent);
       problems.addAll(plugins.problems());
       jars = plugins.jars();
+      jarFiles = plugins.files();
       plugins
           .checks()
           .forEach(check -> candidates.put(check, CheckSource.plugin(check.jarFileName())));
@@ -403,7 +444,7 @@ public final class CheckRegistry {
         }
       }
     }
-    return build(candidates, problems, jars, allowlist);
+    return build(candidates, problems, jars, allowlist, jarFiles);
   }
 
   private static @Nullable String safeId(Check check) {
@@ -419,7 +460,8 @@ public final class CheckRegistry {
       Map<Check, CheckSource> candidates,
       List<Problem> problems,
       List<PluginJar> jars,
-      @Nullable PluginAllowlist allowlist) {
+      @Nullable PluginAllowlist allowlist,
+      Map<String, Path> jarFiles) {
     List<RegisteredCheck> registered = new ArrayList<>();
     Set<ArtifactRef> remotePlugins = new HashSet<>();
     List<DefinitionEntry> genericEntries = new ArrayList<>();
@@ -450,7 +492,8 @@ public final class CheckRegistry {
             SupportedDefinitions.build(pluginEntries).value(),
             jars,
             remotePlugins,
-            allowlist));
+            allowlist,
+            jarFiles));
   }
 
   /** Registers one check; returns whether it was registered. */
@@ -809,6 +852,18 @@ public final class CheckRegistry {
    */
   public Optional<Digest> jarDigest(RegisteredCheck check) {
     return Optional.ofNullable(jarDigests.get(check.id()));
+  }
+
+  /**
+   * The file a JAR of the plug-in directory was read from: the JAR itself, or with an allowlist its
+   * private copy (PROJ-21 AC-12). The check runner reads the registered bytes from it once at
+   * startup (PROJ-20 AC-4).
+   *
+   * @param fileName the JAR's file name, one of {@link #pluginJars()}
+   * @return the file, or empty for an unknown name
+   */
+  public Optional<Path> pluginJarFile(String fileName) {
+    return Optional.ofNullable(jarFiles.get(fileName));
   }
 
   /**

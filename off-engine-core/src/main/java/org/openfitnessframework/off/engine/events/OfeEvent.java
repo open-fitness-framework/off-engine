@@ -266,6 +266,26 @@ public enum OfeEvent {
   RUNNER_OUTPUT_INVALID("runner.output_invalid", Level.WARN, "record", "violations"),
   /** An output directory could not be shared with the OFE. */
   RUNNER_SHARE_FAILED("runner.share_failed", Level.WARN, "exception"),
+  /** A check worker of a job is ready: connected and its source loaded (PROJ-20 AC-16). */
+  RUNNER_WORKER_STARTED("runner.worker_started", Level.INFO, "source", "durationMs"),
+  /** What a check worker wrote to standard error, at most 64 KiB, escaped (PROJ-20 AC-14). */
+  RUNNER_WORKER_STDERR(
+      "runner.worker_stderr", Level.INFO, "source", "bytes", "loggedBytes", "stderr"),
+  /**
+   * A check worker died or could not load its source after it started; its open statements are
+   * answered as failed (PROJ-20 AC-10, AC-11).
+   */
+  RUNNER_WORKER_FAILED("runner.worker_failed", Level.WARN, "source", "reason"),
+  /** A check worker could not be started or was not ready in time: the job fails (AC-12). */
+  RUNNER_WORKER_NOT_READY("runner.worker_not_ready", Level.WARN, "source", "reason"),
+  /** The plug-in JARs were checked against their manifests in verification workers (AC-3). */
+  RUNNER_PLUGINS_VERIFIED("runner.plugins_verified", Level.INFO, "jars", "durationMs"),
+  /**
+   * The host does not stop processes from attaching to processes other than their descendants (Yama
+   * {@code ptrace_scope} 1 or higher): memory isolation between workers is not guaranteed (PROJ-20
+   * AC-21).
+   */
+  RUNNER_ISOLATION_DEGRADED("runner.isolation_degraded", Level.WARN, "setting", "value"),
 
   // ------------------------------------------------------------------------------ publish
   /** Publishing to the OFC is configured ({@code serve}); records found at startup are resumed. */

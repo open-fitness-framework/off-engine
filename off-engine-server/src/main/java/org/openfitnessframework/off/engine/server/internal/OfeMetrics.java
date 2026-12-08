@@ -23,9 +23,9 @@ import org.openfitnessframework.off.engine.events.OfeEvent;
  * The OFE's Prometheus metrics (PROJ-15 AC-10 to AC-13). Counters and histograms change only
  * through the catalogue events they listen to ({@code job.finished}, {@code check.finished}, {@code
  * download.finished|failed}, {@code report.issued}, {@code auth.rejected}, {@code
- * publish.finished|failed|retrying}), so logs and metrics never disagree; gauges are read when
- * scraped. Label values come only from fixed sets (statuses, codes, results) or the check registry
- * (check ids), never from subjects, ids, URLs or record values.
+ * publish.finished|failed|retrying}, {@code runner.worker_started}), so logs and metrics never
+ * disagree; gauges are read when scraped. Label values come only from fixed sets (statuses, codes,
+ * results) or the check registry (check ids), never from subjects, ids, URLs or record values.
  */
 public final class OfeMetrics implements EventListener, AutoCloseable {
 
@@ -45,6 +45,7 @@ public final class OfeMetrics implements EventListener, AutoCloseable {
   public static final String CONTENT_TYPE = PrometheusTextFormatWriter.CONTENT_TYPE;
 
   private static final double[] JOB_BUCKETS = {1, 5, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200};
+  private static final double[] WORKER_BUCKETS = {0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60};
   private static final double[] CHECK_BUCKETS = {
     0.01, 0.05, 0.1, 0.5, 1, 5, 10, 30, 60, 120, 300, 600, 1800
   };
@@ -71,6 +72,7 @@ public final class OfeMetrics implements EventListener, AutoCloseable {
   private final Histogram jobDuration;
   private final Counter checks;
   private final Histogram checkDuration;
+  private final Histogram workerStart;
   private final Counter downloads;
   private final Counter downloadBytes;
   private final Counter reports;
@@ -151,6 +153,13 @@ public final class OfeMetrics implements EventListener, AutoCloseable {
             .labelNames("check")
             .classicOnly()
             .classicUpperBounds(CHECK_BUCKETS)
+            .register(registry);
+    workerStart =
+        Histogram.builder()
+            .name("ofe_runner_worker_start_seconds")
+            .help("Start time of the check runner's workers, from process start until loaded")
+            .classicOnly()
+            .classicUpperBounds(WORKER_BUCKETS)
             .register(registry);
     downloads =
         Counter.builder()
@@ -246,6 +255,12 @@ public final class OfeMetrics implements EventListener, AutoCloseable {
         Object duration = fields.get("durationMs");
         if (duration != null) {
           checkDuration.labelValues(check).observe(seconds(duration));
+        }
+      }
+      case RUNNER_WORKER_STARTED -> {
+        Object duration = fields.get("durationMs");
+        if (duration != null) {
+          workerStart.observe(seconds(duration));
         }
       }
       case DOWNLOAD_FINISHED -> downloaded(DOWNLOAD_OK, fields.get("bytes"));

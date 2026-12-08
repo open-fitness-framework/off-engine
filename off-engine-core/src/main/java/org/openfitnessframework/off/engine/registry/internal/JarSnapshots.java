@@ -12,6 +12,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.model.Digest;
 
 /**
@@ -45,10 +46,29 @@ public final class JarSnapshots {
    * @throws IOException if the folder cannot be created
    */
   public static JarSnapshots create() throws IOException {
-    Path folder =
-        posix()
-            ? Files.createTempDirectory("ofe-plugins-", owner("rwx------"))
-            : Files.createTempDirectory("ofe-plugins-");
+    return create(null);
+  }
+
+  /**
+   * Creates a new private folder below a given folder.
+   *
+   * @param parent the existing parent folder, or {@code null} for the temporary directory
+   * @return the snapshots
+   * @throws IOException if the folder cannot be created
+   */
+  public static JarSnapshots create(@Nullable Path parent) throws IOException {
+    Path folder;
+    if (parent == null) {
+      folder =
+          posix()
+              ? Files.createTempDirectory("ofe-plugins-", owner("rwx------"))
+              : Files.createTempDirectory("ofe-plugins-");
+    } else {
+      folder =
+          posix()
+              ? Files.createTempDirectory(parent, "ofe-plugins-", owner("rwx------"))
+              : Files.createTempDirectory(parent, "ofe-plugins-");
+    }
     folder.toFile().deleteOnExit();
     return new JarSnapshots(folder);
   }

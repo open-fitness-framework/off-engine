@@ -22,17 +22,15 @@ import jdk.net.UnixDomainPrincipal;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.json.JsonObject;
 import org.openfitnessframework.off.core.model.AssertionDefinition;
-import org.openfitnessframework.off.core.model.AssertionRecord;
 import org.openfitnessframework.off.core.model.RecordKind;
 import org.openfitnessframework.off.engine.events.LogContext;
 import org.openfitnessframework.off.engine.events.OfeEvent;
 import org.openfitnessframework.off.engine.execution.CheckSnapshot;
 import org.openfitnessframework.off.engine.execution.CheckStatement;
 import org.openfitnessframework.off.engine.execution.CheckTask;
-import org.openfitnessframework.off.engine.execution.DefinitionPluginPass;
 import org.openfitnessframework.off.engine.execution.LocalChecks;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
-import org.openfitnessframework.off.engine.registry.RegisteredCheck;
+import org.openfitnessframework.off.engine.runner.internal.EvidenceSeals;
 import org.openfitnessframework.off.engine.runner.internal.MessageChannel;
 import org.openfitnessframework.off.engine.runner.internal.MessageChannel.ProtocolException;
 import org.openfitnessframework.off.engine.runner.internal.Responses;
@@ -44,12 +42,14 @@ import org.openfitnessframework.off.engine.runner.internal.RunnerMessages;
  *
  * <p>A client must send {@code hello} first; the runner answers with its own {@code hello} and
  * accepts {@code run} only when both are equal. Each {@code ping} is answered with a {@code ping}.
- * A {@code run} is executed with {@link LocalChecks} (PROJ-6 rules, PROJ-11 launcher), one job at a
- * time; afterwards everything the checks wrote is made readable and deletable for the shared group,
- * and the raw outcomes are sent as {@code result}. When the client goes away, the running job is
- * dropped: its checks are interrupted (external checks killed) and no result is sent. After the
- * result, a {@code validate} for that job (protocol v3, PROJ-19) is judged with the plug-ins'
- * {@code DefinitionPlugin}s and answered with {@code validated}.
+ * A {@code run} is executed by the {@link JobChecks} (since PROJ-20 fresh worker processes per job
+ * and source; PROJ-6 rules, PROJ-11 launcher), one job at a time; afterwards everything the checks
+ * wrote is made readable and deletable for the shared group, and the raw outcomes are sent as
+ * {@code result} with the evidence sealed when each statement reported (protocol v4). Before the
+ * next {@code run}, every process of the previous job is gone ({@link JobChecks#endJob}). When the
+ * client goes away, the running job is dropped: its checks are interrupted (external checks killed)
+ * and no result is sent. After the result, a {@code validate} for that job (protocol v3, PROJ-19)
+ * is judged with the plug-ins' {@code DefinitionPlugin}s and answered with {@code validated}.
  *
  * <p>The socket file is accessible for the group only, so the runner's own user (and with it every
  * check) cannot connect; in addition, the peer's user is checked (SO_PEERCRED). When the OFE runs
@@ -61,7 +61,7 @@ public final class RunnerServer implements AutoCloseable {
   private final Path socket;
   private final ServerSocketChannel server;
   private final CheckRegistry registry;
-  private final LocalChecks checks;
+  private final JobChecks checks;
   private final RunnerHello hello;
   private final Path privateRoot;
   private final String clientUser;
@@ -84,7 +84,7 @@ public final class RunnerServer implements AutoCloseable {
       Path socket,
       ServerSocketChannel server,
       CheckRegistry registry,
-      LocalChecks checks,
+      JobChecks checks,
       RunnerHello hello,
       Path privateRoot,
       String clientUser) {
@@ -117,6 +117,35 @@ public final class RunnerServer implements AutoCloseable {
       Path jobVolume,
       CheckRegistry registry,
       LocalChecks checks,
+      RunnerHello hello,
+      Path privateRoot,
+      @Nullable String clientUser) {
+    return start(
+        jobVolume,
+        registry,
+        new InProcessChecks(registry, Objects.requireNonNull(checks, "checks")),
+        hello,
+        privateRoot,
+        clientUser);
+  }
+
+  /**
+   * Binds the socket and starts serving with the given job checks (PROJ-20: the worker pool).
+   *
+   * @param jobVolume the existing job volume; {@code run/} is created if missing
+   * @param registry the loaded registry
+   * @param checks where the jobs' checks run
+   * @param hello this runner's hello
+   * @param privateRoot an existing, writable directory for the private directories of each job
+   * @param clientUser the user name of the only user allowed to connect, or {@code null} for the
+   *     owner of the job volume (the OFE's user)
+   * @return the running server
+   * @throws UncheckedIOException if the socket cannot be bound
+   */
+  public static RunnerServer start(
+      Path jobVolume,
+      CheckRegistry registry,
+      JobChecks checks,
       RunnerHello hello,
       Path privateRoot,
       @Nullable String clientUser) {
@@ -281,7 +310,14 @@ public final class RunnerServer implements AutoCloseable {
       if (running != null && running.isAlive()) {
         OfeEvent.RUNNER_JOB_DROPPED.line().with("reason", "client_gone").log();
         running.interrupt();
+        try {
+          running.join();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
       }
+      // no worker of this connection's last job outlives it (PROJ-20 AC-2, EC-7)
+      checks.endJob();
       active.compareAndSet(channel, null);
     }
   }
@@ -300,6 +336,7 @@ public final class RunnerServer implements AutoCloseable {
       }
     }
     Prepared prepared = prepare(run);
+    checks.endJob(); // the previous job's workers are gone before this job starts (PROJ-20 AC-2)
     Thread thread =
         Thread.ofPlatform()
             .daemon()
@@ -365,14 +402,19 @@ public final class RunnerServer implements AutoCloseable {
     long started = System.nanoTime();
     Path privateDirectory = privateRoot.resolve("job-" + run.jobId());
     List<RunnerMessages.ResultEntry> entries = new ArrayList<>();
+    List<RunnerMessages.WorkerStart> starts = new ArrayList<>();
     try {
       Files.createDirectories(privateDirectory);
-      List<TimedOutcome> outcomes =
-          checks.run(prepared.snapshot(), prepared.tasks(), privateDirectory, run.deadline());
-      for (int i = 0; i < prepared.tasks().size(); i++) {
-        CheckTask task = prepared.tasks().get(i);
+      entries.addAll(
+          checks.run(
+              run.jobId(),
+              prepared.snapshot(),
+              prepared.tasks(),
+              privateDirectory,
+              run.deadline()));
+      starts.addAll(checks.workerStarts());
+      for (CheckTask task : prepared.tasks()) {
         JobVolume.shareWithGroup(task.outputDirectory());
-        entries.add(entry(task.statement().recordId(), outcomes.get(i)));
       }
     } catch (IOException | RuntimeException e) {
       if (Thread.currentThread().isInterrupted()) {
@@ -389,10 +431,13 @@ public final class RunnerServer implements AutoCloseable {
       OfeEvent.RUNNER_JOB_DROPPED.line().with("reason", "cancelled").log();
       return;
     }
+    if (!checks.keepsJob()) {
+      checks.endJob();
+    }
     try {
       lastJob.set(run);
       busy.set(false);
-      channel.send(RunnerMessages.result(new RunnerMessages.Result(run.jobId(), entries)));
+      channel.send(RunnerMessages.result(new RunnerMessages.Result(run.jobId(), entries, starts)));
       OfeEvent.RUNNER_JOB_FINISHED
           .line()
           .with("durationMs", Duration.ofNanos(System.nanoTime() - started).toMillis())
@@ -439,24 +484,17 @@ public final class RunnerServer implements AutoCloseable {
 
   private void validate(RunnerMessages.Validate validate, MessageChannel channel) {
     long started = System.nanoTime();
-    List<RunnerMessages.Verdict> verdicts = new ArrayList<>();
-    long rejected = 0;
+    List<RunnerMessages.Verdict> verdicts;
     try {
-      for (AssertionRecord record : validate.records()) {
-        String checkId = registry.find(record.definition()).map(RegisteredCheck::id).orElse("?");
-        List<String> codes =
-            DefinitionPluginPass.judge(
-                registry.definitionsWithPlugins(), record, validate.context(), checkId);
-        if (!codes.isEmpty()) {
-          rejected++;
-        }
-        verdicts.add(new RunnerMessages.Verdict(record.id(), codes));
-      }
+      verdicts = checks.validate(validate.records(), validate.context());
     } catch (RuntimeException e) {
       OfeEvent.RUNNER_JOB_ERROR.line().exception(e).log();
       channel.close();
       return;
+    } finally {
+      checks.endJob(); // the job's workers live until validated (PROJ-20 AC-2)
     }
+    long rejected = verdicts.stream().filter(v -> !v.violations().isEmpty()).count();
     if (Thread.currentThread().isInterrupted()) {
       OfeEvent.RUNNER_JOB_DROPPED.line().with("reason", "cancelled").log();
       return;
@@ -475,6 +513,30 @@ public final class RunnerServer implements AutoCloseable {
       OfeEvent.RUNNER_RESULT_NOT_SENT.line().exception(e).log();
       channel.close();
     }
+  }
+
+  /**
+   * The raw outcome of one statement as a {@code result} entry with its evidence sealed now
+   * (protocol v4, PROJ-20 AC-20): a completed result gets the SHA-256 of every evidence file it
+   * names.
+   *
+   * @param recordId the record id
+   * @param timed the outcome and run time
+   * @param outputDirectory the statement's output directory
+   * @return the entry
+   */
+  public static RunnerMessages.ResultEntry sealedEntry(
+      String recordId, TimedOutcome timed, Path outputDirectory) {
+    RunnerMessages.ResultEntry entry = entry(recordId, timed);
+    if (timed.outcome() instanceof LaunchOutcome.Completed completed) {
+      return new RunnerMessages.ResultEntry(
+          entry.id(),
+          entry.response(),
+          entry.status(),
+          entry.runTimeMs(),
+          EvidenceSeals.seal(outputDirectory, EvidenceSeals.paths(completed.result())));
+    }
+    return entry;
   }
 
   /**
@@ -528,8 +590,10 @@ public final class RunnerServer implements AutoCloseable {
       Thread running = job.get();
       if (running != null) {
         running.interrupt();
+        running.join(java.time.Duration.ofSeconds(15).toMillis());
       }
       acceptor.join();
+      checks.close();
       Files.deleteIfExists(socket);
     } catch (IOException e) {
       throw new UncheckedIOException("cannot close the runner socket", e);

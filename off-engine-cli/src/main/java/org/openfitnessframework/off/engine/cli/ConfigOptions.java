@@ -131,6 +131,14 @@ final class ConfigOptions {
   @Nullable String checkTimeout;
 
   @Option(
+      names = "--check-worker-max-heap",
+      paramLabel = "<bytes>",
+      description =
+          "Largest heap of a check worker of ofe runner in bytes, default 1073741824 (1 GiB)"
+              + " (file: checkWorkerMaxHeap, environment: OFE_CHECK_WORKER_MAX_HEAP).")
+  @Nullable String checkWorkerMaxHeap;
+
+  @Option(
       names = "--artifact-dir",
       paramLabel = "<dir>",
       description =
@@ -282,6 +290,7 @@ final class ConfigOptions {
     put(values, ConfigKey.EXTERNAL_CHECK_MAX_PROCESSES, externalCheckMaxProcesses);
     put(values, ConfigKey.CHECK_PARALLELISM, checkParallelism);
     put(values, ConfigKey.CHECK_TIMEOUT, checkTimeout);
+    put(values, ConfigKey.CHECK_WORKER_MAX_HEAP, checkWorkerMaxHeap);
     if (!artifactDirectories.isEmpty()) {
       put(
           values,

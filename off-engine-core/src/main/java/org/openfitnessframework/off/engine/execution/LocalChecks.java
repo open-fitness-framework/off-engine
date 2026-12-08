@@ -147,6 +147,21 @@ public final class LocalChecks implements CheckRunner {
         : settings.timeout();
   }
 
+  /**
+   * Runs one statement in this process and measures how long it took (the check runner launches
+   * external checks this way between its workers, PROJ-20).
+   *
+   * @param task the task
+   * @param snapshot the snapshot
+   * @param privateRoot the existing directory for the private directory of an external check
+   * @param deadline the deadline of the whole call, or {@code null}
+   * @return the raw outcome with its run time
+   */
+  public TimedOutcome runTask(
+      CheckTask task, CheckSnapshot snapshot, Path privateRoot, @Nullable Instant deadline) {
+    return timed(task, snapshot, privateRoot, deadline);
+  }
+
   /** Runs one statement and measures how long it took, on a monotonic clock. */
   private TimedOutcome timed(
       CheckTask task, CheckSnapshot snapshot, Path privateRoot, @Nullable Instant callDeadline) {
