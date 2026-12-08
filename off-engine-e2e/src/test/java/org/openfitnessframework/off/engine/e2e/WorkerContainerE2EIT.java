@@ -248,14 +248,18 @@ class WorkerContainerE2EIT {
         System.getenv("TMPDIR"), System.getProperty("user.dir"), "/tmp", "/var/tmp",
         "/dev/shm", "/dev/mqueue", "/var/lib/ofe", "/var/lib/ofe/jobs",
         "/var/lib/ofe/jobs/run", "/opt/ofe", "/plugins", "/artifacts"};
+    // look everywhere first: several places are the same private directory of this worker
     for (String place : places) {
       if (place == null) { continue; }
-      String tag = place.replace('/', '_');
-      java.nio.file.Path file = java.nio.file.Path.of(place, ".canary-carry");
-      if (java.nio.file.Files.exists(file)) { put("canary-found-" + tag); }
+      if (java.nio.file.Files.exists(java.nio.file.Path.of(place, ".canary-carry"))) {
+        put("canary-found-" + place.replace('/', '_'));
+      }
+    }
+    for (String place : places) {
+      if (place == null) { continue; }
       try {
-        java.nio.file.Files.writeString(file, "carry");
-        put("canary-wrote-" + tag);
+        java.nio.file.Files.writeString(java.nio.file.Path.of(place, ".canary-carry"), "carry");
+        put("canary-wrote-" + place.replace('/', '_'));
       } catch (Exception e) { }
     }
     """;
