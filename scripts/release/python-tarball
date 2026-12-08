@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Packs the Python reference check (PROJ-11) for the GitHub Release (PROJ-16 AC-4).
+"""Packs the Python reference check (PROJ-11) for the GitHub Release (PROJ-16 AC-4, PROJ-26 AC-15).
 
     scripts/release/python-tarball <version> <output folder>
+
+<version> is a release version X.Y.Z or a rehearsal version X.Y.Z-rc.N. The release component runs
+this script as an "assets" command (.factory/release.json) with <output folder> = $ASSETS.
 
 Writes <output folder>/python-attribute-completeness-<version>.tar.gz with the folder
 python-attribute-completeness-<version>/: the files of
@@ -18,7 +21,7 @@ import sys
 import tarfile
 from pathlib import Path
 
-from release_lib import TIMESTAMP, fail, require_release_version, root
+from release_lib import TIMESTAMP, fail, require_build_version, root
 
 CHECK = "checks/python-attribute-completeness"
 EXCLUDED = ("tests/",)
@@ -52,7 +55,7 @@ def main() -> None:
     parser.add_argument("version")
     parser.add_argument("out", type=Path)
     args = parser.parse_args()
-    require_release_version(args.version)
+    require_build_version(args.version)
     base = root()
     files = check_files(base)
     for required in ("check.py", "check.json", "pyproject.toml"):

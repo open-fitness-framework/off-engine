@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Checks the OFE's entry in a signed report's tools (PROJ-16 AC-6).
+"""Checks the OFE's entry in a signed report's tools (PROJ-16 AC-6, PROJ-26 AC-10).
 
     scripts/release/check-report-version <version>
+
+The release component runs it as a check (.factory/release.json) on each JDK, after build.verify.
 
 Runs scripts/appendix-a-demo (needs a build: ./mvnw -B verify or install) in a temporary
 folder: the runnable JAR binds the Appendix A GeoPackage and signs a report with ofe assess.
