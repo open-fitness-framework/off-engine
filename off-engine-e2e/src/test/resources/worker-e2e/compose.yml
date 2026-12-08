@@ -1,0 +1,74 @@
+# Check worker test (PROJ-20 AC-18, WorkerContainerE2EIT): an `ofe` and a `runner` container of the
+# built image (IMAGE) with the runner settings of deploy/compose.test.yml (3 GiB, 1024 processes, no
+# shared /tmp) and three test plug-ins (canary, attacker, exit) in /plugins. The plug-ins leave
+# their findings in /markers, the only extra writable mount of the runner.
+# The test sets IMAGE, OFE_PORT and WORK (a directory it prepared) and starts it as its own project.
+services:
+  runner:
+    image: ${IMAGE}
+    command: ["ofe", "runner"]
+    user: "10002:10001"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 3g
+    pids_limit: 1024
+    environment:
+      OFE_JOB_DIR: /var/lib/ofe/jobs
+      OFE_PLUGIN_DIR: /plugins
+      OFE_ARTIFACT_DIRS: /artifacts
+      OFE_CHECKS_DISABLE: https://open-fitness-framework.org/ofe/checks/attribute-completeness
+      OFE_CHECK_WORKER_MAX_HEAP: "536870912"
+      JAVA_OPTS: "-Xmx512m -XX:+ExitOnOutOfMemoryError -XX:+DisableAttachMechanism -XX:-UsePerfData"
+    volumes:
+      - jobs:/var/lib/ofe/jobs
+      - ${WORK}/plugins:/plugins:ro
+      - ${WORK}/artifacts:/artifacts:ro
+      - ${WORK}/markers:/markers
+    healthcheck:
+      test: ["CMD", "ofe", "runner", "--probe"]
+      interval: 2s
+      timeout: 15s
+      retries: 60
+      start_period: 5s
+
+  ofe:
+    image: ${IMAGE}
+    command:
+      - sh
+      - -c
+      - ofe keys generate --issuer "$$OFE_ISSUER" --out "$$OFE_SIGNING_KEY_FILE" && exec ofe serve
+    # Host network: the test's data server listens on 127.0.0.1 only; the OFE binds 127.0.0.1 too.
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:size=64m
+    environment:
+      PORT: ${OFE_PORT}
+      OFE_BIND: 127.0.0.1
+      OFE_DATA_DIR: /var/lib/ofe/data
+      OFE_JOB_DIR: /var/lib/ofe/jobs
+      OFE_ISSUER: https://ofe.test.example/issuer
+      OFE_SIGNING_KEY_FILE: /tmp/signing-key.jwk
+      OFE_CHECKS_RUNNER: remote
+      OFE_PLUGIN_DIR: /plugins
+      OFE_ARTIFACT_DIRS: /artifacts
+      OFE_CHECKS_DISABLE: https://open-fitness-framework.org/ofe/checks/attribute-completeness
+      OFE_DOWNLOAD_ALLOWLIST: localhost
+      OFE_DOWNLOAD_CA_FILE: /tls/ca.pem
+    volumes:
+      - data:/var/lib/ofe/data
+      - jobs:/var/lib/ofe/jobs
+      - ${WORK}/plugins:/plugins:ro
+      - ${WORK}/artifacts:/artifacts:ro
+      - ${WORK}/tls:/tls:ro
+    depends_on:
+      runner:
+        condition: service_healthy
+
+volumes:
+  data:
+  jobs:
