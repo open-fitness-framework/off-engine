@@ -2,7 +2,7 @@
 
 > Central overview. `/init` created the feature map, `/write-spec` writes the specs, the factory maintains the status.
 
-Next free ID: PROJ-25
+Next free ID: PROJ-26
 
 | ID | Feature | Type | Status | Folder |
 |----|---------|------|--------|--------|
@@ -26,10 +26,11 @@ Next free ID: PROJ-25
 | PROJ-18 | Publishing the OFE's own artifacts to the OFC (manifest format, method document, shipped definitions, check configuration) with the collision rule, at every start of `serve` and with `ofe publish --artifacts` | Product | Done | [PROJ-18-ofc-artifact-publishing](PROJ-18-ofc-artifact-publishing/) |
 | PROJ-19 | Plug-in isolation: plug-in manifest v1, no plug-in code in the OFE process with the runner, plug-in `DefinitionPlugin`s in the runner (runner protocol v3), JAR digests in the registry digest, `checks list --verify` | Product | Done | [PROJ-19-plugin-isolation](PROJ-19-plugin-isolation/) |
 | PROJ-20 | Fresh runner JVM per job (or per plug-in and job) for Java plug-ins: no data carried in memory from one job into the next job's public evidence, no plug-in tampering with other checks' results | Product | Roadmap | – |
-| PROJ-21 | Plug-in allowlist: the operator pins the accepted plug-in JARs by SHA-256 or by a trusted signing key (basis for a vetted marketplace); external check directories covered by a digest in the registry digest | Product | Roadmap | – |
+| PROJ-21 | Plug-in allowlist: opt-in `pluginAllowlist` of SHA-256 digests, unlisted JARs refused before parsing (`PLUGIN_NOT_ALLOWED`), checked bytes are the used bytes, `checks list` shows the entry to approve | Product | Planned | [PROJ-21-plugin-allowlist](PROJ-21-plugin-allowlist/) |
 | PROJ-22 | Implementation digests in reports: `assessment.tools` names the exact build of each check (JAR or check directory digest), so that trust policies can pin implementations; needs an issue on the specification repository first | Product | Roadmap | – |
 | PROJ-23 | KMS / HSM signer: a `Signer` that keeps the private key outside the OFE process, so that even code running in the OFE can never take the key away | Product | Roadmap | – |
 | PROJ-24 | External check protocol v2 with artifact access (pinned artifacts by `ArtifactRef`), so that third-party checks that need schemas or codelists can run as separate processes instead of in-JVM plug-ins | Product | Roadmap | – |
+| PROJ-25 | Pinning external check directories: a digest of each external check directory in the registry digest and allowlist entries for it (how links and files outside the directory count is decided in the spec) | Product | Roadmap | – |
 
 **Build order:**
 ```
@@ -37,11 +38,11 @@ P0: PROJ-1 → PROJ-2 → PROJ-4 ∥ PROJ-5 ∥ PROJ-6 → PROJ-7 → PROJ-8 ∥
 P1: PROJ-11 (after PROJ-10) ∥ PROJ-13 (after PROJ-8, PROJ-12) → PROJ-14 (after PROJ-11, PROJ-13) → PROJ-3 ∥ PROJ-15 → PROJ-16
 P2: PROJ-17 (after PROJ-15 and off-catalogue PROJ-7, report ingest) → PROJ-18 (after PROJ-17 and off-catalogue PROJ-6, definition publication)
 P3: PROJ-19 (after PROJ-14, PROJ-15)
-Roadmap, secure check execution (no specs yet): PROJ-20 ∥ PROJ-21 (both after PROJ-19) → PROJ-22 (after PROJ-21 and a specification issue) · PROJ-23 and PROJ-24 independent
+P4, secure check execution: PROJ-21 (spec done) ∥ PROJ-20 (after PROJ-19) → PROJ-25 (after PROJ-21) → PROJ-22 (after PROJ-21, PROJ-25 and a specification issue) · PROJ-23 and PROJ-24 independent
 Product features start as soon as PROJ-2 is done.
 ```
 
-Dependencies in detail (summary of each spec's own Dependencies section, which decides; check it before every handover): PROJ-2 ← 1 · PROJ-3 ← 2, 5, 8, 13, 14 · PROJ-7 ← 4, 5, 6 · PROJ-8 ← 5, 6, 7 · PROJ-9 ← 6, 7, 8 · PROJ-10 ← 4, 5, 6, 7, 8, 9 · PROJ-11 ← 6, 7, 8, 9, 10 · PROJ-12 ← 4, 7 · PROJ-13 ← 2, 5, 7, 8, 12 · PROJ-14 ← 6, 8, 11, 13 · PROJ-15 ← 13, 14 · PROJ-16 ← 2, 10, 14 · PROJ-17 ← 3, 5, 7, 8, 13, 15 and off-catalogue PROJ-5, PROJ-7, PROJ-16 · PROJ-18 ← 3, 4, 7, 9, 11, 15, 17 and off-catalogue PROJ-4, PROJ-5, PROJ-6, PROJ-16 · PROJ-19 ← 6, 7, 10, 11, 14, 15, 18 · Roadmap (provisional until each spec is written): PROJ-20 ← 14, 19 · PROJ-21 ← 4, 19 · PROJ-22 ← 19, 21 and an off-specification issue · PROJ-23 ← 5 · PROJ-24 ← 6, 11, 14
+Dependencies in detail (summary of each spec's own Dependencies section, which decides; check it before every handover): PROJ-2 ← 1 · PROJ-3 ← 2, 5, 8, 13, 14 · PROJ-7 ← 4, 5, 6 · PROJ-8 ← 5, 6, 7 · PROJ-9 ← 6, 7, 8 · PROJ-10 ← 4, 5, 6, 7, 8, 9 · PROJ-11 ← 6, 7, 8, 9, 10 · PROJ-12 ← 4, 7 · PROJ-13 ← 2, 5, 7, 8, 12 · PROJ-14 ← 6, 8, 11, 13 · PROJ-15 ← 13, 14 · PROJ-16 ← 2, 10, 14 · PROJ-17 ← 3, 5, 7, 8, 13, 15 and off-catalogue PROJ-5, PROJ-7, PROJ-16 · PROJ-18 ← 3, 4, 7, 9, 11, 15, 17 and off-catalogue PROJ-4, PROJ-5, PROJ-6, PROJ-16 · PROJ-19 ← 6, 7, 10, 11, 14, 15, 18 · PROJ-21 ← 6, 14, 15, 19 · Roadmap (provisional until each spec is written): PROJ-20 ← 14, 19 · PROJ-22 ← 19, 21, 25 and an off-specification issue · PROJ-23 ← 5 · PROJ-24 ← 6, 11, 14 · PROJ-25 ← 4, 11, 21
 
 The JSON shapes of the manifest format (PROJ-4), the external check protocol (PROJ-11) and the plug-in manifest (PROJ-19) are decided in their `/write-spec` interviews.
 
