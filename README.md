@@ -89,6 +89,28 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/open
   --profile-file profile.json --data buildings.gpkg --binding binding.json --out report.jws
 ```
 
+## External checks: protocol v1 and v2
+
+External checks are programs in any language that the OFE runs as separate processes: one JSON request on stdin, one JSON response on stdout. Each check lives in its own directory below the external-checks directory (`--external-checks-dir`, `OFE_EXTERNAL_CHECKS_DIR`) with a declaration `check.json`, its definition documents in `definitions/` and its program. The declaration chooses the protocol with `protocol`:
+
+- **v1** (`https://open-fitness-framework.org/ofe/check-protocol/v1`) stays supported unchanged. `ofe check-protocol` prints its schema (also `--version 1`).
+- **v2** (`https://open-fitness-framework.org/ofe/check-protocol/v2`) is v1 plus access to pinned artifacts named in the statement's parameters, such as a schema bundle or codelist snapshots. `ofe check-protocol --version 2` prints its schema, `--ref` its `ArtifactRef`.
+
+A v2 declaration names, as JSON Pointers into `parameters`, where artifact references sit; a segment `*` matches every element of an array:
+
+```json
+{
+  "id": "https://checks.example.org/codelist-check",
+  "version": "1.0.0",
+  "protocol": "https://open-fitness-framework.org/ofe/check-protocol/v2",
+  "definitions": [{"id": "https://defs.example.org/codelists/1.0", "digest": {"algorithm": "sha-256", "value": "…"}}],
+  "command": ["./check.py"],
+  "artifactParameters": ["/schema", "/codelists/*"]
+}
+```
+
+Before the process starts, the OFE resolves every `ArtifactRef` these pointers match exactly as for Java checks: only from the configured artifact directories (`--artifact-dir`, `OFE_ARTIFACT_DIRS`), verified against id and digest, at most 16 MiB, nothing downloaded. The request then lists them in `artifacts`, each once and sorted by id and digest: `{"artifact": <ArtifactRef>, "path": "<absolute path>"}` for a read-only copy of the verified bytes inside the process's private directory, or `{"artifact": <ArtifactRef>, "available": false}` (missing, other bytes, too large or unreadable; no reason). The copies are deleted with the private directory; the process never gets a path into the artifact directories, and the request never carries artifact contents. `ofe checks list` shows each external check's protocol version and, for v2, its pointers. Details in [docs/operations.md](docs/operations.md).
+
 ## Verifying a release
 
 **GPG signature** (every file on Maven Central has a `.asc`). The Maven artifacts are signed with the CI signing subkey of the OFF release key (the same key as off-core), published on `keys.openpgp.org` and `keyserver.ubuntu.com`; `gpg` shows the primary key's fingerprint as the signer:

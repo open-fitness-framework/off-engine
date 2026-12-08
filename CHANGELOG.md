@@ -33,6 +33,19 @@ While the OFF specification is a draft, versions stay at `0.x`.
   (`RUNNER_MISMATCH`): update both together.
 
 ### Added
+- **External check protocol v2 with artifact access (PROJ-24).** A declaration with `protocol`
+  `https://open-fitness-framework.org/ofe/check-protocol/v2` may name `artifactParameters`, JSON
+  Pointers into `parameters` (`*` for every array element). The OFE resolves the `ArtifactRef`s
+  they match from the configured artifact directories exactly as for Java checks (verified, at
+  most 16 MiB, nothing downloaded) and hands the process read-only copies in its private
+  directory, listed in the request's new `artifacts` (`path`, or `"available": false`). A copy that
+  cannot be created makes the record `CHECK_FAILED` (new WARN line
+  `external_check.artifact_copy_failed`). `ofe check-protocol --version 2` prints the pinned v2
+  schema (`--ref` / `--json` its `ArtifactRef`); `ofe checks list` (and `--json`: `protocol`,
+  `protocolVersion`, `artifactParameters`) shows each external check's protocol version and
+  pointers. **Protocol v1 stays supported unchanged** and stays the default of
+  `ofe check-protocol`; `artifactParameters` in a v1 declaration is `INVALID_DECLARATION`. The
+  subcommand `check-protocol` no longer has `-V`; `ofe --version` is unchanged.
 - Check setting `checkWorkerMaxHeap` (`OFE_CHECK_WORKER_MAX_HEAP`, `--check-worker-max-heap`,
   bytes, default 1 GiB) for the runner's check workers; log events `runner.worker_started`,
   `runner.worker_stderr`, `runner.worker_failed`, `runner.worker_not_ready`,
