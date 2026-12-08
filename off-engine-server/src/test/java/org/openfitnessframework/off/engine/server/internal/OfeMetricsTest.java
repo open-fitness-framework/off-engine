@@ -41,6 +41,24 @@ class OfeMetricsTest {
   }
 
   @Test
+  void workerStartsAreAHistogram() {
+    // PROJ-20 AC-16
+    try (OfeMetrics metrics = new OfeMetrics(BUILD, () -> 0, () -> 0, () -> false, false)) {
+      metrics.listen();
+      OfeEvent.RUNNER_WORKER_STARTED
+          .line()
+          .with("source", "built-in")
+          .with("durationMs", 700)
+          .log();
+      assertThat(text(metrics))
+          .contains("# TYPE ofe_runner_worker_start_seconds histogram")
+          .contains("ofe_runner_worker_start_seconds_count 1")
+          .contains("ofe_runner_worker_start_seconds_sum 0.7")
+          .contains("ofe_runner_worker_start_seconds_bucket{le=\"1.0\"} 1");
+    }
+  }
+
+  @Test
   void eventsChangeTheirMetricsOnlyWhileListening() {
     AtomicBoolean up = new AtomicBoolean();
     try (OfeMetrics metrics = new OfeMetrics(BUILD, () -> 3, () -> 2, up::get, true)) {

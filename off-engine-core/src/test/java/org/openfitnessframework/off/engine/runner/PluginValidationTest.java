@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,9 +31,11 @@ import org.openfitnessframework.off.core.model.ArtifactRef;
 import org.openfitnessframework.off.core.model.AssertionRecord;
 import org.openfitnessframework.off.core.model.Outcome;
 import org.openfitnessframework.off.engine.AssessmentFailedException;
+import org.openfitnessframework.off.engine.Checked;
 import org.openfitnessframework.off.engine.EngineValidation;
 import org.openfitnessframework.off.engine.OfeCode;
 import org.openfitnessframework.off.engine.OffEngine;
+import org.openfitnessframework.off.engine.Problem;
 import org.openfitnessframework.off.engine.config.ConfigKey;
 import org.openfitnessframework.off.engine.execution.LocalChecks;
 import org.openfitnessframework.off.engine.keys.KeyStore;
@@ -40,11 +43,16 @@ import org.openfitnessframework.off.engine.order.Order;
 import org.openfitnessframework.off.engine.order.OrderFormat;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
 import org.openfitnessframework.off.engine.registry.PluginLoading;
+import org.openfitnessframework.off.engine.report.ArtifactDirectories;
 import org.openfitnessframework.off.engine.report.AssessFixture;
 import org.openfitnessframework.off.engine.report.AssessmentResult;
 import org.openfitnessframework.off.engine.report.AssessmentSetup;
 import org.openfitnessframework.off.engine.runner.ForgedRunnerTest.FakeRunner;
 import org.openfitnessframework.off.engine.runner.internal.RunnerMessages;
+import org.openfitnessframework.off.engine.runner.worker.PluginBytes;
+import org.openfitnessframework.off.engine.runner.worker.VerificationWorkers;
+import org.openfitnessframework.off.engine.runner.worker.WorkerChecks;
+import org.openfitnessframework.off.engine.runner.worker.WorkerTesting;
 import org.openfitnessframework.off.engine.spi.ArtifactAccess;
 import org.openfitnessframework.off.engine.testchecks.TestDefinitions;
 import org.openfitnessframework.off.engine.testchecks.TestDefinitions.Definition;
@@ -64,6 +72,7 @@ class PluginValidationTest {
   private static final Definition REJECT = TestDefinitions.test("https://example.org/pv/reject");
   private static final Definition THROW = TestDefinitions.test("https://example.org/pv/throw");
   private static final Definition PLAIN = TestDefinitions.test("https://example.org/pv/plain");
+  private static final Definition HALT = TestDefinitions.test("https://example.org/pv/halt");
 
   @TempDir Path temp;
   @TempDir Path volume;
@@ -73,6 +82,7 @@ class PluginValidationTest {
   private final List<AutoCloseable> open = new ArrayList<>();
   private AssessFixture fixture;
   private Path plugins;
+  private Path markers;
 
   @BeforeEach
   void setUp() throws IOException {
@@ -80,7 +90,8 @@ class PluginValidationTest {
     ((Logger) LoggerFactory.getLogger("ofe")).addAppender(log);
     fixture = new AssessFixture(Files.createDirectories(temp.resolve("fixture")));
     plugins = Files.createDirectories(temp.resolve("plugins"));
-    writePluginJar(plugins);
+    markers = Files.createDirectories(temp.resolve("markers"));
+    writePluginJar(plugins, markers);
   }
 
   @AfterEach
@@ -91,26 +102,37 @@ class PluginValidationTest {
     ((Logger) LoggerFactory.getLogger("ofe")).detachAppender(log);
   }
 
-  private static void writePluginJar(Path dir) throws IOException {
+  /** A mark body that leaves {@code <what>-<pid>} in the marker directory (PROJ-20 AC-3). */
+  private static String markBody(Path markers) {
+    return "try { java.nio.file.Files.writeString(java.nio.file.Path.of(\""
+        + markers.toAbsolutePath()
+        + "\").resolve(what + \"-\" + ProcessHandle.current().pid()), what); }"
+        + " catch (Exception e) { }";
+  }
+
+  private static void writePluginJar(Path dir, Path markers) throws IOException {
     Map<String, String> sources = new LinkedHashMap<>();
     Map<String, byte[]> resources = new LinkedHashMap<>();
     List<TestManifests.Entry> entries = new ArrayList<>();
-    add(sources, resources, entries, "Accept", ACCEPT, "return List.of();");
+    String mark = markBody(markers);
+    add(sources, resources, entries, "Accept", ACCEPT, "return List.of();", mark);
     add(
         sources,
         resources,
         entries,
         "Reject",
         REJECT,
-        "return List.of(new Violation(ViolationCode.INVALID_VALUE, \"/result\", \"no\"));");
+        "return List.of(new Violation(ViolationCode.INVALID_VALUE, \"/result\", \"no\"));",
+        mark);
     add(
         sources,
         resources,
         entries,
         "Throw",
         THROW,
-        "throw new IllegalStateException(\"secret plug-in message\");");
-    add(sources, resources, entries, "Plain", PLAIN, null);
+        "throw new IllegalStateException(\"secret plug-in message\");",
+        mark);
+    add(sources, resources, entries, "Plain", PLAIN, null, mark);
     TestJars.jar(
         dir,
         "pv.jar",
@@ -118,6 +140,25 @@ class PluginValidationTest {
         resources,
         sources.keySet().stream().toList(),
         TestManifests.manifest(entries));
+    // PROJ-20 AC-11: a plug-in whose DefinitionPlugin ends its process (only ever run in a worker)
+    Map<String, String> haltSources = new LinkedHashMap<>();
+    Map<String, byte[]> haltResources = new LinkedHashMap<>();
+    List<TestManifests.Entry> haltEntries = new ArrayList<>();
+    add(
+        haltSources,
+        haltResources,
+        haltEntries,
+        "Halt",
+        HALT,
+        "Runtime.getRuntime().halt(9); return List.of();",
+        mark);
+    TestJars.jar(
+        dir,
+        "halt.jar",
+        haltSources,
+        haltResources,
+        haltSources.keySet().stream().toList(),
+        TestManifests.manifest(haltEntries));
   }
 
   private static void add(
@@ -126,12 +167,14 @@ class PluginValidationTest {
       List<TestManifests.Entry> entries,
       String name,
       Definition d,
-      @Nullable String pluginBody) {
+      @Nullable String pluginBody,
+      String markBody) {
     String className = "org.example.pv." + name;
     String resource = "defs/" + name + ".json";
     String id = "https://example.org/checks/pv/" + name.toLowerCase(java.util.Locale.ROOT);
     sources.put(
-        className, TestJars.checkSource(className, id, "1.0.0", d.ref(), resource, pluginBody, ""));
+        className,
+        TestJars.checkSource(className, id, "1.0.0", d.ref(), resource, pluginBody, markBody));
     resources.put(resource, d.bytes());
     entries.add(
         new TestManifests.Entry(
@@ -139,7 +182,11 @@ class PluginValidationTest {
   }
 
   private CheckRegistry registry(PluginLoading loading) {
-    return CheckRegistry.load(List.of(), plugins, List.of(), Set.of(), loading).value();
+    return registry(plugins, loading);
+  }
+
+  private static CheckRegistry registry(Path dir, PluginLoading loading) {
+    return CheckRegistry.load(List.of(), dir, List.of(), Set.of(), loading).value();
   }
 
   private AssessmentSetup setup(CheckRegistry registry) {
@@ -457,5 +504,173 @@ class PluginValidationTest {
         .doesNotContain("id,height")
         .doesNotContain("signing")
         .doesNotContain("\"d\":");
+  }
+
+  // ------------------------------------------------------------------------ workers (PROJ-20)
+
+  /**
+   * The real runner with check workers, its registry from manifests only, as {@code ofe runner}.
+   */
+  private OffEngine workerEngine(CheckRegistry runnerRegistry, AssessmentSetup setup)
+      throws Exception {
+    PluginBytes jars = PluginBytes.capture(runnerRegistry).value();
+    return workerEngine(runnerRegistry, jars, setup);
+  }
+
+  private OffEngine workerEngine(
+      CheckRegistry runnerRegistry, PluginBytes jars, AssessmentSetup setup) throws Exception {
+    RunnerHello hello = RunnerHello.of(runnerRegistry, null);
+    WorkerChecks checks =
+        new WorkerChecks(
+            runnerRegistry,
+            jars,
+            WorkerTesting.settings(),
+            setup.execution(),
+            Clock.systemUTC(),
+            ArtifactDirectories.none(),
+            Files.createDirectories(temp.resolve("workers")),
+            () -> {});
+    open.add(checks);
+    open.add(RunnerServer.start(volume, runnerRegistry, checks, hello, privateRoot, null));
+    return remoteEngineWith(setup, hello, Duration.ofSeconds(5));
+  }
+
+  private List<String> marks() throws IOException {
+    try (Stream<Path> files = Files.list(markers)) {
+      return files.map(p -> p.getFileName().toString()).sorted().toList();
+    }
+  }
+
+  private void assertNoMarkFromThisProcess() throws IOException {
+    String me = "-" + ProcessHandle.current().pid();
+    assertThat(marks()).isNotEmpty().allSatisfy(m -> assertThat(m).doesNotEndWith(me));
+  }
+
+  @Test
+  void workersRunThePluginsAndTheRecordsEqualLocalMode() throws Exception {
+    // PROJ-20 AC-1, AC-3, AC-5, AC-11
+    AssessmentSetup setup = setup(registry(PluginLoading.MANIFEST_ONLY));
+    OffEngine engine = workerEngine(registry(PluginLoading.MANIFEST_ONLY), setup);
+    Path job = job(volume);
+    List<AssertionRecord> records =
+        records(
+            engine.assess(order(job, REJECT, ACCEPT, THROW, PLAIN, HALT), null, job).value(),
+            setup);
+
+    // AC-3: plug-in code ran in worker processes only, including the DefinitionPlugins
+    assertNoMarkFromThisProcess();
+    assertThat(marks())
+        .anySatisfy(m -> assertThat(m).startsWith("static-"))
+        .anySatisfy(m -> assertThat(m).startsWith("checkRecord-"));
+    // AC-11: the worker that died while judging fails only its own records
+    assertThat(records.get(4).result().outcome()).isEqualTo(Outcome.CANT_TELL);
+    assertThat(records.get(4).limitations().get(0))
+        .startsWith("CHECK_OUTPUT_INVALID")
+        .contains("DEFINITION_PLUGIN_FAILED");
+    assertThat(lines()).anySatisfy(l -> assertThat(l).startsWith("runner.worker_failed"));
+
+    // AC-5: the other records equal local mode
+    AssessmentSetup localSetup = setup(registry(PluginLoading.LOAD_CLASSES));
+    Path localJob = job(Files.createDirectories(temp.resolve("local")));
+    AssessmentResult local =
+        OffEngine.create(localSetup)
+            .assess(order(localJob, REJECT, ACCEPT, THROW, PLAIN), null, localJob)
+            .value();
+    assertThat(records.subList(0, 4)).isEqualTo(records(local, localSetup));
+  }
+
+  @Test
+  void aJarReplacedOnDiskAfterStartupDoesNotChangeWhatWorkersRun() throws Exception {
+    // PROJ-20 AC-4: the workers get the bytes the runner registered
+    CheckRegistry runnerRegistry = registry(PluginLoading.MANIFEST_ONLY);
+    PluginBytes jars = PluginBytes.capture(runnerRegistry).value();
+    AssessmentSetup setup = setup(registry(PluginLoading.MANIFEST_ONLY));
+    Files.write(plugins.resolve("pv.jar"), "not a JAR any more".getBytes(StandardCharsets.UTF_8));
+    OffEngine engine = workerEngine(runnerRegistry, jars, setup);
+    Path job = job(volume);
+    List<AssertionRecord> records =
+        records(engine.assess(order(job, ACCEPT, REJECT), null, job).value(), setup);
+    assertThat(records.get(0).result().outcome()).isEqualTo(Outcome.PASSED);
+    assertThat(records.get(1).limitations().get(0)).contains("INVALID_VALUE");
+  }
+
+  @Test
+  void verificationWorkersCheckEveryJarOutsideTheRunner() throws Exception {
+    // PROJ-20 AC-3, AC-15: one short-lived worker per JAR; the runner itself runs no plug-in code
+    CheckRegistry runnerRegistry = registry(PluginLoading.MANIFEST_ONLY);
+    List<Problem> problems =
+        VerificationWorkers.verify(
+            runnerRegistry,
+            PluginBytes.capture(runnerRegistry).value(),
+            WorkerTesting.settings(),
+            Files.createDirectories(temp.resolve("verify")));
+    assertThat(problems).isEmpty();
+    assertNoMarkFromThisProcess();
+    assertThat(marks())
+        .anySatisfy(m -> assertThat(m).startsWith("static-"))
+        .anySatisfy(m -> assertThat(m).startsWith("constructor-"));
+    assertThat(lines())
+        .anySatisfy(
+            l -> assertThat(l).startsWith("runner.plugins_verified").contains("jars=\"2\""));
+  }
+
+  /** A JAR with the check Accept; its manifest says {@code version}, its mark body is given. */
+  private static CheckRegistry badJar(Path dir, String version, String markBody)
+      throws IOException {
+    Map<String, String> sources = new LinkedHashMap<>();
+    Map<String, byte[]> resources = new LinkedHashMap<>();
+    List<TestManifests.Entry> entries = new ArrayList<>();
+    add(sources, resources, entries, "Accept", ACCEPT, null, markBody);
+    List<TestManifests.Entry> manifest =
+        entries.stream()
+            .map(e -> new TestManifests.Entry(e.id(), version, e.definitions()))
+            .toList();
+    TestJars.jar(
+        dir,
+        "bad.jar",
+        sources,
+        resources,
+        sources.keySet().stream().toList(),
+        TestManifests.manifest(manifest));
+    return registry(dir, PluginLoading.MANIFEST_ONLY);
+  }
+
+  private static List<Problem> verify(CheckRegistry registry, Path root) throws IOException {
+    return VerificationWorkers.verify(
+        registry,
+        PluginBytes.capture(registry).value(),
+        WorkerTesting.settings(),
+        Files.createDirectories(root));
+  }
+
+  @Test
+  void aJarWhoseClassesDoNotMatchItsManifestFailsVerification() throws Exception {
+    // PROJ-20 AC-3: the same outcome and code as the in-process check of PROJ-19
+    CheckRegistry registry = badJar(temp.resolve("mismatch"), "9.9.9", "");
+    assertThat(verify(registry, temp.resolve("verify")))
+        .extracting(Problem::code)
+        .contains(OfeCode.PLUGIN_MANIFEST_MISMATCH);
+    Checked<CheckRegistry> inProcess =
+        CheckRegistry.load(
+            List.of(), temp.resolve("mismatch"), List.of(), Set.of(), PluginLoading.LOAD_CLASSES);
+    assertThat(inProcess.problems())
+        .extracting(Problem::code)
+        .contains(OfeCode.PLUGIN_MANIFEST_MISMATCH);
+  }
+
+  @Test
+  void aStaticInitialiserThatThrowsFailsVerificationAndItsStatements() throws Exception {
+    // PROJ-20 EC-3, AC-10
+    String throwing = "if (what.equals(\"static\")) { throw new IllegalStateException(\"boom\"); }";
+    CheckRegistry registry = badJar(temp.resolve("throwing"), "1.0.0", throwing);
+    assertThat(verify(registry, temp.resolve("verify"))).isNotEmpty();
+
+    AssessmentSetup setup = setup(badJar(temp.resolve("throwing-ofe"), "1.0.0", throwing));
+    OffEngine engine = workerEngine(registry, setup);
+    Path job = job(volume);
+    List<AssertionRecord> records =
+        records(engine.assess(order(job, ACCEPT), null, job).value(), setup);
+    assertThat(records.get(0).result().outcome()).isEqualTo(Outcome.CANT_TELL);
+    assertThat(records.get(0).limitations().get(0)).startsWith("CHECK_FAILED");
   }
 }

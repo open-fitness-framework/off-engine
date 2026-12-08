@@ -174,6 +174,82 @@ class RunnerMessagesTest {
     assertThat(RunnerMessages.readResult(written)).isEqualTo(result);
   }
 
+  private static final String HEX = "a".repeat(64);
+
+  private static JsonObject result(String statements, String extra) {
+    return json(
+        "{\"protocol\":\""
+            + P
+            + "\",\"type\":\"result\",\"jobId\":\""
+            + JOB
+            + "\",\"statements\":["
+            + statements
+            + "]"
+            + extra
+            + "}");
+  }
+
+  @Test
+  void evidenceSealsComeOnlyWithAResponse() throws Exception {
+    // PROJ-20 AC-20
+    RunnerMessages.Result result =
+        RunnerMessages.readResult(
+            result(
+                "{\"id\":\"a\",\"response\":{},\"evidenceSha256\":{\"x.txt\":\""
+                    + HEX
+                    + "\"}},"
+                    + "{\"id\":\"b\",\"response\":{}},"
+                    + "{\"id\":\"c\",\"status\":\"crashed\",\"evidenceSha256\":{}},"
+                    + "{\"id\":\"d\",\"response\":{},\"evidenceSha256\":{\"x\":\"ABC\"}},"
+                    + "{\"id\":\"e\",\"response\":{},\"evidenceSha256\":{\"x\":1}},"
+                    + "{\"id\":\"f\",\"response\":{},\"evidenceSha256\":[]},"
+                    + "{\"id\":\"g\",\"response\":{},\"runTimeMs\":4,\"evidenceSha256\":{}}",
+                ""));
+    assertThat(result.statements())
+        .extracting(RunnerMessages.ResultEntry::evidenceSha256)
+        .containsExactly(
+            java.util.Map.of("x.txt", HEX),
+            java.util.Map.of(),
+            null,
+            null,
+            null,
+            null,
+            java.util.Map.of());
+    assertThat(result.statements())
+        .extracting(RunnerMessages.ResultEntry::status)
+        .containsExactly(null, null, "noResult", "noResult", "noResult", "noResult", null);
+    assertThat(RunnerMessages.readResult(RunnerMessages.result(result))).isEqualTo(result);
+  }
+
+  @Test
+  void workerStartsAreOptionalAndReadLeniently() throws Exception {
+    // PROJ-20 AC-16
+    RunnerMessages.Result result =
+        RunnerMessages.readResult(
+            result(
+                "",
+                ",\"workerStarts\":[{\"source\":\"built-in\",\"durationMs\":700},"
+                    + "{\"source\":\"plug-in a.jar\",\"durationMs\":-1},"
+                    + "{\"source\":\"\",\"durationMs\":1},"
+                    + "{\"source\":\""
+                    + "x".repeat(301)
+                    + "\",\"durationMs\":1},"
+                    + "{\"source\":7,\"durationMs\":1},"
+                    + "{\"source\":\"a\",\"durationMs\":1,\"x\":1},"
+                    + "\"x\"]"));
+    assertThat(result.workerStarts())
+        .containsExactly(new RunnerMessages.WorkerStart("built-in", 700));
+    assertThat(RunnerMessages.readResult(RunnerMessages.result(result))).isEqualTo(result);
+    assertThat(RunnerMessages.readResult(result("", ",\"workerStarts\":{}")).workerStarts())
+        .isEmpty();
+    assertThat(RunnerMessages.result(new RunnerMessages.Result(JOB, List.of())).members())
+        .doesNotContainKey("workerStarts");
+    assertThatThrownBy(() -> RunnerMessages.readResult(result("", ",\"other\":1")))
+        .isInstanceOf(ProtocolException.class);
+    assertThatThrownBy(() -> RunnerMessages.readResult(RunnerMessages.ping()))
+        .isInstanceOf(ProtocolException.class);
+  }
+
   @Test
   void theResponseWriterProducesWhatTheStrictReaderAccepts() {
     List<CheckResult> results =
@@ -203,8 +279,8 @@ class RunnerMessagesTest {
   }
 
   @Test
-  void theProtocolIsV3() {
-    assertThat(P).isEqualTo("https://open-fitness-framework.org/ofe/runner-protocol/v3");
+  void theProtocolIsV4() {
+    assertThat(P).isEqualTo("https://open-fitness-framework.org/ofe/runner-protocol/v4");
   }
 
   private static String validated(String records) {
