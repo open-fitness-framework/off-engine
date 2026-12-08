@@ -1,6 +1,6 @@
 # .github/workflows/release.yml: release of the OFE (PROJ-16, PROJ-26) on the release component of
 # factory-pipelines (java-release/README.md there). Configuration: .factory/release.json.
-# One call of the wrapper java-release.yml (off-engine has no gate of its own):
+# The two stages of the component, called directly (off-engine has no gate of its own between them):
 #
 #   build    mode and tag, checks on Java 21 and 25 (with scripts/release/check-report-version),
 #            reproducible build, the six modules staged for Maven Central (unsigned) and a bundle
@@ -18,7 +18,15 @@
 #   the component drops it, the GitHub Release is a pre-release.
 # - Manual run (dry-run: true) and pull requests that change the release setup: a dry run; nothing is
 #   uploaded, pushed, attested or released.
-# Bump the factory-pipelines version together with delivery.yml and the schema URLs of the
+#
+# The secrets are passed BY NAME to the publish stage. "secrets: inherit" (the template's wrapper form)
+# passes nothing here: it only works for reusable workflows of the same organization, and
+# factory-pipelines belongs to another owner. An environment secret that the caller does not pass
+# arrives empty, even in a job bound to that environment; passed by name, the publish job (environment
+# "release") receives its value (GitHub docs, "Reuse workflows"). off-core's rehearsal v0.2.0-rc.2
+# failed on exactly this in the preflight, before uploading anything.
+# Both stages must name the same factory-pipelines version (the publish stage checks it). Bump them
+# together with delivery.yml and the schema URLs of the
 # "delivery-config" and "release-config" checks in .factory/setup.json.
 # Runbook: docs/operations.md section 10, "Release".
 name: release
@@ -60,18 +68,40 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  release:
-    uses: thorsten-reitz/factory-pipelines/.github/workflows/java-release.yml@v0.4.0
+  build:
+    uses: thorsten-reitz/factory-pipelines/.github/workflows/java-release-build.yml@v0.4.0
+    permissions:
+      contents: read
+      # identifies the factory-pipelines version from the OIDC token
+      id-token: write
+      # protection rules of the environment "release" and the tag ruleset
+      actions: read
+      # is the image tag already published?
+      packages: read
+    with:
+      dry-run: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry-run) || '' }}
+      version: ${{ inputs.version }}
+
+  publish:
+    needs: build
+    # Releases and rehearsals only; it waits for the approval in the environment "release"
+    if: ${{ needs.build.outputs.mode != 'dry-run' }}
+    # The same factory-pipelines version as the build stage
+    uses: thorsten-reitz/factory-pipelines/.github/workflows/java-release-publish.yml@v0.4.0
     permissions:
       contents: write
       packages: write
       attestations: write
       id-token: write
       pull-requests: write
-      actions: read
     with:
-      dry-run: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry-run) || '' }}
-      version: ${{ inputs.version }}
-    # The secrets of the environment "release" (GPG_*, MAVEN_CENTRAL_*), used only by the publish job
-    # bound to that environment, and those of the GitHub App (RELEASE_APP_*) when they exist
-    secrets: inherit
+      build: ${{ needs.build.outputs.result }}
+    secrets:
+      # Environment secrets of "release", read only by the publish job bound to that environment
+      GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+      GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+      MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+      MAVEN_CENTRAL_TOKEN: ${{ secrets.MAVEN_CENTRAL_TOKEN }}
+      # Optional organisation or repository secrets of the GitHub App for the next-snapshot pull request
+      RELEASE_APP_CLIENT_ID: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
