@@ -41,6 +41,7 @@ import org.openfitnessframework.off.engine.events.LogContext;
 import org.openfitnessframework.off.engine.events.OfeEvent;
 import org.openfitnessframework.off.engine.execution.ExecutionSettings;
 import org.openfitnessframework.off.engine.execution.StatementResult;
+import org.openfitnessframework.off.engine.runner.internal.RunnerMessages;
 import org.openfitnessframework.off.engine.spi.CheckResult;
 import org.openfitnessframework.off.engine.spi.EvidenceFile;
 import org.openfitnessframework.off.engine.testchecks.MisbehavingChecks;
@@ -283,6 +284,26 @@ class RunnerRoundTripTest {
     assertThat(RemoteChecks.plausible(501L, waited)).isNull();
     assertThat(RemoteChecks.plausible(500L, waited)).isEqualTo(waited);
     assertThat(RemoteChecks.plausible(0L, waited)).isEqualTo(Duration.ZERO);
+  }
+
+  @Test
+  void implausibleWorkerStartsAreIgnored() {
+    // PROJ-20 AC-16: worker start times are untrusted like run times (PROJ-15 EC-5)
+    Duration waited = Duration.ofMillis(500);
+    List<RunnerMessages.WorkerStart> starts =
+        List.of(
+            new RunnerMessages.WorkerStart("built-in", 400),
+            new RunnerMessages.WorkerStart("built-in", 100),
+            new RunnerMessages.WorkerStart("slow.jar", 501),
+            new RunnerMessages.WorkerStart("negative.jar", -1),
+            new RunnerMessages.WorkerStart("a.jar", 0),
+            new RunnerMessages.WorkerStart("b.jar", 10));
+
+    assertThat(RemoteChecks.plausibleStarts(starts, 2, waited))
+        .containsExactly(
+            new RunnerMessages.WorkerStart("built-in", 400),
+            new RunnerMessages.WorkerStart("a.jar", 0));
+    assertThat(RemoteChecks.plausibleStarts(starts, 0, waited)).isEmpty();
   }
 
   @Test

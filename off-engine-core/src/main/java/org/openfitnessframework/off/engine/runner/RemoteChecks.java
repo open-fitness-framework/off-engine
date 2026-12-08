@@ -509,7 +509,8 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
     List<TimedOutcome> outcomes = outcomes(result, tasks, waited);
     long ignored = outcomes.stream().filter(o -> o.runTime() == null).count();
     OfeEvent.RUNNER_JOB_RESULT.line().with("runTimesIgnored", ignored).log();
-    for (RunnerMessages.WorkerStart start : result.workerStarts()) {
+    for (RunnerMessages.WorkerStart start :
+        plausibleStarts(result.workerStarts(), tasks.size(), waited)) {
       // the runner's worker starts, logged here as well so the OFE's metrics see them (PROJ-20)
       OfeEvent.RUNNER_WORKER_STARTED
           .line()
@@ -559,6 +560,29 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
     }
     Duration runTime = Duration.ofMillis(runTimeMs);
     return runTime.compareTo(waited) > 0 ? null : runTime;
+  }
+
+  /**
+   * The reported worker starts the OFE records (PROJ-20 AC-16), treated as untrusted like the run
+   * times (PROJ-15 EC-5): a start longer than the time the OFE waited is left out, a source is
+   * counted once, and there are never more starts than tasks (each worker runs at least one).
+   *
+   * @param starts the reported starts
+   * @param tasks the number of tasks sent
+   * @param waited the time between sending {@code run} and receiving {@code result}
+   * @return the plausible starts
+   */
+  static List<RunnerMessages.WorkerStart> plausibleStarts(
+      List<RunnerMessages.WorkerStart> starts, int tasks, Duration waited) {
+    Map<String, RunnerMessages.WorkerStart> bySource = new LinkedHashMap<>();
+    for (RunnerMessages.WorkerStart start : starts) {
+      if (bySource.size() < tasks
+          && plausible(start.durationMs(), waited) != null
+          && !bySource.containsKey(start.source())) {
+        bySource.put(start.source(), start);
+      }
+    }
+    return List.copyOf(bySource.values());
   }
 
   private static LaunchOutcome outcome(RunnerMessages.ResultEntry entry) {
