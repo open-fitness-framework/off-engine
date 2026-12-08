@@ -201,6 +201,47 @@ class PluginIsolationIT {
     assertThat(send("GET", "/readyz", null).statusCode()).isEqualTo(503);
   }
 
+  @Test
+  @Order(5)
+  void aRunnerWhoseAllowlistRefusesTheJarDoesNotStart() throws Exception {
+    // PROJ-21 EC-7, AC-11: the OFE accepts the JAR, the runner's allowlist does not
+    String entry =
+        "sha-256:" + Digests.sha256(Files.readAllBytes(plugins.resolve("canary.jar"))).value();
+    Process refused = startRunner(plugins, state, "sha-256:" + "0".repeat(64));
+    assertThat(refused.waitFor(120, TimeUnit.SECONDS)).isTrue();
+    assertThat(refused.exitValue()).isEqualTo(2);
+    assertThat(Files.readString(runnerLogs.get(runnerLogs.size() - 1)))
+        .contains("PLUGIN_NOT_ALLOWED", "canary.jar", entry);
+    assertThat(markers()).noneMatch(name -> name.endsWith("-" + refused.pid()));
+    assertThat(send("GET", "/readyz", null).statusCode()).isEqualTo(503);
+    // the first runner had no allowlist and warned once (AC-4); the OFE too
+    assertThat(Files.readString(runnerLogs.get(0)).split("checks.allowlist_missing", -1))
+        .hasSize(2);
+    assertThat(Files.readString(serveLog)).contains("checks.allowlist_missing");
+  }
+
+  @Test
+  @Order(6)
+  void aRunnerWithAnAllowlistMatchesAndKeepsTheCheckedBytesAfterASwap() throws Exception {
+    // PROJ-21 AC-7 (different allowlists, same JARs: hello matches), AC-12, AC-13
+    Path canary = plugins.resolve("canary.jar");
+    String entry = "sha-256:" + Digests.sha256(Files.readAllBytes(canary)).value();
+    runner = startRunner(plugins, state, entry);
+    awaitStatus(200);
+    long runnerPid = Objects.requireNonNull(runner).pid();
+    String runnerLog = Files.readString(runnerLogs.get(runnerLogs.size() - 1));
+    assertThat(runnerLog).contains("allowlistEntries").doesNotContain("checks.allowlist_missing");
+    // another build overwrites the JAR in place after startup
+    Files.write(canary, Files.readAllBytes(dir.resolve("mismatched").resolve("canary.jar")));
+    assertThat(Digests.sha256(Files.readAllBytes(canary)).value()).isNotEqualTo(entry.substring(8));
+
+    String id = submit();
+    JsonNode job = await(id);
+    assertThat(job.path("status").asString()).as(job.toString()).isEqualTo("succeeded");
+    assertThat(markers()).contains("execute-" + runnerPid, "checkRecord-" + runnerPid);
+    assertThat(Files.readString(runnerLogs.get(runnerLogs.size() - 1))).doesNotContain("PLUGIN_");
+  }
+
   // ---------------------------------------------------------------------------------- helpers
 
   /** Writes the canary JAR; its classes report {@code classVersion}, its manifest 1.0.0. */
@@ -271,6 +312,11 @@ class PluginIsolationIT {
   }
 
   private Process startRunner(Path pluginDir, Path stateDir) throws IOException {
+    return startRunner(pluginDir, stateDir, null);
+  }
+
+  private Process startRunner(Path pluginDir, Path stateDir, @Nullable String allowlist)
+      throws IOException {
     Path log = dir.resolve("runner-" + runnerLogs.size() + ".log");
     runnerLogs.add(log);
     ProcessBuilder builder =
@@ -284,6 +330,9 @@ class PluginIsolationIT {
     env.put("OFE_JOB_DIR", jobs.toString());
     env.put("OFE_PLUGIN_DIR", pluginDir.toString());
     env.put("OFE_ARTIFACT_DIRS", artifacts.toString());
+    if (allowlist != null) {
+      env.put("OFE_PLUGIN_ALLOWLIST", allowlist);
+    }
     return builder.start();
   }
 
