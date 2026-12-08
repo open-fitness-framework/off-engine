@@ -57,6 +57,19 @@ public final class Responses {
    *     violation codes
    */
   public static LaunchOutcome read(byte[] bytes) {
+    return read(bytes, CheckProtocol.ID);
+  }
+
+  /**
+   * Reads a response of a check that speaks the given protocol (PROJ-24 AC-11: a v2 response is
+   * read exactly as a v1 response, with the v2 id).
+   *
+   * @param bytes the bytes on stdout
+   * @param protocol the protocol id the response must carry
+   * @return {@link LaunchOutcome.Completed} or {@link LaunchOutcome.OutputInvalid} with the
+   *     violation codes
+   */
+  public static LaunchOutcome read(byte[] bytes, String protocol) {
     if (bytes.length > MAX_BYTES) {
       return invalid(List.of(ViolationCode.RESOURCE_LIMIT.name()));
     }
@@ -69,7 +82,7 @@ public final class Responses {
       return invalid(json.violations().stream().map(v -> v.code().name()).toList());
     }
     List<JsonShapes.Problem> problems = new ArrayList<>();
-    CheckResult result = new Reader(new JsonShapes(problems)).response(json.value());
+    CheckResult result = new Reader(new JsonShapes(problems), protocol).response(json.value());
     if (result == null || !problems.isEmpty()) {
       List<String> codes = problems.stream().map(p -> p.code().name()).toList();
       return invalid(codes.isEmpty() ? List.of(ViolationCode.INVALID_VALUE.name()) : codes);
@@ -151,7 +164,7 @@ public final class Responses {
     return new LaunchOutcome.OutputInvalid(List.copyOf(new TreeSet<>(codes)));
   }
 
-  private record Reader(JsonShapes shapes) {
+  private record Reader(JsonShapes shapes, String expectedProtocol) {
 
     @Nullable CheckResult response(JsonValue json) {
       JsonObject root = shapes.object(json, "");
@@ -159,7 +172,7 @@ public final class Responses {
         return null;
       }
       String protocol = shapes.string(root.members().get("protocol"), "/protocol");
-      if (protocol != null && !protocol.equals(CheckProtocol.ID)) {
+      if (protocol != null && !protocol.equals(expectedProtocol)) {
         shapes.add(ViolationCode.INVALID_VALUE, "/protocol", "another protocol");
       }
       JsonObject details = null;

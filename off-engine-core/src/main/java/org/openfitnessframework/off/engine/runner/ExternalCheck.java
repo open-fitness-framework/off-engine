@@ -12,6 +12,7 @@ import java.util.Optional;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.model.ArtifactRef;
+import org.openfitnessframework.off.engine.runner.internal.ArtifactPointers;
 import org.openfitnessframework.off.engine.runner.internal.Launcher;
 import org.openfitnessframework.off.engine.spi.Check;
 import org.openfitnessframework.off.engine.spi.CheckContext;
@@ -19,9 +20,10 @@ import org.openfitnessframework.off.engine.spi.CheckResult;
 
 /**
  * One external check (PROJ-11): declared by {@code check.json} in its own directory, run as a
- * separate process under protocol v1. It joins the registry like a Java check: its id, version and
- * definitions are those of the declaration, its definition documents come from {@code definitions/}
- * of its directory.
+ * separate process under protocol v1 or v2 (PROJ-24: v1 plus read-only copies of the artifacts its
+ * {@code artifactParameters} point to). It joins the registry like a Java check: its id, version
+ * and definitions are those of the declaration, its definition documents come from {@code
+ * definitions/} of its directory.
  *
  * <p>The execution API does not call {@link #execute(CheckContext)} but {@link
  * #launch(CheckContext, Duration, Path)}, which reports a timeout, a failure and invalid output
@@ -36,6 +38,8 @@ public final class ExternalCheck implements Check {
   private final List<String> command;
   private final @Nullable Duration timeout;
   private final LaunchSettings settings;
+  private final CheckProtocol protocol;
+  private final List<String> artifactParameters;
 
   /**
    * Creates the check from a read declaration.
@@ -56,6 +60,43 @@ public final class ExternalCheck implements Check {
       List<String> command,
       @Nullable Duration timeout,
       LaunchSettings settings) {
+    this(
+        directory,
+        id,
+        version,
+        definitions,
+        command,
+        timeout,
+        settings,
+        CheckProtocol.ID,
+        List.of());
+  }
+
+  /**
+   * Creates the check from a read declaration of either protocol version.
+   *
+   * @param directory the check directory (absolute)
+   * @param id the declared id (checked by the registry)
+   * @param version the declared version
+   * @param definitions the declared definitions with the verified bytes of their documents
+   * @param command the command; the first element is the resolved absolute path of the program
+   * @param timeout the declared {@code timeoutSeconds}, or {@code null}
+   * @param settings the process limits
+   * @param protocol the declared protocol id, v1 or v2
+   * @param artifactParameters the declared artifact pointers (JSON Pointers, {@code *} for array
+   *     elements); empty for v1
+   * @throws IllegalArgumentException for another protocol, an invalid pointer or pointers in v1
+   */
+  public ExternalCheck(
+      Path directory,
+      String id,
+      String version,
+      Map<ArtifactRef, byte[]> definitions,
+      List<String> command,
+      @Nullable Duration timeout,
+      LaunchSettings settings,
+      String protocol,
+      List<String> artifactParameters) {
     this.directory = Objects.requireNonNull(directory, "directory");
     this.id = Objects.requireNonNull(id, "id");
     this.version = Objects.requireNonNull(version, "version");
@@ -68,6 +109,31 @@ public final class ExternalCheck implements Check {
     }
     this.timeout = timeout;
     this.settings = Objects.requireNonNull(settings, "settings");
+    this.protocol =
+        CheckProtocol.byId(Objects.requireNonNull(protocol, "protocol"))
+            .orElseThrow(() -> new IllegalArgumentException("unsupported protocol " + protocol));
+    if (this.protocol.version() == 1 && !artifactParameters.isEmpty()) {
+      throw new IllegalArgumentException("protocol v1 has no artifact parameters");
+    }
+    this.artifactParameters = ArtifactPointers.of(artifactParameters).pointers();
+  }
+
+  /**
+   * The protocol the check speaks.
+   *
+   * @return v1 or v2
+   */
+  public CheckProtocol protocol() {
+    return protocol;
+  }
+
+  /**
+   * The declared artifact pointers ({@code artifactParameters}, PROJ-24).
+   *
+   * @return the JSON Pointers as declared; empty for v1 and for a v2 check without them
+   */
+  public List<String> artifactParameters() {
+    return artifactParameters;
   }
 
   /**
@@ -150,7 +216,8 @@ public final class ExternalCheck implements Check {
   }
 
   /**
-   * Runs the check for one statement in a new process under every control of protocol v1.
+   * Runs the check for one statement in a new process under every control of its protocol; for v2
+   * the matched artifacts are copied into the private directory first.
    *
    * @param context the statement's input; its deadline goes into the request
    * @param timeout how long the process may run (the effective timeout)

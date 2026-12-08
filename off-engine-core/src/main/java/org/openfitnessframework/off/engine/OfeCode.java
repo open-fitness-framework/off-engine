@@ -100,12 +100,15 @@ public enum OfeCode {
   UNKNOWN_CHECK_IN_CONFIGURATION,
   /**
    * External checks (PROJ-11): a {@code check.json} is missing members, has members of the wrong
-   * type or unknown members, or is not JSON; the problem names the check directory.
+   * type or unknown members, or is not JSON; also (PROJ-24) {@code artifactParameters} in a v1
+   * declaration, or an entry of it that is not a JSON Pointer or is listed twice. The problem names
+   * the check directory.
    */
   INVALID_DECLARATION,
   /**
-   * External checks (PROJ-11): a declaration names a protocol the OFE does not speak (only {@code
-   * https://open-fitness-framework.org/ofe/check-protocol/v1}).
+   * External checks (PROJ-11): a declaration names a protocol the OFE does not speak (it speaks
+   * {@code https://open-fitness-framework.org/ofe/check-protocol/v1} and, since PROJ-24, {@code
+   * …/check-protocol/v2}).
    */
   UNSUPPORTED_PROTOCOL,
   /**
