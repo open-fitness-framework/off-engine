@@ -42,9 +42,19 @@ final class RunnerFixture implements AutoCloseable {
   private final List<AutoCloseable> open = new ArrayList<>();
 
   RunnerFixture(Path volume, Path privateRoot, ExecutionSettings settings, Check... checks) {
+    this(volume, privateRoot, settings, List.of(), checks);
+  }
+
+  /** With external checks registered as such (PROJ-11), next to the built-in test checks. */
+  RunnerFixture(
+      Path volume,
+      Path privateRoot,
+      ExecutionSettings settings,
+      List<ExternalCheck> external,
+      Check... checks) {
     this.volume = volume;
     this.privateRoot = privateRoot;
-    this.registry = CheckRegistry.load(List.of(checks), null).value();
+    this.registry = CheckRegistry.load(List.of(checks), null, external, java.util.Set.of()).value();
     this.settings = settings;
     this.hello = RunnerHello.of(registry, null);
   }
