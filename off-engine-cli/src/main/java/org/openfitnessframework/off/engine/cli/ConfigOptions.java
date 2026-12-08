@@ -89,6 +89,16 @@ final class ConfigOptions {
   List<String> checksDisable = new ArrayList<>();
 
   @Option(
+      names = "--plugin-allow",
+      paramLabel = "<sha-256:hex>",
+      description =
+          "SHA-256 of a plug-in JAR that is accepted, sha-256:<64 lowercase hex>; repeatable. Not"
+              + " set: every JAR is accepted; set: every unlisted JAR stops startup with"
+              + " PLUGIN_NOT_ALLOWED (file: pluginAllowlist, environment: OFE_PLUGIN_ALLOWLIST,"
+              + " separated by commas).")
+  List<String> pluginAllowlist = new ArrayList<>();
+
+  @Option(
       names = "--external-check-max-memory-bytes",
       paramLabel = "<bytes>",
       description =
@@ -261,6 +271,12 @@ final class ConfigOptions {
           values,
           ConfigKey.CHECKS_DISABLE,
           String.join(ConfigKey.CHECKS_DISABLE.listSeparator(), checksDisable));
+    }
+    if (!pluginAllowlist.isEmpty()) {
+      // joined as given: an empty value stays visible and is refused (PROJ-21 AC-2)
+      values.put(
+          ConfigKey.PLUGIN_ALLOWLIST,
+          String.join(ConfigKey.PLUGIN_ALLOWLIST.listSeparator(), pluginAllowlist));
     }
     put(values, ConfigKey.EXTERNAL_CHECK_MAX_MEMORY_BYTES, externalCheckMaxMemoryBytes);
     put(values, ConfigKey.EXTERNAL_CHECK_MAX_PROCESSES, externalCheckMaxProcesses);

@@ -22,6 +22,7 @@ import org.openfitnessframework.off.engine.keys.KeyStore;
 import org.openfitnessframework.off.engine.publish.ArtifactSet;
 import org.openfitnessframework.off.engine.publish.OfeArtifact;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
+import org.openfitnessframework.off.engine.registry.PluginAllowlist;
 import org.openfitnessframework.off.engine.registry.PluginJar;
 import org.openfitnessframework.off.engine.registry.PluginLoading;
 import org.openfitnessframework.off.engine.report.CheckConfiguration;
@@ -60,7 +61,50 @@ final class CliSupport {
    * problem ends the command with exit code 2.
    */
   static CheckRegistry checkRegistry(EffectiveConfig config, PluginLoading loading) {
-    return orFail(CheckRegistry.fromConfig(config, loading));
+    return warnAllowlistUnused(orFail(CheckRegistry.fromConfig(config, loading)));
+  }
+
+  /**
+   * PROJ-21 AC-8: one {@code checks.allowlist_unused} warning naming every allowlist entry that
+   * matches no JAR of the plug-in directory; startup continues.
+   *
+   * @param registry the loaded registry
+   * @return the registry
+   */
+  static CheckRegistry warnAllowlistUnused(CheckRegistry registry) {
+    List<String> unused = registry.unusedAllowlistEntries();
+    if (!unused.isEmpty()) {
+      OfeEvent.CHECKS_ALLOWLIST_UNUSED.line().with("entries", unused).log();
+    }
+    return registry;
+  }
+
+  /**
+   * PROJ-21 AC-4: {@code serve} and the runner warn once when plug-in JARs are accepted without an
+   * allowlist; nothing with an allowlist or without plug-in JARs.
+   *
+   * @param registry the loaded registry
+   */
+  static void warnAllowlistMissing(CheckRegistry registry) {
+    if (registry.allowlist().isEmpty() && !registry.pluginJars().isEmpty()) {
+      OfeEvent.CHECKS_ALLOWLIST_MISSING.line().with("jars", registry.pluginJars().size()).log();
+    }
+  }
+
+  /**
+   * PROJ-21 AC-13: adds the number of allowlist entries to {@code checks.loaded}; without an
+   * allowlist the member is absent.
+   *
+   * @param line the {@code checks.loaded} line
+   * @param registry the loaded registry
+   * @return the line
+   */
+  static OfeEvent.Line withAllowlistEntries(OfeEvent.Line line, CheckRegistry registry) {
+    registry
+        .allowlist()
+        .map(PluginAllowlist::size)
+        .ifPresent(n -> line.with("allowlistEntries", n));
+    return line;
   }
 
   /**

@@ -433,4 +433,86 @@ class ServeCommandTest {
     assertThat(logged("jwks.external")).isFalse();
     assertThat(logged("evidence.external")).isTrue();
   }
+
+  private String pluginEntry() throws java.io.IOException {
+    try {
+      return "sha-256:"
+          + java.util.HexFormat.of()
+              .formatHex(
+                  java.security.MessageDigest.getInstance("SHA-256")
+                      .digest(
+                          java.nio.file.Files.readAllBytes(
+                              dir.resolve("plugins").resolve("topology.jar"))));
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private String fields(String event) {
+    return logs.list.stream()
+        .filter(e -> e.getFormattedMessage().startsWith(event))
+        .map(e -> String.valueOf(e.getKeyValuePairs()))
+        .reduce("", String::concat);
+  }
+
+  private long count(String event) {
+    return logs.list.stream().filter(e -> e.getFormattedMessage().startsWith(event)).count();
+  }
+
+  @Test
+  void pluginsWithoutAllowlistWarnOnce() throws Exception {
+    // PROJ-21 AC-4, AC-13
+    key();
+    pluginDirectory();
+    ServeCommand.Prepared prepared = serve("serve").prepare();
+    try {
+      assertThat(count("checks.allowlist_missing")).isEqualTo(1);
+      assertThat(fields("checks.allowlist_missing")).contains("jars=\"1\"");
+      assertThat(fields("checks.loaded")).doesNotContain("allowlistEntries");
+      assertThat(logged("checks.allowlist_unused")).isFalse();
+    } finally {
+      prepared.setup().runner().close();
+    }
+  }
+
+  @Test
+  void noAllowlistWarningWithoutPluginJars() {
+    // PROJ-21 AC-4
+    key();
+    ServeCommand.Prepared prepared = serve("serve").prepare();
+    try {
+      assertThat(logged("checks.allowlist_missing")).isFalse();
+    } finally {
+      prepared.setup().runner().close();
+    }
+  }
+
+  @Test
+  void anAllowlistThatListsTheJarIsCountedAndUnusedEntriesWarn() throws Exception {
+    // PROJ-21 AC-4, AC-8, AC-13
+    key();
+    pluginDirectory();
+    String unused = "sha-256:" + "d".repeat(64);
+    env.put("OFE_PLUGIN_ALLOWLIST", pluginEntry() + "," + unused);
+    ServeCommand.Prepared prepared = serve("serve").prepare();
+    try {
+      assertThat(logged("checks.allowlist_missing")).isFalse();
+      assertThat(fields("checks.loaded")).contains("allowlistEntries=\"2\"");
+      assertThat(count("checks.allowlist_unused")).isEqualTo(1);
+      assertThat(fields("checks.allowlist_unused")).contains(unused).doesNotContain(pluginEntry());
+    } finally {
+      prepared.setup().runner().close();
+    }
+  }
+
+  @Test
+  void anUnlistedJarStopsServe() throws Exception {
+    // PROJ-21 AC-5
+    key();
+    pluginDirectory();
+    String entry = pluginEntry();
+    env.put("OFE_PLUGIN_ALLOWLIST", "sha-256:" + "d".repeat(64));
+    assertThat(run("serve")).isEqualTo(2);
+    assertThat(err).contains("PLUGIN_NOT_ALLOWED").contains("topology.jar").contains(entry);
+  }
 }

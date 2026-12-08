@@ -30,6 +30,13 @@ public enum ConfigKey {
    * Several ids are separated by {@code ,}; in the YAML file a list or one string.
    */
   CHECKS_DISABLE("checksDisable", "OFE_CHECKS_DISABLE", "--checks-disable", false),
+  /**
+   * The SHA-256 digests of the plug-in JARs that are accepted (PROJ-21), each {@code sha-256:<64
+   * lowercase hex>}; not set means every JAR is accepted. Several entries are separated by {@code
+   * ,}; in the YAML file a list or one string. Unlike the other list settings an empty value is
+   * refused ({@link #emptyIsInvalid()}).
+   */
+  PLUGIN_ALLOWLIST("pluginAllowlist", "OFE_PLUGIN_ALLOWLIST", "--plugin-allow", false),
   /** The address space limit of an external check process on Linux in bytes; default 2 GiB. */
   EXTERNAL_CHECK_MAX_MEMORY_BYTES(
       "externalCheckMaxMemoryBytes",
@@ -255,11 +262,25 @@ public enum ConfigKey {
    * Whether the value is a list, separated by {@link #listSeparator()} (in the YAML file also a
    * list).
    *
-   * @return {@code true} for {@link #ARTIFACT_DIRECTORIES}, {@link #DOWNLOAD_ALLOWLIST} and {@link
-   *     #CHECKS_DISABLE}
+   * @return {@code true} for {@link #ARTIFACT_DIRECTORIES}, {@link #DOWNLOAD_ALLOWLIST}, {@link
+   *     #CHECKS_DISABLE} and {@link #PLUGIN_ALLOWLIST}
    */
   public boolean isList() {
-    return this == ARTIFACT_DIRECTORIES || this == DOWNLOAD_ALLOWLIST || this == CHECKS_DISABLE;
+    return this == ARTIFACT_DIRECTORIES
+        || this == DOWNLOAD_ALLOWLIST
+        || this == CHECKS_DISABLE
+        || this == PLUGIN_ALLOWLIST;
+  }
+
+  /**
+   * Whether a value without entries is refused ({@code INVALID_CONFIG}) instead of counting as not
+   * set: an empty or blank YAML value, an empty YAML list, an environment variable that is set but
+   * empty or holds only separators, an option with an empty value (PROJ-21 AC-2, fail closed).
+   *
+   * @return {@code true} for {@link #PLUGIN_ALLOWLIST}
+   */
+  public boolean emptyIsInvalid() {
+    return this == PLUGIN_ALLOWLIST;
   }
 
   /**

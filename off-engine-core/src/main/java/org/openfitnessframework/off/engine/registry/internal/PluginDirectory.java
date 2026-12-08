@@ -1,5 +1,6 @@
 package org.openfitnessframework.off.engine.registry.internal;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -11,6 +12,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.SortedMap;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.definition.DefinitionPlugin;
@@ -18,6 +20,8 @@ import org.openfitnessframework.off.core.model.ArtifactRef;
 import org.openfitnessframework.off.core.model.Digest;
 import org.openfitnessframework.off.engine.OfeCode;
 import org.openfitnessframework.off.engine.Problem;
+import org.openfitnessframework.off.engine.config.ConfigKey;
+import org.openfitnessframework.off.engine.registry.PluginAllowlist;
 import org.openfitnessframework.off.engine.registry.PluginJar;
 import org.openfitnessframework.off.engine.registry.PluginLoading;
 import org.openfitnessframework.off.engine.spi.Check;
@@ -60,8 +64,37 @@ public final class PluginDirectory {
    * @return the checks, the JARs and the problems
    */
   public static Result load(Path directory, PluginLoading loading, ClassLoader parent) {
+    return load(directory, loading, parent, null);
+  }
+
+  /**
+   * Reads a plug-in directory and enforces an allowlist (PROJ-21 AC-5, AC-12): with an allowlist
+   * every JAR is first read once as a byte stream into a private copy ({@link JarSnapshots}) while
+   * its SHA-256 is computed, before anything opens it as an archive. If any JAR is not listed,
+   * every such JAR is reported ({@link OfeCode#PLUGIN_NOT_ALLOWED}) and nothing of any JAR is
+   * parsed or loaded. Otherwise the JARs are read as without an allowlist, but only from their
+   * private copies.
+   *
+   * @param directory the plug-in directory
+   * @param loading whether the classes are loaded
+   * @param parent the class loader with the engine and the SPI (used only with {@code
+   *     LOAD_CLASSES})
+   * @param allowlist the allowlist to enforce, or {@code null} to accept every JAR
+   * @return the checks, the JARs and the problems
+   */
+  public static Result load(
+      Path directory,
+      PluginLoading loading,
+      ClassLoader parent,
+      @Nullable PluginAllowlist allowlist) {
     List<Problem> problems = new ArrayList<>();
     SortedMap<String, Path> files = PluginJars.list(directory, problems);
+    if (allowlist != null && !files.isEmpty()) {
+      files = allowed(files, allowlist, problems);
+      if (!problems.isEmpty()) {
+        return new Result(List.of(), List.of(), problems);
+      }
+    }
     List<ManifestCheck> checks = new ArrayList<>();
     List<PluginJar> jars = new ArrayList<>();
     files.forEach((name, file) -> {
@@ -92,6 +125,62 @@ public final class PluginDirectory {
       }
     });
     return new Result(checks, jars, problems);
+  }
+
+  /**
+   * The digest pass (AC-5): copies every JAR privately while computing its SHA-256 and compares it
+   * with the allowlist; returns the copies by file name, or adds a problem for every JAR that
+   * cannot be read or is not listed (then every copy is deleted).
+   */
+  private static SortedMap<String, Path> allowed(
+      SortedMap<String, Path> files, PluginAllowlist allowlist, List<Problem> problems) {
+    JarSnapshots snapshots;
+    try {
+      snapshots = JarSnapshots.create();
+    } catch (IOException | RuntimeException e) {
+      problems.add(
+          new Problem(
+              OfeCode.PLUGIN_LOAD_FAILED,
+              "plug-in directory",
+              "no private copy of the plug-in JARs can be created in the temporary directory ("
+                  + e.getClass().getSimpleName()
+                  + ")"));
+      return new TreeMap<>();
+    }
+    SortedMap<String, Path> copies = new TreeMap<>();
+    files.forEach((name, file) -> {
+      String source = "plug-in " + name;
+      JarSnapshots.Snapshot snapshot;
+      try {
+        snapshot = snapshots.copy(name, file);
+      } catch (IOException | RuntimeException e) {
+        // EC-5: as for an unreadable JAR without an allowlist
+        problems.add(
+            new Problem(OfeCode.PLUGIN_MANIFEST_INVALID, source, "the JAR cannot be read"));
+        return;
+      }
+      if (allowlist.allows(snapshot.sha256())) {
+        copies.put(name, snapshot.copy());
+      } else {
+        JarSnapshots.discard(snapshot);
+        String entry = PluginAllowlist.entry(snapshot.sha256());
+        problems.add(
+            new Problem(
+                OfeCode.PLUGIN_NOT_ALLOWED,
+                source,
+                "the JAR "
+                    + entry
+                    + " is not listed in "
+                    + ConfigKey.PLUGIN_ALLOWLIST.fileName()
+                    + "; nothing of it was read. Review it (ofe checks list) and add the entry "
+                    + entry
+                    + " to approve it, or remove the JAR"));
+      }
+    });
+    if (!problems.isEmpty()) {
+      snapshots.delete();
+    }
+    return copies;
   }
 
   /** What a loaded check answered about itself. */

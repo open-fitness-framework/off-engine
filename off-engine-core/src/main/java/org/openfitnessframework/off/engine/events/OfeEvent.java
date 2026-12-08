@@ -62,6 +62,13 @@ public enum OfeEvent {
    * serve} with {@code checks.runner=local}): each JAR with its SHA-256 (PROJ-19 AC-18).
    */
   CHECKS_PLUGINS_IN_PROCESS("checks.plugins_in_process", Level.WARN, "jars"),
+  /**
+   * {@code serve} or the runner starts with plug-in JARs but without {@code pluginAllowlist}: every
+   * JAR in the plug-in directory is accepted (PROJ-21 AC-4).
+   */
+  CHECKS_ALLOWLIST_MISSING("checks.allowlist_missing", Level.WARN, "jars"),
+  /** Entries of {@code pluginAllowlist} match no JAR of the plug-in directory (PROJ-21 AC-8). */
+  CHECKS_ALLOWLIST_UNUSED("checks.allowlist_unused", Level.WARN, "entries"),
   /** {@code checks.runner=remote}: checks run in the check runner. */
   CHECKS_REMOTE("checks.remote", Level.INFO, "socket", "runnerWaitSeconds"),
   /** The check registry is loaded. */
@@ -73,7 +80,8 @@ public enum OfeEvent {
       "checkConfigurationDigest",
       "parallelism",
       "timeoutSeconds",
-      "artifactDirectories"),
+      "artifactDirectories",
+      "allowlistEntries?"),
   /** The check configuration and artifact directories of {@code serve} are set up. */
   ASSESS_CONFIGURED("assess.configured", Level.INFO, "checkConfiguration?", "artifactDirectories"),
   /** The signing key is loaded and its test signature verified. */

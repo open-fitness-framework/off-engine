@@ -282,4 +282,90 @@ class ConfigLoaderTest {
     assertThat(ConfigKey.CHECK_CONFIGURATION.isList()).isFalse();
     assertThat(ConfigKey.CHECK_CONFIGURATION.isPath()).isTrue();
   }
+
+  private static final String E1 = "sha-256:" + "a".repeat(64);
+  private static final String E2 = "sha-256:" + "b".repeat(64);
+
+  private static java.util.List<OfeCode> codes(Checked<?> checked) {
+    return checked.problems().stream().map(Problem::code).toList();
+  }
+
+  @Test
+  void thePluginAllowlistIsAListSettingInEverySource() throws IOException {
+    // PROJ-21 AC-1
+    Path list = yaml("pluginAllowlist:\n  - " + E1 + "\n  - " + E2 + "\n");
+    assertThat(
+            setting(
+                    ConfigLoader.load(Map.of(), list.toString(), Map.of()).value(),
+                    ConfigKey.PLUGIN_ALLOWLIST)
+                .value())
+        .isEqualTo(E1 + "," + E2);
+    Path one = yaml("pluginAllowlist: \"" + E1 + ", " + E2 + "\"\n");
+    assertThat(
+            setting(
+                    ConfigLoader.load(Map.of(), one.toString(), Map.of()).value(),
+                    ConfigKey.PLUGIN_ALLOWLIST)
+                .value())
+        .isEqualTo(E1 + "," + E2);
+    assertThat(
+            setting(
+                    ConfigLoader.load(
+                            Map.of("OFE_PLUGIN_ALLOWLIST", E1 + ",," + E2), null, Map.of())
+                        .value(),
+                    ConfigKey.PLUGIN_ALLOWLIST)
+                .source())
+        .isEqualTo("environment OFE_PLUGIN_ALLOWLIST");
+    assertThat(
+            setting(
+                    ConfigLoader.load(Map.of(), null, Map.of(ConfigKey.PLUGIN_ALLOWLIST, E1))
+                        .value(),
+                    ConfigKey.PLUGIN_ALLOWLIST)
+                .source())
+        .isEqualTo("option --plugin-allow");
+  }
+
+  @Test
+  void theSourcesOfThePluginAllowlistAreNotMerged() throws IOException {
+    // PROJ-21 EC-6: the usual precedence; lists from different sources are not merged
+    Path file = yaml("pluginAllowlist: [" + E1 + "]\n");
+    EffectiveConfig config =
+        ConfigLoader.load(Map.of("OFE_PLUGIN_ALLOWLIST", E2), file.toString(), Map.of()).value();
+    assertThat(setting(config, ConfigKey.PLUGIN_ALLOWLIST).value()).isEqualTo(E2);
+  }
+
+  @Test
+  void everyEmptyFormOfThePluginAllowlistIsInvalid() throws IOException {
+    // PROJ-21 AC-2: never read as "no allowlist"
+    for (String content :
+        java.util.List.of(
+            "pluginAllowlist:\n",
+            "pluginAllowlist: ''\n",
+            "pluginAllowlist: '   '\n",
+            "pluginAllowlist: []\n",
+            "pluginAllowlist: ' , '\n",
+            "pluginAllowlist: ['', ' ']\n")) {
+      Path file = yaml(content);
+      assertThat(codes(ConfigLoader.load(Map.of(), file.toString(), Map.of())))
+          .as(content)
+          .containsExactly(OfeCode.INVALID_CONFIG);
+    }
+    for (String value : java.util.List.of("", "  ", ",", " , ,")) {
+      Checked<EffectiveConfig> loaded =
+          ConfigLoader.load(Map.of("OFE_PLUGIN_ALLOWLIST", value), null, Map.of());
+      assertThat(codes(loaded)).as("[" + value + "]").containsExactly(OfeCode.INVALID_CONFIG);
+      assertThat(loaded.problems().get(0).source()).isEqualTo("environment OFE_PLUGIN_ALLOWLIST");
+    }
+    for (String value : java.util.List.of("", " ", E1 + ",", "," + E1, E1 + ", ," + E2)) {
+      Checked<EffectiveConfig> loaded =
+          ConfigLoader.load(Map.of(), null, Map.of(ConfigKey.PLUGIN_ALLOWLIST, value));
+      assertThat(codes(loaded)).as("[" + value + "]").containsExactly(OfeCode.INVALID_CONFIG);
+      assertThat(loaded.problems().get(0).source()).isEqualTo("option --plugin-allow");
+    }
+    // other list settings still treat an empty value as not set
+    assertThat(
+            ConfigLoader.load(Map.of("OFE_CHECKS_DISABLE", ""), null, Map.of())
+                .value()
+                .get(ConfigKey.CHECKS_DISABLE))
+        .isNull();
+  }
 }

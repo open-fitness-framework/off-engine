@@ -541,6 +541,7 @@ final class ServeCommand implements Callable<Integer> {
     ExecutionSettings settings = CliSupport.orFail(ExecutionSettings.from(effective));
     PluginLoading loading = pluginLoading(effective);
     CheckRegistry registry = CliSupport.checkRegistry(effective, loading);
+    CliSupport.warnAllowlistMissing(registry);
     if (loading == PluginLoading.LOAD_CLASSES) {
       CliSupport.warnPluginsInProcess(registry);
     }
@@ -555,8 +556,7 @@ final class ServeCommand implements Callable<Integer> {
         .with("artifactDirectories", directories.directories().size())
         .log();
     RunnerHello hello = RunnerHello.of(registry, checkConfiguration.orElse(null));
-    OfeEvent.CHECKS_LOADED
-        .line()
+    CliSupport.withAllowlistEntries(OfeEvent.CHECKS_LOADED.line(), registry)
         .with("checks", registry.checks().size())
         .with("registryDigest", hello.registryDigest())
         .with("checkConfigurationDigest", hello.checkConfigurationDigest())

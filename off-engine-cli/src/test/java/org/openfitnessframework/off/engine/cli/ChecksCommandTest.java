@@ -310,4 +310,130 @@ class ChecksCommandTest {
         .isEqualTo(2);
     assertThat(err.toString()).contains("INVALID_DECLARATION").contains(broken.toString());
   }
+
+  private static String entry(Path jar) throws IOException {
+    try {
+      return "sha-256:"
+          + java.util.HexFormat.of()
+              .formatHex(
+                  java.security.MessageDigest.getInstance("SHA-256")
+                      .digest(Files.readAllBytes(jar)));
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private static final String OTHER = "sha-256:" + "e".repeat(64);
+
+  @Test
+  void listShowsEachJarWithItsEntryAndStatusAndNeverFailsBecauseOfTheAllowlist()
+      throws IOException {
+    // PROJ-21 AC-9
+    Path plugins = pluginDirectory();
+    String entry = entry(plugins.resolve("topology.jar"));
+    assertThat(run("checks", "list", "--plugin-dir", plugins.toString())).isZero();
+    assertThat(out.toString())
+        .contains("1 plug-in JAR(s)")
+        .contains("topology.jar  " + entry + "  no allowlist");
+    out.getBuffer().setLength(0);
+    assertThat(run("checks", "list", "--plugin-dir", plugins.toString(), "--plugin-allow", entry))
+        .isZero();
+    assertThat(out.toString()).contains("topology.jar  " + entry + "  allowed");
+    out.getBuffer().setLength(0);
+    assertThat(run("checks", "list", "--plugin-dir", plugins.toString(), "--plugin-allow", OTHER))
+        .isZero();
+    assertThat(out.toString())
+        .contains("topology.jar  " + entry + "  not allowed")
+        .contains("https://example.org/checks/topology 2.0.0");
+    out.getBuffer().setLength(0);
+    env.put("OFE_PLUGIN_ALLOWLIST", OTHER);
+    assertThat(run("checks", "list", "--json", "--plugin-dir", plugins.toString())).isZero();
+    assertThat(out.toString())
+        .contains(
+            "\"pluginJars\":[{\"entry\":\""
+                + entry
+                + "\",\"file\":\"topology.jar\",\"status\":\"not allowed\"}]");
+  }
+
+  @Test
+  void anAllowlistThatListsEveryJarGivesTheSameListApartFromTheStatus() throws IOException {
+    // PROJ-21 AC-6, AC-7
+    Path plugins = pluginDirectory();
+    String entry = entry(plugins.resolve("topology.jar"));
+    assertThat(run("checks", "list", "--verify", "--plugin-dir", plugins.toString())).isZero();
+    String without = out.toString();
+    out.getBuffer().setLength(0);
+    assertThat(
+            run(
+                "checks",
+                "list",
+                "--verify",
+                "--plugin-dir",
+                plugins.toString(),
+                "--plugin-allow",
+                entry))
+        .isZero();
+    assertThat(out.toString().replace("  allowed", "  no allowlist")).isEqualTo(without);
+  }
+
+  @Test
+  void verifyRefusesEveryUnlistedJarAndLoadsNoClass() throws IOException {
+    // PROJ-21 AC-10, AC-5
+    String prefix = "ofe.cli.mark.allow.";
+    Path plugins = markedPlugin("1.0.0", "1.0.0", prefix);
+    String entry = entry(plugins.resolve("marked.jar"));
+    assertThat(
+            run(
+                "checks",
+                "list",
+                "--verify",
+                "--plugin-dir",
+                plugins.toString(),
+                "--plugin-allow",
+                OTHER))
+        .isEqualTo(2);
+    assertThat(err.toString())
+        .contains("PLUGIN_NOT_ALLOWED")
+        .contains("marked.jar")
+        .contains(entry);
+    assertThat(anyMark(prefix)).isFalse();
+    // listed: it loads
+    assertThat(
+            run(
+                "checks",
+                "list",
+                "--verify",
+                "--plugin-dir",
+                plugins.toString(),
+                "--plugin-allow",
+                entry,
+                "--plugin-allow",
+                entry))
+        .isZero();
+    assertThat(anyMark(prefix)).isTrue();
+  }
+
+  @Test
+  void anEmptyOrInvalidAllowlistIsAConfigurationError() throws IOException {
+    // PROJ-21 AC-1, AC-2, EC-1
+    Path plugins = pluginDirectory();
+    assertThat(run("checks", "list", "--plugin-dir", plugins.toString(), "--plugin-allow", ""))
+        .isEqualTo(2);
+    assertThat(err.toString()).contains("INVALID_CONFIG").contains("--plugin-allow");
+    err.getBuffer().setLength(0);
+    assertThat(
+            run(
+                "checks",
+                "list",
+                "--plugin-dir",
+                plugins.toString(),
+                "--plugin-allow",
+                "SHA-256:" + "A".repeat(64)))
+        .isEqualTo(2);
+    assertThat(err.toString()).contains("INVALID_CONFIG").contains("SHA-256:" + "A".repeat(64));
+    err.getBuffer().setLength(0);
+    env.put("OFE_PLUGIN_ALLOWLIST", " , ");
+    assertThat(run("checks", "list", "--plugin-dir", plugins.toString())).isEqualTo(2);
+    assertThat(err.toString()).contains("INVALID_CONFIG").contains("OFE_PLUGIN_ALLOWLIST");
+  }
 }

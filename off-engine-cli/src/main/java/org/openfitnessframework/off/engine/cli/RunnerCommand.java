@@ -69,6 +69,7 @@ final class RunnerCommand implements Callable<Integer> {
           ConfigKey.PLUGIN_DIRECTORY,
           ConfigKey.EXTERNAL_CHECKS_DIRECTORY,
           ConfigKey.CHECKS_DISABLE,
+          ConfigKey.PLUGIN_ALLOWLIST,
           ConfigKey.EXTERNAL_CHECK_MAX_MEMORY_BYTES,
           ConfigKey.EXTERNAL_CHECK_MAX_PROCESSES,
           ConfigKey.CHECK_PARALLELISM,
@@ -115,6 +116,7 @@ final class RunnerCommand implements Callable<Integer> {
     ExecutionSettings execution = CliSupport.orFail(ExecutionSettings.from(effective));
     // the runner is where plug-in code runs: classes are loaded and must match their manifests
     CheckRegistry registry = CliSupport.checkRegistry(effective, PluginLoading.LOAD_CLASSES);
+    CliSupport.warnAllowlistMissing(registry);
     Optional<CheckConfiguration> checkConfiguration =
         CliSupport.orFail(CheckConfiguration.from(effective, registry));
     ArtifactDirectories artifacts = CliSupport.orFail(ArtifactDirectories.from(effective));
@@ -142,8 +144,7 @@ final class RunnerCommand implements Callable<Integer> {
                   OfeEvent.SERVICE_STOPPED.line().with("service", "runner").log();
                 },
                 "ofe-runner-shutdown"));
-    OfeEvent.CHECKS_LOADED
-        .line()
+    CliSupport.withAllowlistEntries(OfeEvent.CHECKS_LOADED.line(), registry)
         .with("checks", registry.checks().size())
         .with("registryDigest", hello.registryDigest())
         .with("checkConfigurationDigest", hello.checkConfigurationDigest())
