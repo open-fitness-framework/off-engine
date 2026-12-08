@@ -12,12 +12,13 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 1g
-    pids_limit: 256
-    tmpfs:
-      - /tmp:size=64m
+    # PROJ-20: memory and processes for the workers of a job; no shared /tmp
+    mem_limit: 3g
+    pids_limit: 1024
     environment:
       OFE_JOB_DIR: /var/lib/ofe/jobs
+      OFE_CHECK_WORKER_MAX_HEAP: "536870912"
+      JAVA_OPTS: "-Xmx512m -XX:+ExitOnOutOfMemoryError -XX:+DisableAttachMechanism -XX:-UsePerfData"
       OFE_EXTERNAL_CHECKS_DIR: /checks
       OFE_CHECKS_DISABLE: https://open-fitness-framework.org/ofe/checks/attribute-completeness
       OFE_ARTIFACT_DIRS: /artifacts

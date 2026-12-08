@@ -46,10 +46,11 @@ import tools.jackson.databind.JsonNode;
  * constructor, {@code id}, {@code execute}, its {@code DefinitionPlugin}'s {@code checkRecord} …)
  * records a marker file named {@code <method>-<process id>}. {@code ofe serve} (runner mode) and
  * {@code ofe runner} run as two processes; after a job no marker carries the process id of {@code
- * ofe serve}, while {@code execute} and {@code checkRecord} ran in the runner (AC-6, AC-10). {@code
- * ofe checks list} runs no plug-in code (AC-16). A runner with a JAR whose classes contradict its
- * manifest refuses to start with exit code 2 and {@code PLUGIN_MANIFEST_MISMATCH}, so the service
- * stays not ready (AC-8).
+ * ofe serve}, while {@code execute} and {@code checkRecord} ran in the runner's check workers,
+ * never in the runner process itself (AC-6, AC-10; PROJ-20 AC-1, AC-3). {@code ofe checks list}
+ * runs no plug-in code (AC-16). A runner with a JAR whose classes contradict its manifest refuses
+ * to start with exit code 2 and {@code PLUGIN_MANIFEST_MISMATCH}, so the service stays not ready
+ * (AC-8).
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
@@ -179,7 +180,14 @@ class PluginIsolationIT {
 
     List<String> found = markers();
     assertThat(found).noneMatch(name -> name.endsWith("-" + servePid));
-    assertThat(found).contains("execute-" + runnerPid, "checkRecord-" + runnerPid);
+    // PROJ-20 AC-1, AC-3: plug-in code ran in worker processes, not in the runner process
+    assertThat(found).noneMatch(name -> name.endsWith("-" + runnerPid));
+    assertThat(found)
+        .anyMatch(name -> name.startsWith("execute-"))
+        .anyMatch(name -> name.startsWith("checkRecord-"))
+        .anyMatch(name -> name.startsWith("static-"));
+    assertThat(Files.readString(runnerLogs.get(runnerLogs.size() - 1)))
+        .contains("runner.plugins_verified", "runner.worker_started", "plug-in canary.jar");
     assertThat(Files.readString(serveLog))
         .contains("runner.validate_sent", "runner.validated")
         .doesNotContain("checks.plugins_in_process");
@@ -235,10 +243,17 @@ class PluginIsolationIT {
     Files.write(canary, Files.readAllBytes(dir.resolve("mismatched").resolve("canary.jar")));
     assertThat(Digests.sha256(Files.readAllBytes(canary)).value()).isNotEqualTo(entry.substring(8));
 
+    List<String> before = markers();
     String id = submit();
     JsonNode job = await(id);
     assertThat(job.path("status").asString()).as(job.toString()).isEqualTo("succeeded");
-    assertThat(markers()).contains("execute-" + runnerPid, "checkRecord-" + runnerPid);
+    List<String> added = new ArrayList<>(markers());
+    added.removeAll(before);
+    // the workers ran the checked bytes (PROJ-21 AC-13, PROJ-20 AC-4), never the runner itself
+    assertThat(added)
+        .anyMatch(name -> name.startsWith("execute-"))
+        .anyMatch(name -> name.startsWith("checkRecord-"))
+        .noneMatch(name -> name.endsWith("-" + runnerPid));
     assertThat(Files.readString(runnerLogs.get(runnerLogs.size() - 1))).doesNotContain("PLUGIN_");
   }
 

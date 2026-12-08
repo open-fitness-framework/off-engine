@@ -9,19 +9,22 @@ services:
     command: ["ofe", "runner"]
     # Check code runs here (PROJ-14 AC-3): another user than ofe (ofe-runner, sharing the group ofe),
     # no network, no secrets, read-only root filesystem, no capabilities, memory and CPU limits.
+    # PROJ-20: Java checks run in fresh worker processes per job; memory is the runner process plus
+    # the workers of one job times checkWorkerMaxHeap (512 MiB here), so 3 GiB; no shared /tmp, the
+    # only writable location is the job volume (run/ is wiped between jobs).
     user: "10002:10001"
     network_mode: none
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
-    mem_limit: 1g
+    mem_limit: 3g
     cpus: 1.0
-    pids_limit: 256
-    tmpfs:
-      - /tmp:size=64m
+    pids_limit: 1024
     environment:
       OFE_JOB_DIR: /var/lib/ofe/jobs
+      OFE_CHECK_WORKER_MAX_HEAP: "536870912"
+      JAVA_OPTS: "-Xmx512m -XX:+ExitOnOutOfMemoryError -XX:+DisableAttachMechanism -XX:-UsePerfData"
     volumes:
       - jobs:/var/lib/ofe/jobs
     healthcheck:
