@@ -26,13 +26,15 @@ import org.openfitnessframework.off.engine.runner.internal.Declarations;
  * with a {@code check.json} is one external check; other subdirectories and files are ignored.
  *
  * <p>Every problem is collected and names the check directory: a declaration that is not valid
- * against the protocol schema ({@link OfeCode#INVALID_DECLARATION}), another protocol ({@link
- * OfeCode#UNSUPPORTED_PROTOCOL}), a definition document missing from {@code definitions/} or not
- * matching its digest ({@link OfeCode#DEFINITION_NOT_FOUND}, {@link
- * OfeCode#DEFINITION_DIGEST_MISMATCH}), a program that cannot be found, including the interpreter
- * of a {@code #!} line and, on Linux, the tools {@code setsid} and {@code prlimit} the launcher
- * needs ({@link OfeCode#COMMAND_NOT_FOUND}). Nothing is executed. Whether the id is an absolute URI
- * and whether checks collide is decided by the registry, as for every check.
+ * against the schema of its protocol, including an artifact pointer that is not a JSON Pointer or
+ * artifact pointers in a v1 declaration ({@link OfeCode#INVALID_DECLARATION}, PROJ-24 AC-3, AC-4),
+ * a protocol other than v1 and v2 ({@link OfeCode#UNSUPPORTED_PROTOCOL}), a definition document
+ * missing from {@code definitions/} or not matching its digest ({@link
+ * OfeCode#DEFINITION_NOT_FOUND}, {@link OfeCode#DEFINITION_DIGEST_MISMATCH}), a program that cannot
+ * be found, including the interpreter of a {@code #!} line and, on Linux, the tools {@code setsid}
+ * and {@code prlimit} the launcher needs ({@link OfeCode#COMMAND_NOT_FOUND}). Nothing is executed.
+ * Whether the id is an absolute URI and whether checks collide is decided by the registry, as for
+ * every check.
  */
 public final class ExternalChecks {
 
@@ -131,17 +133,23 @@ public final class ExternalChecks {
               where,
               "the declaration names protocol \""
                   + printable(result.unsupportedProtocol())
-                  + "\"; this OFE speaks only "
-                  + CheckProtocol.ID));
+                  + "\"; this OFE speaks "
+                  + CheckProtocol.ID
+                  + " and "
+                  + CheckProtocol.V2_ID));
     }
     if (!result.problems().isEmpty()) {
+      String schema =
+          CheckProtocol.byId(String.valueOf(result.protocol()))
+              .map(CheckProtocol::id)
+              .orElse(CheckProtocol.ID);
       problems.add(
           new Problem(
               OfeCode.INVALID_DECLARATION,
               where,
               DECLARATION
                   + " does not validate against "
-                  + CheckProtocol.ID
+                  + schema
                   + ": "
                   + String.join("; ", result.problems())));
       return null;
@@ -190,7 +198,9 @@ public final class ExternalChecks {
         definitions,
         command,
         declaration.timeout(),
-        settings);
+        settings,
+        declaration.protocol(),
+        declaration.artifactParameters());
   }
 
   /** The verified definition documents, or {@code null} after a problem. */

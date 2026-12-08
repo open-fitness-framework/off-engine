@@ -199,6 +199,12 @@ public enum OfeEvent {
   EXTERNAL_CHECK_LIMITS_UNAVAILABLE("external_check.limits_unavailable", Level.WARN),
   /** An external check wrote more output than allowed. */
   EXTERNAL_CHECK_OUTPUT_TOO_LARGE("external_check.output_too_large", Level.WARN, "check"),
+  /**
+   * A read-only artifact copy of a protocol v2 check could not be created; the process did not
+   * start and the record is {@code CHECK_FAILED} (PROJ-24 AC-9).
+   */
+  EXTERNAL_CHECK_ARTIFACT_COPY_FAILED(
+      "external_check.artifact_copy_failed", Level.WARN, "check", "exception"),
   /** An external check's private directory could not be deleted. */
   EXTERNAL_CHECK_CLEANUP_FAILED("external_check.cleanup_failed", Level.WARN, "exception"),
   /** An external check wrote to stderr: up to 64 KiB of it, escaped (PROJ-11). */

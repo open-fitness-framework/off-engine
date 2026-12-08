@@ -31,9 +31,13 @@ import org.openfitnessframework.off.engine.spi.CheckContext;
 
 /**
  * Starts one external check process for one statement under every control of protocol v1 (PROJ-11
- * AC-2 to AC-6, AC-9, AC-13 to AC-16, EC-1 to EC-3).
+ * AC-2 to AC-6, AC-9, AC-13 to AC-16, EC-1 to EC-3) or v2 (PROJ-24), one launcher for both.
  *
  * <ul>
+ *   <li>For a v2 check with {@code artifactParameters}, the matched artifacts are resolved through
+ *       the statement's artifact access and copied read-only into the private directory before the
+ *       process starts ({@link ArtifactCopies}); if a copy cannot be created, the process does not
+ *       start and the outcome is a failure ({@code CHECK_FAILED}, PROJ-24 AC-9).
  *   <li>The command runs as an argument list, never through a shell. On Linux it is wrapped in
  *       {@code setsid} (a new session, so that the whole tree can be found) and {@code prlimit}
  *       (address space, CPU seconds, file size, processes), both given as argument lists too.
@@ -68,6 +72,15 @@ public final class Launcher {
    */
   public static LaunchOutcome launch(
       ExternalCheck check, CheckContext context, Duration timeout, Path privateDirectory) {
+    return launch(check, context, timeout, privateDirectory, ArtifactCopies.FILES);
+  }
+
+  static LaunchOutcome launch(
+      ExternalCheck check,
+      CheckContext context,
+      Duration timeout,
+      Path privateDirectory,
+      ArtifactCopies.CopyWriter copies) {
     boolean linux = Commands.isLinux();
     if (!linux && WARNED.compareAndSet(false, true)) {
       OfeEvent.EXTERNAL_CHECK_LIMITS_UNAVAILABLE.log();
@@ -80,15 +93,40 @@ public final class Launcher {
           "private directory not created (" + e.getClass().getSimpleName() + ")");
     }
     try {
-      return run(check, context, timeout, home, linux);
+      List<ArtifactCopies.Entry> artifacts = null;
+      if (!check.artifactParameters().isEmpty()) {
+        try {
+          artifacts =
+              ArtifactCopies.prepare(
+                  home,
+                  ArtifactPointers.of(check.artifactParameters()),
+                  context.parameters(),
+                  context.artifacts(),
+                  copies);
+        } catch (IOException | RuntimeException e) {
+          OfeEvent.EXTERNAL_CHECK_ARTIFACT_COPY_FAILED
+              .line()
+              .with("check", check.id())
+              .exception(e)
+              .log();
+          return new LaunchOutcome.Failed(
+              "artifact copy not created (" + e.getClass().getSimpleName() + ")");
+        }
+      }
+      return run(check, context, timeout, home, linux, artifacts);
     } finally {
       deleteTree(home);
     }
   }
 
   private static LaunchOutcome run(
-      ExternalCheck check, CheckContext context, Duration timeout, Path home, boolean linux) {
-    byte[] request = Requests.bytes(check, context);
+      ExternalCheck check,
+      CheckContext context,
+      Duration timeout,
+      Path home,
+      boolean linux,
+      @org.jspecify.annotations.Nullable List<ArtifactCopies.Entry> artifacts) {
+    byte[] request = Requests.bytes(check, context, artifacts);
     List<String> command = commandLine(check, timeout, linux);
     ProcessBuilder builder = new ProcessBuilder(command).directory(home.toFile());
     Map<String, String> environment = builder.environment();
@@ -157,7 +195,7 @@ public final class Launcher {
     if (exit != 0) {
       return new LaunchOutcome.Failed("exit code " + exit);
     }
-    return Responses.read(stdout.bytes());
+    return Responses.read(stdout.bytes(), check.protocol().id());
   }
 
   /** The argument list: on Linux wrapped in setsid and prlimit. */

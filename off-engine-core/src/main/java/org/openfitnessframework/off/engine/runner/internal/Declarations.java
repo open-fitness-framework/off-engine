@@ -21,11 +21,15 @@ import org.openfitnessframework.off.engine.runner.CheckProtocol;
 
 /**
  * Reads a declaration ({@code check.json}) strictly, as {@code #/$defs/declaration} of the protocol
- * schema defines it (PROJ-11 AC-7). Whether the id is an absolute URI is left to the registry
- * ({@code INVALID_CHECK}, as for every check); a protocol other than v1 is reported apart ({@code
- * UNSUPPORTED_PROTOCOL}).
+ * schema defines it (PROJ-11 AC-7, PROJ-24 AC-2 to AC-4). Whether the id is an absolute URI is left
+ * to the registry ({@code INVALID_CHECK}, as for every check); a protocol other than v1 and v2 is
+ * reported apart ({@code UNSUPPORTED_PROTOCOL}). {@code artifactParameters} is allowed in v2 only;
+ * each entry must be a JSON Pointer ({@code *} segments allowed), listed once.
  */
 public final class Declarations {
+
+  /** The member of a v2 declaration that names the artifact pointers (PROJ-24). */
+  public static final String ARTIFACT_PARAMETERS = "artifactParameters";
 
   /** The largest declaration: 1 MiB. */
   public static final int MAX_BYTES = 1 << 20;
@@ -36,17 +40,25 @@ public final class Declarations {
   private static final Set<String> REQUIRED =
       Set.of("id", "version", "protocol", "definitions", "command");
   private static final Set<String> ALLOWED =
-      Set.of("id", "version", "protocol", "definitions", "command", "timeoutSeconds");
+      Set.of(
+          "id",
+          "version",
+          "protocol",
+          "definitions",
+          "command",
+          "timeoutSeconds",
+          ARTIFACT_PARAMETERS);
 
   /**
    * A read declaration.
    *
    * @param id the id (not yet checked as URI)
    * @param version the version
-   * @param protocol the protocol, v1
+   * @param protocol the protocol, v1 or v2
    * @param definitions the declared definitions, in order, unique
    * @param command the command as declared
    * @param timeout {@code timeoutSeconds}, or {@code null}
+   * @param artifactParameters the declared artifact pointers; empty for v1
    */
   public record Declaration(
       String id,
@@ -54,20 +66,29 @@ public final class Declarations {
       String protocol,
       List<ArtifactRef> definitions,
       List<String> command,
-      @Nullable Duration timeout) {}
+      @Nullable Duration timeout,
+      List<String> artifactParameters) {
+
+    /** Copies the pointers. */
+    public Declaration {
+      artifactParameters = List.copyOf(artifactParameters);
+    }
+  }
 
   /**
    * The outcome of reading.
    *
    * @param declaration the declaration, or {@code null} if it is invalid
    * @param problems what is wrong, each as {@code <pointer>: <message>}; empty when valid
-   * @param unsupportedProtocol the declared protocol when it is a string other than v1, else {@code
-   *     null}
+   * @param unsupportedProtocol the declared protocol when it is a string other than v1 and v2, else
+   *     {@code null}
+   * @param protocol the declared protocol when it is a string, else {@code null}
    */
   public record Result(
       @Nullable Declaration declaration,
       List<String> problems,
-      @Nullable String unsupportedProtocol) {}
+      @Nullable String unsupportedProtocol,
+      @Nullable String protocol) {}
 
   private Declarations() {}
 
@@ -86,23 +107,36 @@ public final class Declarations {
           json.violations().stream()
               .map(v -> v.code().name() + " at " + pointer(v.pointer()) + ": " + v.message())
               .toList(),
+          null,
           null);
     }
     List<JsonShapes.Problem> problems = new ArrayList<>();
     JsonShapes shapes = new JsonShapes(problems);
     JsonObject root = shapes.object(json.value(), "");
     String unsupported = null;
+    String protocol = null;
     Declaration declaration = null;
     if (root != null) {
       boolean complete = shapes.members(root, "", REQUIRED, ALLOWED);
       String id = nonBlank(shapes, root.members().get("id"), "/id");
       String version = nonBlank(shapes, root.members().get("version"), "/version");
-      String protocol = null;
       JsonValue protocolJson = root.members().get("protocol");
       if (protocolJson != null) {
         protocol = shapes.string(protocolJson, "/protocol");
-        if (protocol != null && !protocol.equals(CheckProtocol.ID)) {
+        if (protocol != null && CheckProtocol.byId(protocol).isEmpty()) {
           unsupported = protocol;
+        }
+      }
+      List<String> pointers = List.of();
+      JsonValue pointersJson = root.members().get(ARTIFACT_PARAMETERS);
+      if (pointersJson != null) {
+        if (CheckProtocol.ID.equals(protocol)) {
+          shapes.add(
+              ViolationCode.UNKNOWN_MEMBER,
+              "/" + ARTIFACT_PARAMETERS,
+              "not allowed in protocol v1; artifact parameters need " + CheckProtocol.V2_ID);
+        } else {
+          pointers = artifactParameters(shapes, pointersJson);
         }
       }
       List<ArtifactRef> definitions = definitions(shapes, root.members().get("definitions"));
@@ -119,14 +153,15 @@ public final class Declarations {
           && protocol != null
           && definitions != null
           && command != null) {
-        declaration = new Declaration(id, version, protocol, definitions, command, timeout);
+        declaration =
+            new Declaration(id, version, protocol, definitions, command, timeout, pointers);
       }
     }
     List<String> lines =
         problems.stream()
             .map(p -> p.code().name() + " at " + pointer(p.pointer()) + ": " + p.message())
             .toList();
-    return new Result(lines.isEmpty() ? declaration : null, lines, unsupported);
+    return new Result(lines.isEmpty() ? declaration : null, lines, unsupported, protocol);
   }
 
   private static String pointer(String pointer) {
@@ -171,6 +206,42 @@ public final class Declarations {
       }
     }
     return ok ? List.copyOf(refs) : null;
+  }
+
+  private static List<String> artifactParameters(JsonShapes shapes, JsonValue json) {
+    String where = "/" + ARTIFACT_PARAMETERS;
+    JsonArray array = shapes.array(json, where);
+    if (array == null) {
+      return List.of();
+    }
+    if (array.elements().isEmpty()) {
+      shapes.add(ViolationCode.EMPTY_ARRAY, where, "must name at least one JSON Pointer");
+      return List.of();
+    }
+    Set<String> pointers = new LinkedHashSet<>();
+    for (int i = 0; i < array.elements().size(); i++) {
+      String pointer = shapes.string(array.elements().get(i), where + "/" + i);
+      if (pointer == null) {
+        continue;
+      }
+      if (!ArtifactPointers.isValid(pointer)) {
+        shapes.add(
+            ViolationCode.INVALID_VALUE,
+            where + "/" + i,
+            "\"" + printable(pointer) + "\" is not a JSON Pointer");
+      } else if (!pointers.add(pointer)) {
+        shapes.add(
+            ViolationCode.DUPLICATE_ENTRY,
+            where + "/" + i,
+            "\"" + printable(pointer) + "\" is listed twice");
+      }
+    }
+    return List.copyOf(pointers);
+  }
+
+  private static String printable(String value) {
+    String cut = value.length() > 200 ? value.substring(0, 200) + "…" : value;
+    return cut.replaceAll("\\p{Cntrl}", "?");
   }
 
   private static @Nullable List<String> command(JsonShapes shapes, @Nullable JsonValue json) {
