@@ -104,3 +104,25 @@ No new service. The change is inside the engine (process preparation) and the CL
 - **Decision:** the artifacts folder is read-only too, not only the files | **Alternative:** read-only
   files in a writable folder | **Trade-off:** the process cannot add files next to the copies;
   deleting the private directory still works because the OFE restores write access first (2026-12-08)
+
+## Implementation
+- **Built as planned.** New: `check-protocol-v2.schema.json` (pinned, v1 file untouched),
+  `CheckProtocol.v2()` / `of(n)` / `byId(id)`, `ExternalCheckProtocol.V2`, and in
+  `runner.internal` the classes `ArtifactPointers` (parse and match) and `ArtifactCopies`
+  (resolve, copy read-only, list). Extended: `Declarations` (v1/v2, `artifactParameters`),
+  `ExternalChecks` (messages name the declared protocol), `ExternalCheck` (protocol and pointers;
+  the old constructor stays and means v1), `Launcher` (copies before the start, failure =
+  `CHECK_FAILED`), `Requests` (protocol id, `artifacts`), `Responses` (expected protocol id),
+  `ofe check-protocol --version`, `ofe checks list`.
+- **New log event** `external_check.artifact_copy_failed` (WARN, `check`, `exception`), added to
+  the catalogue in `docs/operations.md`.
+- **`checks list --json`** gains `protocol` (the id) and `protocolVersion` (1 or 2) for every
+  external check and `artifactParameters` for v2; existing members are unchanged.
+- **`check-protocol --help`** is now a plain option of the subcommand (picocli's standard
+  `-V/--version` mixin was removed there); an unknown version is a usage error (exit 2).
+- **Tests:** the test-only v2 check is `off-engine-core/src/test/resources/external-v2/
+  artifact-reader/check.py` (Python standard library), its Java twin and the artifact fixtures
+  (including the 16 MiB and 16 MiB + 1 byte artifacts, generated at test time) are in
+  `testchecks/ArtifactReaderChecks`. They run through `CheckExecutor` (the CLI's engine path),
+  through `ofe assess`, and through the real runner with a fresh worker JVM for the Java twin.
+- **No deviation** from the plan.
