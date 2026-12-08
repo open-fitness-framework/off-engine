@@ -19,8 +19,26 @@ While the OFF specification is a draft, versions stay at `0.x`.
   match (`RUNNER_MISMATCH`): update both together.
 - The registry digest covers the SHA-256 of each plug-in JAR, so it changes for every plug-in
   setup; `ofe checks list` shows each plug-in JAR's SHA-256.
+- **Check runner: fresh check workers per job (PROJ-20).** `ofe runner` runs all Java check code
+  in new worker processes per job (one for the built-in checks, one per plug-in JAR), never in the
+  runner process itself; plug-in JARs are checked against their manifests in short-lived
+  verification workers at startup. **The runner container needs more memory:** the runner process
+  plus the workers of one job times `checkWorkerMaxHeap` (default 1 GiB); the test environment
+  now gives it 3 GiB and 1024 processes, sets the runner's heap through `JAVA_OPTS` and no longer
+  mounts a shared `/tmp`. The runner's ready file moved to `run/ofe-runner.ready` on the job volume.
+- **Breaking: runner protocol v4** (`…/ofe/runner-protocol/v4`): `result` carries the SHA-256 of
+  every evidence file a response references (sealed when the result arrived) and the workers'
+  start times; evidence changed after its check reported makes the record `CHECK_OUTPUT_INVALID`
+  (`DIGEST_MISMATCH`). An OFE and a runner of different versions do not match
+  (`RUNNER_MISMATCH`): update both together.
 
 ### Added
+- Check setting `checkWorkerMaxHeap` (`OFE_CHECK_WORKER_MAX_HEAP`, `--check-worker-max-heap`,
+  bytes, default 1 GiB) for the runner's check workers; log events `runner.worker_started`,
+  `runner.worker_stderr`, `runner.worker_failed`, `runner.worker_not_ready`,
+  `runner.plugins_verified` and `runner.isolation_degraded` (the host allows ptrace between
+  processes of one user: Linux Yama `ptrace_scope` 0 or missing); metric
+  `ofe_runner_worker_start_seconds` (PROJ-20).
 - `ofe plugin-manifest` (schema or `--ref`) and `ofe checks list --verify` (loads the plug-in
   classes and checks them against their manifests; this runs plug-in code).
 - Plug-in allowlist (PROJ-21, non-breaking, opt-in): `pluginAllowlist` / `OFE_PLUGIN_ALLOWLIST` /
