@@ -9,8 +9,11 @@ import java.util.concurrent.Callable;
 import org.openfitnessframework.off.core.json.JsonArray;
 import org.openfitnessframework.off.core.json.JsonValue;
 import org.openfitnessframework.off.core.model.ArtifactRef;
+import org.openfitnessframework.off.engine.config.EffectiveConfig;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
 import org.openfitnessframework.off.engine.registry.CheckSource;
+import org.openfitnessframework.off.engine.registry.PluginAllowlist;
+import org.openfitnessframework.off.engine.registry.PluginJar;
 import org.openfitnessframework.off.engine.registry.PluginLoading;
 import org.openfitnessframework.off.engine.registry.RegisteredCheck;
 import picocli.CommandLine.Command;
@@ -31,9 +34,13 @@ final class ChecksCommand {
    * source (built-in, plug-in JAR with its SHA-256, or {@code external: <directory>} for an
    * external check), plus the registry digest. Plug-in JARs are read from their manifests only and
    * none of their code runs (PROJ-19 AC-16); {@code --verify} loads their classes on purpose and
-   * checks them against the manifests (AC-17). A registry problem (missing plug-in directory,
-   * invalid manifest, definition digest mismatch, duplicate check, manifest mismatch, …) exits 2
-   * with every problem on stderr.
+   * checks them against the manifests (AC-17). Each plug-in JAR is listed with the exact allowlist
+   * entry that approves it ({@code sha-256:<hex>}) and its status ({@code allowed}, {@code not
+   * allowed}, {@code no allowlist}); without {@code --verify} the allowlist never fails the command
+   * (PROJ-21 AC-9), with {@code --verify} an unlisted JAR exits 2 with {@code PLUGIN_NOT_ALLOWED}
+   * before any class is loaded (AC-10). A registry problem (missing plug-in directory, invalid
+   * manifest, definition digest mismatch, duplicate check, manifest mismatch, …) exits 2 with every
+   * problem on stderr.
    */
   @Command(
       name = "list",
@@ -43,7 +50,9 @@ final class ChecksCommand {
         "List every registered check with id, version, definitions (id and digest) and source",
         "(built-in, plug-in JAR file name with its SHA-256, or external: <check directory>),",
         "plus the registry digest. Plug-in JARs are read from their manifests",
-        "(META-INF/ofe/plugin-manifest.json) only; none of their code runs."
+        "(META-INF/ofe/plugin-manifest.json) only; none of their code runs. Each plug-in JAR is",
+        "listed with its pluginAllowlist entry (sha-256:<hex>) and its status: allowed,",
+        "not allowed or no allowlist."
       })
   static final class ListChecks implements Callable<Integer> {
 
@@ -58,16 +67,21 @@ final class ChecksCommand {
         names = "--verify",
         description = {
           "Also load the plug-in classes and check that they match their manifests",
-          "(PLUGIN_MANIFEST_MISMATCH, exit 2). This RUNS PLUGIN CODE in this process."
+          "(PLUGIN_MANIFEST_MISMATCH, exit 2). This RUNS PLUGIN CODE in this process.",
+          "With pluginAllowlist, an unlisted JAR exits 2 (PLUGIN_NOT_ALLOWED) before any class",
+          "is loaded."
         })
     boolean verify;
 
     @Override
     public Integer call() {
+      EffectiveConfig config = CliSupport.loadConfig(spec, options);
+      // PROJ-21: --verify enforces the allowlist like every command that loads plug-in classes;
+      // without --verify the allowlist is only reported, so unlisted JARs can be inspected
       CheckRegistry registry =
-          CliSupport.checkRegistry(
-              CliSupport.loadConfig(spec, options),
-              verify ? PluginLoading.LOAD_CLASSES : PluginLoading.MANIFEST_ONLY);
+          verify
+              ? CliSupport.checkRegistry(config, PluginLoading.LOAD_CLASSES)
+              : CliSupport.warnAllowlistUnused(CliSupport.orFail(CheckRegistry.inspect(config)));
       PrintWriter out = spec.commandLine().getOut();
       if (json) {
         out.println(CliSupport.json(toJson(registry)));
@@ -88,6 +102,17 @@ final class ChecksCommand {
         for (ArtifactRef ref : check.definitions()) {
           out.println(
               "  " + ref.id() + "  " + ref.digest().algorithm() + " " + ref.digest().value());
+        }
+      }
+      if (!registry.pluginJars().isEmpty()) {
+        out.println(registry.pluginJars().size() + " plug-in JAR(s)");
+        for (PluginJar jar : registry.pluginJars()) {
+          out.println(
+              jar.fileName()
+                  + "  "
+                  + PluginAllowlist.entry(jar.sha256())
+                  + "  "
+                  + registry.allowlistStatus(jar));
         }
       }
     }
@@ -120,6 +145,15 @@ final class ChecksCommand {
       Map<String, JsonValue> root = new LinkedHashMap<>();
       root.put("registryDigest", registry.digest().toJson());
       root.put("checks", new JsonArray(checks));
+      List<JsonValue> jars = new ArrayList<>();
+      for (PluginJar jar : registry.pluginJars()) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("file", CliSupport.string(jar.fileName()));
+        members.put("entry", CliSupport.string(PluginAllowlist.entry(jar.sha256())));
+        members.put("status", CliSupport.string(registry.allowlistStatus(jar)));
+        jars.add(CliSupport.object(members));
+      }
+      root.put("pluginJars", new JsonArray(jars));
       return CliSupport.object(root);
     }
   }

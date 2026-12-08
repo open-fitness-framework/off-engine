@@ -25,10 +25,11 @@ import tools.jackson.dataformat.yaml.YAMLMapper;
  * <p>The YAML file is a mapping with the names of {@link ConfigKey#fileName()}; unknown names,
  * duplicate names and values that are not plain text are refused ({@link OfeCode#INVALID_CONFIG});
  * {@code true}, {@code false} and whole numbers count as plain text. Relative paths in the file are
- * resolved against the file's folder. Empty environment variables and options count as not set. A
- * list setting ({@link ConfigKey#isList()}) is a YAML list or one string in the file and a value
- * separated by {@link ConfigKey#listSeparator()} elsewhere; its setting holds the values joined
- * with that separator.
+ * resolved against the file's folder. Empty environment variables and options count as not set,
+ * except for a setting whose empty value is refused ({@link ConfigKey#emptyIsInvalid()}, PROJ-21
+ * AC-2: every empty form is {@link OfeCode#INVALID_CONFIG}). A list setting ({@link
+ * ConfigKey#isList()}) is a YAML list or one string in the file and a value separated by {@link
+ * ConfigKey#listSeparator()} elsewhere; its setting holds the values joined with that separator.
  */
 public final class ConfigLoader {
 
@@ -65,15 +66,27 @@ public final class ConfigLoader {
       readFile(configFile, fileSource, settings, problems);
     }
     for (ConfigKey key : ConfigKey.values()) {
-      String value = text(env.get(key.environmentName()));
+      String raw = env.get(key.environmentName());
+      String source = "environment " + key.environmentName();
+      if (key.emptyIsInvalid() && raw != null && split(raw, key.listSeparator()).isEmpty()) {
+        problems.add(noEntries(key, source));
+        continue;
+      }
+      String value = text(raw);
       if (value != null) {
-        settings.put(key, new Setting(key, value, "environment " + key.environmentName()));
+        settings.put(key, new Setting(key, value, source));
       }
     }
     for (ConfigKey key : ConfigKey.values()) {
-      String value = text(options.get(key));
+      String raw = options.get(key);
+      String source = "option " + key.optionName();
+      if (key.emptyIsInvalid() && raw != null && hasEmptyPart(raw, key.listSeparator())) {
+        problems.add(noEntries(key, source));
+        continue;
+      }
+      String value = text(raw);
       if (value != null) {
-        settings.put(key, new Setting(key, value, "option " + key.optionName()));
+        settings.put(key, new Setting(key, value, source));
       }
     }
     return problems.isEmpty()
@@ -147,6 +160,10 @@ public final class ConfigLoader {
         continue;
       }
       JsonNode node = member.getValue();
+      if (key.emptyIsInvalid() && (node.isNull() || node.isMissingNode())) {
+        problems.add(noEntries(key, memberSource));
+        continue;
+      }
       List<String> values = new ArrayList<>();
       if (key.isList() && node.isArray()) {
         boolean ok = true;
@@ -184,6 +201,9 @@ public final class ConfigLoader {
         continue;
       }
       if (values.isEmpty()) {
+        if (key.emptyIsInvalid()) {
+          problems.add(noEntries(key, memberSource));
+        }
         continue;
       }
       if (key.isPath() && folder != null) {
@@ -275,6 +295,29 @@ public final class ConfigLoader {
   private static String printable(String name) {
     String cut = name.length() > 64 ? name.substring(0, 64) + "…" : name;
     return cut.replaceAll("\\p{Cntrl}", "?");
+  }
+
+  /** A setting that must not be empty ({@link ConfigKey#emptyIsInvalid()}) has no entries. */
+  private static Problem noEntries(ConfigKey key, String source) {
+    return new Problem(
+        OfeCode.INVALID_CONFIG,
+        source,
+        key.fileName()
+            + " is given without entries; an empty "
+            + key.fileName()
+            + " is never read as not set: list at least one entry or remove the setting");
+  }
+
+  /** Whether a value is blank or has an empty part between separators (e.g. {@code a,,b}). */
+  private static boolean hasEmptyPart(String value, String separator) {
+    for (String part :
+        java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(separator))
+            .split(value, -1)) {
+      if (part.isBlank()) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static @Nullable String text(@Nullable String value) {

@@ -53,6 +53,8 @@ For a plug-in, use `off-engine-spi` the same way. Every plug-in JAR carries a pl
 
 **Plug-in trust model.** With the runner (`ofe serve`, the default), plug-in code runs only in the runner: the OFE reads only the manifests. In the CLI (`ofe assess`, `ofe checks list --verify`) and with `checks.runner=local`, all plug-in code runs in the process that holds the signing key, and the OFE warns with `checks.plugins_in_process`. Installing a plug-in JAR is a trust decision.
 
+**Plug-in allowlist.** Name the exact plug-in builds an OFE accepts with `pluginAllowlist` (configuration file), `OFE_PLUGIN_ALLOWLIST` (comma-separated) or `--plugin-allow` (repeatable), each entry `sha-256:<64 lowercase hex>` of a JAR file. With an allowlist, every unlisted JAR stops startup with `PLUGIN_NOT_ALLOWED` before it is opened, and the OFE and the runner use only the checked bytes until a restart; an empty allowlist is `INVALID_CONFIG`. Get an entry from `ofe checks list` (it shows each JAR's entry and status `allowed`, `not allowed` or `no allowlist` without running plug-in code) or from `sha256sum` of the JAR. Give the runner the same allowlist. Without an allowlist every JAR is accepted as before, and `ofe serve` and `ofe runner` warn with `checks.allowlist_missing`; entries without a JAR warn with `checks.allowlist_unused`. We recommend an allowlist for `ofe serve` with third-party plug-ins (details: `docs/operations.md`).
+
 ### The runnable JAR
 
 ```

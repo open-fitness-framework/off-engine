@@ -88,6 +88,12 @@ public enum OfeCode {
    */
   PLUGIN_MANIFEST_MISMATCH,
   /**
+   * With a configured {@code pluginAllowlist} (PROJ-21), the SHA-256 of a JAR in the plug-in
+   * directory is not listed; the problem names the file and its {@code sha-256:<hex>}. Nothing of
+   * the JAR is read and the engine and the runner refuse to start.
+   */
+  PLUGIN_NOT_ALLOWED,
+  /**
    * The check configuration file names a check id that is not registered, or {@code checksDisable}
    * lists an id that matches no check (PROJ-11); the engine refuses to start.
    */

@@ -75,6 +75,11 @@ import org.openfitnessframework.off.engine.spi.Check;
  * is loaded; with {@link PluginLoading#LOAD_CLASSES} the classes must match the manifest ({@link
  * OfeCode#PLUGIN_MANIFEST_MISMATCH}).
  *
+ * <p>With a {@link PluginAllowlist} ({@code pluginAllowlist}, PROJ-21) the SHA-256 of every JAR is
+ * compared before the JAR is opened as an archive: an unlisted JAR refuses the registry ({@link
+ * OfeCode#PLUGIN_NOT_ALLOWED}) and the accepted JARs are used only from private copies of the
+ * checked bytes. The allowlist is not part of the {@link #digest()}.
+ *
  * <p>A statement is matched only by an exact {@code ArtifactRef} (id and digest). The registry is
  * immutable and thread-safe; it reads no clock and uses no network.
  *
@@ -93,13 +98,16 @@ public final class CheckRegistry {
   private final List<PluginJar> pluginJars;
   private final Set<ArtifactRef> remotePlugins;
   private final Map<String, Digest> jarDigests;
+  private final @Nullable PluginAllowlist allowlist;
 
   private CheckRegistry(
       List<RegisteredCheck> checks,
       SupportedDefinitions generic,
       SupportedDefinitions withPlugins,
       List<PluginJar> pluginJars,
-      Set<ArtifactRef> remotePlugins) {
+      Set<ArtifactRef> remotePlugins,
+      @Nullable PluginAllowlist allowlist) {
+    this.allowlist = allowlist;
     this.checks = List.copyOf(checks);
     Map<ArtifactRef, RegisteredCheck> index = new HashMap<>();
     for (RegisteredCheck check : checks) {
@@ -215,7 +223,35 @@ public final class CheckRegistry {
    */
   public static Checked<CheckRegistry> fromConfig(
       List<Check> builtIn, EffectiveConfig config, PluginLoading loading) {
+    return fromConfig(builtIn, config, loading, true);
+  }
+
+  /**
+   * Loads the registry from the configuration for inspection ({@code ofe checks list}, PROJ-21
+   * AC-9): plug-in JARs join from their manifests only ({@link PluginLoading#MANIFEST_ONLY}) and
+   * the configured {@code pluginAllowlist} is not enforced, so the manifests of unlisted JARs are
+   * read too; {@link #allowlist()} and {@link #allowlistStatus(PluginJar)} tell what it would
+   * accept.
+   *
+   * @param config the merged configuration
+   * @return the registry, or every problem (an invalid allowlist entry is still {@link
+   *     OfeCode#INVALID_CONFIG})
+   */
+  public static Checked<CheckRegistry> inspect(EffectiveConfig config) {
+    Checked<List<Check>> builtIn = builtInChecks();
+    if (!builtIn.isOk()) {
+      return Checked.failed(builtIn.problems());
+    }
+    return fromConfig(builtIn.value(), config, PluginLoading.MANIFEST_ONLY, false);
+  }
+
+  private static Checked<CheckRegistry> fromConfig(
+      List<Check> builtIn, EffectiveConfig config, PluginLoading loading, boolean enforce) {
     List<Problem> problems = new ArrayList<>();
+    Checked<Optional<PluginAllowlist>> allowlist = PluginAllowlist.from(config);
+    if (!allowlist.isOk()) {
+      return Checked.failed(allowlist.problems());
+    }
     Setting plugins = config.get(ConfigKey.PLUGIN_DIRECTORY);
     Setting externalSetting = config.get(ConfigKey.EXTERNAL_CHECKS_DIRECTORY);
     List<ExternalCheck> external = List.of();
@@ -244,7 +280,9 @@ public final class CheckRegistry {
             plugins == null ? null : Path.of(plugins.value()),
             external,
             disabled,
-            loading);
+            loading,
+            allowlist.value().orElse(null),
+            enforce);
     if (!problems.isEmpty()) {
       problems.addAll(registry.problems());
       return Checked.failed(problems);
@@ -288,6 +326,42 @@ public final class CheckRegistry {
       List<ExternalCheck> external,
       Set<String> disabled,
       PluginLoading loading) {
+    return load(builtIn, pluginDirectory, external, disabled, loading, null, true);
+  }
+
+  /**
+   * Loads the registry as {@link #load(List, Path, List, Set, PluginLoading)} and enforces a
+   * plug-in allowlist (PROJ-21 AC-5, AC-12): the SHA-256 of every JAR is compared before the JAR is
+   * opened as an archive; any unlisted JAR refuses the registry ({@link
+   * OfeCode#PLUGIN_NOT_ALLOWED}, naming every such JAR) and nothing of any JAR is parsed or loaded;
+   * the accepted JARs are used only from private copies of the checked bytes.
+   *
+   * @param builtIn the built-in checks
+   * @param pluginDirectory the configured plug-in directory, or {@code null} for none
+   * @param external the external checks read from the external-checks directory
+   * @param disabled the ids of checks that are not registered ({@code checksDisable})
+   * @param loading whether plug-in classes are loaded
+   * @param allowlist the allowlist, or {@code null} to accept every JAR (AC-3)
+   * @return the registry, or every problem
+   */
+  public static Checked<CheckRegistry> load(
+      List<Check> builtIn,
+      @Nullable Path pluginDirectory,
+      List<ExternalCheck> external,
+      Set<String> disabled,
+      PluginLoading loading,
+      @Nullable PluginAllowlist allowlist) {
+    return load(builtIn, pluginDirectory, external, disabled, loading, allowlist, true);
+  }
+
+  private static Checked<CheckRegistry> load(
+      List<Check> builtIn,
+      @Nullable Path pluginDirectory,
+      List<ExternalCheck> external,
+      Set<String> disabled,
+      PluginLoading loading,
+      @Nullable PluginAllowlist allowlist,
+      boolean enforce) {
     Map<Check, CheckSource> candidates = new LinkedHashMap<>();
     List<Problem> problems = new ArrayList<>();
     List<PluginJar> jars = List.of();
@@ -297,7 +371,8 @@ public final class CheckRegistry {
           PluginDirectory.load(
               pluginDirectory,
               Objects.requireNonNull(loading, "loading"),
-              CheckRegistry.class.getClassLoader());
+              CheckRegistry.class.getClassLoader(),
+              enforce ? allowlist : null);
       problems.addAll(plugins.problems());
       jars = plugins.jars();
       plugins
@@ -328,7 +403,7 @@ public final class CheckRegistry {
         }
       }
     }
-    return build(candidates, problems, jars);
+    return build(candidates, problems, jars, allowlist);
   }
 
   private static @Nullable String safeId(Check check) {
@@ -341,7 +416,10 @@ public final class CheckRegistry {
   }
 
   private static Checked<CheckRegistry> build(
-      Map<Check, CheckSource> candidates, List<Problem> problems, List<PluginJar> jars) {
+      Map<Check, CheckSource> candidates,
+      List<Problem> problems,
+      List<PluginJar> jars,
+      @Nullable PluginAllowlist allowlist) {
     List<RegisteredCheck> registered = new ArrayList<>();
     Set<ArtifactRef> remotePlugins = new HashSet<>();
     List<DefinitionEntry> genericEntries = new ArrayList<>();
@@ -371,7 +449,8 @@ public final class CheckRegistry {
             SupportedDefinitions.build(genericEntries).value(),
             SupportedDefinitions.build(pluginEntries).value(),
             jars,
-            remotePlugins));
+            remotePlugins,
+            allowlist));
   }
 
   /** Registers one check; returns whether it was registered. */
@@ -730,6 +809,40 @@ public final class CheckRegistry {
    */
   public Optional<Digest> jarDigest(RegisteredCheck check) {
     return Optional.ofNullable(jarDigests.get(check.id()));
+  }
+
+  /**
+   * The configured plug-in allowlist (PROJ-21); it is not part of the {@link #digest()}.
+   *
+   * @return the allowlist, empty if none is configured
+   */
+  public Optional<PluginAllowlist> allowlist() {
+    return Optional.ofNullable(allowlist);
+  }
+
+  /**
+   * The allowlist entries that match no JAR of the plug-in directory (PROJ-21 AC-8), in the order
+   * they were given.
+   *
+   * @return the unused entries, empty without an allowlist
+   */
+  public List<String> unusedAllowlistEntries() {
+    return allowlist == null
+        ? List.of()
+        : allowlist.unused(pluginJars.stream().map(PluginJar::sha256).toList());
+  }
+
+  /**
+   * What the allowlist says about a JAR of the plug-in directory (PROJ-21 AC-9).
+   *
+   * @param jar one of {@link #pluginJars()}
+   * @return {@code allowed}, {@code not allowed} or {@code no allowlist}
+   */
+  public String allowlistStatus(PluginJar jar) {
+    if (allowlist == null) {
+      return "no allowlist";
+    }
+    return allowlist.allows(jar.sha256()) ? "allowed" : "not allowed";
   }
 
   /**

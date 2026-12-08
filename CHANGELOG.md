@@ -23,6 +23,15 @@ While the OFF specification is a draft, versions stay at `0.x`.
 ### Added
 - `ofe plugin-manifest` (schema or `--ref`) and `ofe checks list --verify` (loads the plug-in
   classes and checks them against their manifests; this runs plug-in code).
+- Plug-in allowlist (PROJ-21, non-breaking, opt-in): `pluginAllowlist` / `OFE_PLUGIN_ALLOWLIST` /
+  `--plugin-allow` lists the `sha-256:<hex>` digests of the accepted plug-in JARs. With it, every
+  unlisted JAR stops startup with the new code `PLUGIN_NOT_ALLOWED` before it is opened, and the
+  OFE and the runner use only the checked bytes; an empty allowlist is `INVALID_CONFIG`. The runner
+  accepts the setting and needs the same allowlist (or one accepting the same JARs). `ofe checks
+  list` shows each JAR's entry and status (`allowed`, `not allowed`, `no allowlist`); get an entry
+  there or with `sha256sum`. New WARN lines `checks.allowlist_missing` (`serve` and runner with
+  plug-ins but without allowlist) and `checks.allowlist_unused`; `checks.loaded` names the number
+  of entries. We recommend an allowlist for `ofe serve` with third-party plug-ins.
 - WARN log line `checks.plugins_in_process` when plug-in code runs next to the signing key
   (`ofe assess`, `checks.runner=local`), and the code `DEFINITION_PLUGIN_FAILED` for a
   `DefinitionPlugin` that throws: only its record is replaced, the report is issued.

@@ -699,4 +699,44 @@ class AssessCommandTest {
         .contains("invalid allowlist entry")
         .contains("downloadIdleTimeout");
   }
+
+  private String topologyEntry() throws IOException {
+    try {
+      return "sha-256:"
+          + java.util.HexFormat.of()
+              .formatHex(
+                  java.security.MessageDigest.getInstance("SHA-256")
+                      .digest(Files.readAllBytes(temp.resolve("plugins").resolve("topology.jar"))));
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  @Test
+  void anAllowlistThatListsTheJarGivesTheSameRecords() throws IOException {
+    // PROJ-21 AC-6: same outcome and tools with the allowlist
+    env.put("OFE_PLUGIN_ALLOWLIST", topologyEntry());
+    assertThat(run("assess", "--order", statementsOrder().toString())).isZero();
+    FitnessReport report = verify(stdout.toByteArray()).offReport();
+    assertThat(report.assertions().get(0).result().outcome()).isEqualTo(Outcome.PASSED);
+    assertThat(report.assessment().tools())
+        .extracting(org.openfitnessframework.off.core.model.Tool::id)
+        .contains("https://example.org/checks/topology");
+  }
+
+  @Test
+  void anUnlistedJarStopsAssessAndConformanceInfo() throws IOException {
+    // PROJ-21 AC-5
+    String entry = topologyEntry();
+    env.put("OFE_PLUGIN_ALLOWLIST", "sha-256:" + "9".repeat(64));
+    assertThat(run("assess", "--order", statementsOrder().toString())).isEqualTo(2);
+    assertThat(err.toString())
+        .contains("PLUGIN_NOT_ALLOWED")
+        .contains("topology.jar")
+        .contains(entry);
+    assertThat(stdout.size()).isZero();
+    assertThat(run("conformance", "info", "--out", temp.resolve("info.json").toString()))
+        .isEqualTo(2);
+    assertThat(err.toString()).contains("PLUGIN_NOT_ALLOWED");
+  }
 }
