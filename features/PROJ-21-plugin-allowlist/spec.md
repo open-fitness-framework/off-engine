@@ -29,8 +29,8 @@
 ## Acceptance Criteria
 
 **Setting**
-- [ ] AC-1: Given the configuration, then the list setting `pluginAllowlist` (configuration file), `OFE_PLUGIN_ALLOWLIST` (environment) and `--plugin-allow` (option, repeatable) works like every other list setting (as `checksDisable`), and each entry is `sha-256:` followed by exactly 64 lowercase hexadecimal digits; any other entry stops startup with `INVALID_CONFIG` naming the entry; the same entry given twice counts once.
-- [ ] AC-2: Given `pluginAllowlist` is present but has no entries, then startup stops with `INVALID_CONFIG`; an empty allowlist is never read as "no allowlist".
+- [ ] AC-1: Given the configuration, then the list setting `pluginAllowlist` (configuration file), `OFE_PLUGIN_ALLOWLIST` (environment) and `--plugin-allow` (option, repeatable) works like the other list settings (as `checksDisable`), except for empty values (AC-2), and each entry is `sha-256:` followed by exactly 64 lowercase hexadecimal digits; any other entry stops startup with `INVALID_CONFIG` naming the entry; the same entry given twice counts once.
+- [ ] AC-2: Given `pluginAllowlist` without entries, that is an empty or blank YAML value or an empty YAML list in the configuration file, an `OFE_PLUGIN_ALLOWLIST` environment variable that is set but empty or holds only separators, or `--plugin-allow` with an empty value, then startup stops with `INVALID_CONFIG`. Unlike the other list settings, which treat an empty value as not set, an empty allowlist is never read as "no allowlist".
 
 **Without an allowlist**
 - [ ] AC-3: Given no allowlist, then every command accepts every plug-in JAR exactly as before this feature.
@@ -80,3 +80,4 @@
 - Unused entries only warn (2026-12-08), so operators can approve the next version before swapping the JAR; an error like `UNKNOWN_CHECK_IN_CONFIGURATION` was rejected because updates would then need the JAR and the list changed at once.
 - The allowlist is not part of the registry digest or `hello` (2026-12-08): what must match between OFE and runner is the set of JARs that runs, not how it was approved.
 - The checked bytes are the used bytes (2026-12-08): an allowlist that a JAR swapped after startup could bypass would be worthless, so manifest, definitions and classes come only from the checked bytes until the next restart.
+- Revision after the `/to-factory` pre-check (2026-12-08): the configuration loader treats every empty list setting as not set; for the allowlist that would turn a mistaken empty value into "accept every JAR". AC-2 therefore names every empty form and makes it `INVALID_CONFIG` (fail closed), as an explicit exception to the other list settings.
