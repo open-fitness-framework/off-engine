@@ -34,6 +34,7 @@ import org.openfitnessframework.off.engine.keys.KeyHistory;
 import org.openfitnessframework.off.engine.keys.KeyStore;
 import org.openfitnessframework.off.engine.order.OrderFormat;
 import org.openfitnessframework.off.engine.report.MethodDocument;
+import org.openfitnessframework.off.engine.testchecks.ArtifactReaderChecks;
 import org.openfitnessframework.off.engine.testchecks.TestDefinitions;
 import org.openfitnessframework.off.engine.testchecks.TestDefinitions.Definition;
 import org.openfitnessframework.off.engine.testchecks.TestJars;
@@ -188,6 +189,56 @@ class AssessCommandTest {
         .isZero();
     assertThat(stdout.size()).isZero();
     verify(Files.readAllBytes(file));
+  }
+
+  // ------------------------------------------------------------------------------ PROJ-24
+
+  @Test
+  @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
+  void assessRunsAV2CheckWithReadOnlyCopiesOfTheConfiguredArtifacts() throws IOException {
+    // AC-12 in the CLI: the real launcher, the configured artifact directory, the signed record
+    ArtifactReaderChecks.Artifacts artifacts =
+        ArtifactReaderChecks.artifacts(temp.resolve("artifacts"));
+    Path ext = Files.createDirectories(temp.resolve("ext"));
+    ArtifactReaderChecks.v2Check(ext);
+    Path order =
+        Files.writeString(
+            temp.resolve("order-v2.json"),
+            "{\"format\":\""
+                + OrderFormat.ID
+                + "\",\"snapshot\":{"
+                + IDS
+                + ",\"location\":{\"path\":\"data\"}},\"statements\":[{\"id\":\"v2\","
+                + "\"definition\":"
+                + json(ArtifactReaderChecks.V2.ref().toJson())
+                + ",\"parameters\":"
+                + json(artifacts.parameters())
+                + "}]}");
+    assertThat(
+            run(
+                "assess",
+                "--order",
+                order.toString(),
+                "--external-checks-dir",
+                ext.toString(),
+                "--artifact-dir",
+                artifacts.directory().toString()))
+        .as("%s", err)
+        .isZero();
+    FitnessReport report = verify(stdout.toByteArray()).offReport();
+    var record = report.assertions().get(0);
+    assertThat(record.limitations()).isEmpty();
+    assertThat(record.result().outcome()).isEqualTo(Outcome.PASSED);
+    var reported = ArtifactReaderChecks.reported(record.details());
+    assertThat(reported).hasSize(7);
+    assertThat(reported)
+        .filteredOn(m -> Boolean.TRUE.equals(m.get("available")))
+        .extracting(m -> (String) m.get("id"))
+        .containsExactlyInAnyOrderElementsOf(
+            artifacts.available().stream().map(r -> r.id()).toList());
+    assertThat(reported)
+        .filteredOn(m -> Boolean.TRUE.equals(m.get("available")))
+        .allSatisfy(m -> assertThat(m.get("sha256")).isEqualTo(m.get("digest")));
   }
 
   private static void assertNoVerdict(String text) {

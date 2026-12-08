@@ -103,13 +103,87 @@ class ExternalChecksTest {
   void anotherProtocolIsUnsupported() throws IOException {
     directory(
         root,
-        "v2",
-        declaration(ID, List.of(T1), List.of("./check.py")).replace("/v1", "/v2"),
+        "v3",
+        declaration(ID, List.of(T1), List.of("./check.py")).replace("/v1", "/v3"),
         List.of(T1),
         "#!/bin/sh\n");
     Checked<List<ExternalCheck>> loaded = load();
     assertThat(codes(loaded)).containsExactly(OfeCode.UNSUPPORTED_PROTOCOL);
-    assertThat(loaded.problems().get(0).message()).contains("check-protocol/v2");
+    assertThat(loaded.problems().get(0).message())
+        .contains("check-protocol/v3")
+        .contains("check-protocol/v1")
+        .contains("check-protocol/v2");
+  }
+
+  // ------------------------------------------------------------------------------ PROJ-24
+
+  private static String v2(String extra) {
+    return v2(T1, extra);
+  }
+
+  private static String v2(Definition definition, String extra) {
+    String declaration = declaration(ID, List.of(definition), List.of("./check.py"));
+    return declaration.replace("/v1", "/v2").substring(0, declaration.length() - 1) + extra + "}";
+  }
+
+  @Test
+  void v1AndV2ChecksLoadSideBySide() throws IOException {
+    // AC-3
+    python(root, "a-v1", ID + "/v1", List.of(T1), "respond({})");
+    directory(
+        root,
+        "b-v2",
+        v2(M1, ",\"artifactParameters\":[\"/schema\",\"/codelists/*\"]").replace(ID, ID + "/v2"),
+        List.of(M1),
+        "#!/bin/sh\n");
+    Checked<List<ExternalCheck>> loaded = load();
+    assertThat(loaded.problems()).isEmpty();
+    assertThat(loaded.value()).hasSize(2);
+    assertThat(loaded.value().get(0).protocol()).isSameAs(CheckProtocol.v1());
+    assertThat(loaded.value().get(0).artifactParameters()).isEmpty();
+    assertThat(loaded.value().get(1).protocol()).isSameAs(CheckProtocol.v2());
+    assertThat(loaded.value().get(1).artifactParameters())
+        .containsExactly("/schema", "/codelists/*");
+  }
+
+  @Test
+  void aV1DeclarationWithArtifactParametersIsInvalid() throws IOException {
+    // AC-3
+    String declaration = declaration(ID, List.of(T1), List.of("./check.py"));
+    directory(
+        root,
+        "v1-pointers",
+        declaration.substring(0, declaration.length() - 1)
+            + ",\"artifactParameters\":[\"/schema\"]}",
+        List.of(T1),
+        "#!/bin/sh\n");
+    Checked<List<ExternalCheck>> loaded = load();
+    assertThat(codes(loaded)).containsExactly(OfeCode.INVALID_DECLARATION);
+    assertThat(loaded.problems().get(0).source()).endsWith("v1-pointers");
+    assertThat(loaded.problems().get(0).message())
+        .contains("check-protocol/v1")
+        .contains("/artifactParameters");
+  }
+
+  @Test
+  void anInvalidPointerFailsStartupNamingTheDirectoryAndTheEntry() throws IOException {
+    // AC-4
+    directory(
+        root,
+        "bad-pointer",
+        v2(",\"artifactParameters\":[\"/schema\",\"codelists/*\"]"),
+        List.of(T1),
+        "#!/bin/sh\n");
+    Checked<List<ExternalCheck>> loaded = load();
+    assertThat(codes(loaded)).containsExactly(OfeCode.INVALID_DECLARATION);
+    Problem problem = loaded.problems().get(0);
+    assertThat(problem.source())
+        .isEqualTo("external check " + root.toAbsolutePath().resolve("bad-pointer"));
+    assertThat(problem.message())
+        .contains("check-protocol/v2")
+        .contains("/artifactParameters/1")
+        .contains("\"codelists/*\"")
+        .contains("not a JSON Pointer");
   }
 
   @Test
