@@ -341,7 +341,6 @@ final class ServeCommand implements Callable<Integer> {
           RemoteChecks.start(
               config.jobDirectory(),
               RunnerHello.of(registry, setup.checkConfiguration()),
-              setup.execution(),
               settings.runnerWait(),
               root.clock());
       engine = OffEngine.create(setup, runner);

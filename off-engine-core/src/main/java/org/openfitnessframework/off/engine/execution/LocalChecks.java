@@ -63,6 +63,15 @@ public final class LocalChecks implements CheckRunner {
     this.artifacts = Objects.requireNonNull(artifacts, "artifacts");
   }
 
+  /**
+   * The execution settings the checks run with.
+   *
+   * @return parallelism and timeout
+   */
+  public ExecutionSettings settings() {
+    return settings;
+  }
+
   /** {@code <work directory>/statement-<index>}. */
   @Override
   public Path outputDirectory(Path workDirectory, int index, CheckStatement statement) {

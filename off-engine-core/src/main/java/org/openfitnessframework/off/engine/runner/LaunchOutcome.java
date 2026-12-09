@@ -1,5 +1,6 @@
 package org.openfitnessframework.off.engine.runner;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -50,8 +51,19 @@ public sealed interface LaunchOutcome {
     }
   }
 
-  /** The process was still running at its deadline and was killed ({@code CHECK_TIMEOUT}). */
-  record TimedOut() implements LaunchOutcome {}
+  /**
+   * The process was still running at its deadline and was killed ({@code CHECK_TIMEOUT}).
+   *
+   * @param timeout the global per-statement timeout that applied where the check ran (the check
+   *     runner's {@code checkTimeout}, PROJ-27), or {@code null} for the executor's own
+   */
+  record TimedOut(@Nullable Duration timeout) implements LaunchOutcome {
+
+    /** Timed out under the executor's own timeout. */
+    public TimedOut() {
+      this(null);
+    }
+  }
 
   /**
    * Exit code 0 with an empty, non-JSON or invalid response, another protocol, or more than 1 MiB

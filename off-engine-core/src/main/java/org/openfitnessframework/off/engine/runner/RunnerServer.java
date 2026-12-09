@@ -40,16 +40,18 @@ import org.openfitnessframework.off.engine.runner.internal.RunnerMessages;
  * The check runner's end of the runner protocol (PROJ-14): listens on {@code run/runner.sock} on
  * the job volume, serves one client at a time, and only a client running as the OFE's user.
  *
- * <p>A client must send {@code hello} first; the runner answers with its own {@code hello} and
- * accepts {@code run} only when both are equal. Each {@code ping} is answered with a {@code ping}.
- * A {@code run} is executed by the {@link JobChecks} (since PROJ-20 fresh worker processes per job
- * and source; PROJ-6 rules, PROJ-11 launcher), one job at a time; afterwards everything the checks
- * wrote is made readable and deletable for the shared group, and the raw outcomes are sent as
- * {@code result} with the evidence sealed when each statement reported (protocol v4). Before the
- * next {@code run}, every process of the previous job is gone ({@link JobChecks#endJob}). When the
- * client goes away, the running job is dropped: its checks are interrupted (external checks killed)
- * and no result is sent. After the result, a {@code validate} for that job (protocol v3, PROJ-19)
- * is judged with the plug-ins' {@code DefinitionPlugin}s and answered with {@code validated}.
+ * <p>A client must send {@code hello} first; the runner answers with its own {@code hello} (since
+ * protocol v5 with the {@code checkParallelism} and {@code checkTimeout} of its {@link JobChecks},
+ * PROJ-27) and accepts {@code run} only when both name the same protocol and digests. Each {@code
+ * ping} is answered with a {@code ping}. A {@code run} is executed by the {@link JobChecks} (since
+ * PROJ-20 fresh worker processes per job and source; PROJ-6 rules, PROJ-11 launcher), one job at a
+ * time; afterwards everything the checks wrote is made readable and deletable for the shared group,
+ * and the raw outcomes are sent as {@code result} with the evidence sealed when each statement
+ * reported (protocol v4). Before the next {@code run}, every process of the previous job is gone
+ * ({@link JobChecks#endJob}). When the client goes away, the running job is dropped: its checks are
+ * interrupted (external checks killed) and no result is sent. After the result, a {@code validate}
+ * for that job (protocol v3, PROJ-19) is judged with the plug-ins' {@code DefinitionPlugin}s and
+ * answered with {@code validated}.
  *
  * <p>The socket file is accessible for the group only, so the runner's own user (and with it every
  * check) cannot connect; in addition, the peer's user is checked (SO_PEERCRED). When the OFE runs
@@ -135,7 +137,8 @@ public final class RunnerServer implements AutoCloseable {
    * @param jobVolume the existing job volume; {@code run/} is created if missing
    * @param registry the loaded registry
    * @param checks where the jobs' checks run
-   * @param hello this runner's hello
+   * @param hello this runner's hello; the execution settings it announces are those of {@code
+   *     checks}
    * @param privateRoot an existing, writable directory for the private directories of each job
    * @param clientUser the user name of the only user allowed to connect, or {@code null} for the
    *     owner of the job volume (the OFE's user)
@@ -177,7 +180,8 @@ public final class RunnerServer implements AutoCloseable {
           server,
           Objects.requireNonNull(registry, "registry"),
           Objects.requireNonNull(checks, "checks"),
-          Objects.requireNonNull(hello, "hello"),
+          // the runner announces the settings its jobs really run with (protocol v5, PROJ-27)
+          Objects.requireNonNull(hello, "hello").withSettings(checks.settings()),
           Objects.requireNonNull(privateRoot, "privateRoot"),
           client);
     } catch (IOException e) {
@@ -254,7 +258,7 @@ public final class RunnerServer implements AutoCloseable {
             RunnerHello theirs = RunnerMessages.readHello(message);
             channel.send(RunnerMessages.hello(hello));
             greeted = true;
-            matched = theirs.equals(hello);
+            matched = theirs.matches(hello);
             if (!matched) {
               RemoteChecks.mismatch("ofe", theirs, hello);
             }

@@ -213,7 +213,8 @@ public enum OfeEvent {
 
   // ------------------------------------------------------------------------------ runner, OFE side
   /** The runner's hello matches: jobs can be sent. */
-  RUNNER_CONNECTED("runner.connected", Level.INFO, "registryDigest"),
+  RUNNER_CONNECTED(
+      "runner.connected", Level.INFO, "registryDigest", "parallelism", "timeoutSeconds"),
   /** The ready runner was lost. */
   RUNNER_LOST("runner.lost", Level.WARN, "reason"),
   /** The other side's hello differs ({@code RUNNER_MISMATCH}). */

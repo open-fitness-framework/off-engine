@@ -26,6 +26,7 @@ import org.openfitnessframework.off.core.model.AssetBinding;
 import org.openfitnessframework.off.core.model.EvidenceItem;
 import org.openfitnessframework.off.engine.OfeCode;
 import org.openfitnessframework.off.engine.events.LogContext;
+import org.openfitnessframework.off.engine.execution.ExecutionSettings;
 import org.openfitnessframework.off.engine.runner.RunnerHello;
 import org.openfitnessframework.off.engine.runner.RunnerProtocol;
 import org.openfitnessframework.off.engine.runner.internal.MessageChannel.ProtocolException;
@@ -41,6 +42,21 @@ public final class RunnerMessages {
 
   private static final Set<String> HELLO =
       Set.of("protocol", "type", "registryDigest", "checkConfigurationDigest");
+
+  /** The member of a runner's {@code hello} with its {@code checkParallelism} (v5). */
+  public static final String CHECK_PARALLELISM = "checkParallelism";
+
+  /** The member of a runner's {@code hello} with its {@code checkTimeout} (v5). */
+  public static final String CHECK_TIMEOUT = "checkTimeout";
+
+  private static final Set<String> RUNNER_HELLO =
+      Set.of(
+          "protocol",
+          "type",
+          "registryDigest",
+          "checkConfigurationDigest",
+          CHECK_PARALLELISM,
+          CHECK_TIMEOUT);
   private static final Set<String> PING = Set.of("protocol", "type");
   private static final Set<String> RUN =
       Set.of("protocol", "type", "jobId", "requestId", "deadline", "snapshot", "statements");
@@ -254,6 +270,12 @@ public final class RunnerMessages {
     Map<String, JsonValue> m = header(RunnerProtocol.HELLO, hello.protocol());
     m.put("registryDigest", new JsonString(hello.registryDigest()));
     m.put("checkConfigurationDigest", new JsonString(hello.checkConfigurationDigest()));
+    ExecutionSettings settings = hello.settings();
+    if (settings != null) {
+      // v5: only the runner's hello announces its execution settings
+      m.put(CHECK_PARALLELISM, new JsonNumber(Integer.toString(settings.parallelism())));
+      m.put(CHECK_TIMEOUT, new JsonString(settings.timeout().toString()));
+    }
     return new JsonObject(m);
   }
 
@@ -430,7 +452,8 @@ public final class RunnerMessages {
   }
 
   /**
-   * Reads a {@code hello}.
+   * Reads the OFE's {@code hello} (read by the runner): exactly the members of v4, without
+   * execution settings.
    *
    * @param message the message
    * @return the values
@@ -442,6 +465,63 @@ public final class RunnerMessages {
         string(message, "protocol"),
         string(message, "registryDigest"),
         string(message, "checkConfigurationDigest"));
+  }
+
+  /**
+   * Reads a runner's {@code hello} (read by the OFE, PROJ-27 AC-1 to AC-3). The protocol id is read
+   * first: a {@code hello} of this version must carry {@code checkParallelism} (a whole number from
+   * 1 to {@value ExecutionSettings#MAX_PARALLELISM}) and {@code checkTimeout} (a positive ISO 8601
+   * duration); a {@code hello} of another version is read without them (it is a mismatch anyway).
+   *
+   * @param message the message
+   * @return the values, with the runner's execution settings for this protocol version
+   * @throws ProtocolException if it is not a well-formed hello; the reason names a bad member
+   */
+  public static RunnerHello readRunnerHello(JsonObject message) throws ProtocolException {
+    if (!RunnerProtocol.HELLO.equals(type(message))) {
+      throw new ProtocolException("unexpected message type");
+    }
+    String protocol = string(message, "protocol");
+    boolean current = protocol.equals(RunnerProtocol.ID);
+    members(message, HELLO, RUNNER_HELLO);
+    RunnerHello hello =
+        new RunnerHello(
+            protocol,
+            string(message, "registryDigest"),
+            string(message, "checkConfigurationDigest"));
+    if (!current) {
+      return hello;
+    }
+    return hello.withSettings(new ExecutionSettings(parallelism(message), checkTimeout(message)));
+  }
+
+  private static int parallelism(JsonObject message) throws ProtocolException {
+    JsonValue value = message.members().get(CHECK_PARALLELISM);
+    if (value instanceof JsonNumber number && number.isPlainInteger()) {
+      java.math.BigInteger n = number.bigDecimalValue().toBigIntegerExact();
+      if (n.signum() > 0
+          && n.compareTo(java.math.BigInteger.valueOf(ExecutionSettings.MAX_PARALLELISM)) <= 0) {
+        return n.intValueExact();
+      }
+    }
+    throw new ProtocolException(
+        CHECK_PARALLELISM
+            + " is missing or not a whole number from 1 to "
+            + ExecutionSettings.MAX_PARALLELISM);
+  }
+
+  private static java.time.Duration checkTimeout(JsonObject message) throws ProtocolException {
+    if (message.members().get(CHECK_TIMEOUT) instanceof JsonString text) {
+      try {
+        java.time.Duration timeout = java.time.Duration.parse(text.value());
+        if (!timeout.isNegative() && !timeout.isZero()) {
+          return timeout;
+        }
+      } catch (DateTimeParseException e) {
+        // reported below
+      }
+    }
+    throw new ProtocolException(CHECK_TIMEOUT + " is missing or not a positive ISO 8601 duration");
   }
 
   /**

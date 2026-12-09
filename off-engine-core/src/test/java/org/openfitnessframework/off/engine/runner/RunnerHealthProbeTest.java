@@ -48,7 +48,7 @@ class RunnerHealthProbeTest {
 
   private RemoteChecks remote() {
     RemoteChecks checks =
-        RemoteChecks.start(volume, HELLO, SETTINGS, Duration.ofSeconds(1), Clock.systemUTC());
+        RemoteChecks.start(volume, HELLO, Duration.ofSeconds(1), Clock.systemUTC());
     remote = checks;
     return checks;
   }
@@ -130,7 +130,8 @@ class RunnerHealthProbeTest {
         while (true) {
           JsonObject message = channel.read();
           switch (RunnerMessages.type(message)) {
-            case RunnerProtocol.HELLO -> channel.send(RunnerMessages.hello(hello));
+            case RunnerProtocol.HELLO ->
+                channel.send(RunnerMessages.hello(hello.withSettings(SETTINGS)));
             case RunnerProtocol.PING -> {
               if (answerPings.get()) {
                 channel.send(RunnerMessages.ping());

@@ -48,10 +48,10 @@ import org.openfitnessframework.off.engine.runner.internal.RunnerMessages;
  *
  * <p>A background thread keeps one connection to {@code run/runner.sock}: it connects, sends {@code
  * hello}, and marks the runner ready only if the runner's {@code hello} names the same protocol,
- * registry digest and check-configuration digest; otherwise it logs {@code RUNNER_MISMATCH} and
- * tries again later. An idle or busy connection is pinged every {@link #PING_INTERVAL}; when the
- * connection drops or stops answering, the runner is not ready until a new connection matches
- * (AC-17).
+ * registry digest and check-configuration digest (its execution settings are never compared);
+ * otherwise it logs {@code RUNNER_MISMATCH} and tries again later. An idle or busy connection is
+ * pinged every {@link #PING_INTERVAL}; when the connection drops or stops answering, the runner is
+ * not ready until a new connection matches (AC-17).
  *
  * <p>{@link #run} sends one job at a time (AC-18): a job waits for a ready runner at most {@code
  * wait} ({@code RUNNER_UNAVAILABLE}, AC-13); time spent behind another job does not count. Just
@@ -61,6 +61,10 @@ import org.openfitnessframework.off.engine.runner.internal.RunnerMessages;
  * (AC-14, AC-16, EC-5); in the last case the connection is closed, which tells the runner to drop
  * the job, and a late result is never used. Every raw result is returned unjudged: the executor
  * validates it like the result of a local check (AC-8).
+ *
+ * <p>Protocol v5 (PROJ-27): a job's deadline and the waits for its {@code result} and {@code
+ * validated} come from the {@code checkParallelism} and {@code checkTimeout} in the {@code hello}
+ * of the runner the job is handed to, never from the OFE's own execution settings.
  *
  * <p>Protocol v3 (PROJ-19): a {@link #job()} keeps the connection reserved from its {@code run}
  * until it is closed, so that the records whose plug-in {@code DefinitionPlugin}s are not loaded in
@@ -83,6 +87,12 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
   /** The pause after a mismatching {@code hello}. */
   public static final Duration MISMATCH_RETRY_INTERVAL = Duration.ofSeconds(5);
 
+  /**
+   * The longest span a job's deadline or a wait may have (100 years): a runner may announce any
+   * positive {@code checkTimeout}, and every wait must still fit in nanoseconds.
+   */
+  static final Duration MAX_WAIT = Duration.ofDays(36_500);
+
   /** The violation code in the limitation line of a statement without a usable raw result. */
   public static final String NO_RESULT_CODE = "NO_RESULT";
 
@@ -92,7 +102,6 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
   private final Path jobVolume;
   private final Path socket;
   private final RunnerHello hello;
-  private final ExecutionSettings settings;
   private final Duration wait;
   private final Clock clock;
   private final Duration resultGrace;
@@ -117,16 +126,10 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
   }
 
   private RemoteChecks(
-      Path jobVolume,
-      RunnerHello hello,
-      ExecutionSettings settings,
-      Duration wait,
-      Clock clock,
-      Duration resultGrace) {
+      Path jobVolume, RunnerHello hello, Duration wait, Clock clock, Duration resultGrace) {
     this.jobVolume = jobVolume.toAbsolutePath().normalize();
     this.socket = RunnerProtocol.socket(this.jobVolume);
     this.hello = hello;
-    this.settings = settings;
     this.wait = wait;
     this.clock = clock;
     this.resultGrace = resultGrace;
@@ -138,29 +141,21 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
    *
    * @param jobVolume the job volume shared with the runner
    * @param hello the OFE's hello (its registry and check configuration)
-   * @param settings the OFE's execution settings (for the job deadline)
    * @param wait how long a job waits for a ready runner
    * @param clock the clock
    * @return the runner, not ready until the first matching {@code hello}
    */
-  public static RemoteChecks start(
-      Path jobVolume, RunnerHello hello, ExecutionSettings settings, Duration wait, Clock clock) {
-    return start(jobVolume, hello, settings, wait, clock, RunnerProtocol.RESULT_GRACE);
+  public static RemoteChecks start(Path jobVolume, RunnerHello hello, Duration wait, Clock clock) {
+    return start(jobVolume, hello, wait, clock, RunnerProtocol.RESULT_GRACE);
   }
 
-  /** As {@link #start(Path, RunnerHello, ExecutionSettings, Duration, Clock)}, for tests. */
+  /** As {@link #start(Path, RunnerHello, Duration, Clock)}, for tests. */
   static RemoteChecks start(
-      Path jobVolume,
-      RunnerHello hello,
-      ExecutionSettings settings,
-      Duration wait,
-      Clock clock,
-      Duration resultGrace) {
+      Path jobVolume, RunnerHello hello, Duration wait, Clock clock, Duration resultGrace) {
     RemoteChecks checks =
         new RemoteChecks(
             Objects.requireNonNull(jobVolume, "jobVolume"),
             Objects.requireNonNull(hello, "hello"),
-            Objects.requireNonNull(settings, "settings"),
             Objects.requireNonNull(wait, "wait"),
             Objects.requireNonNull(clock, "clock"),
             Objects.requireNonNull(resultGrace, "resultGrace"));
@@ -269,7 +264,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
         boolean keep = false;
         try {
           // built only now: the deadline starts when the job is handed over, not while it queued
-          RunnerMessages.Run run = message(snapshot, tasks, id, requestId);
+          RunnerMessages.Run run = message(acquired.settings(), snapshot, tasks, id, requestId);
           List<TimedOutcome> outcomes = send(acquired, run, tasks);
           if (outcomes != null) {
             link = acquired;
@@ -329,7 +324,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
       throw failed("the validate message could not be sent");
     }
     OfeEvent.RUNNER_VALIDATE_SENT.line().with("records", records.size()).log();
-    Duration limit = settings.timeout().plus(resultGrace);
+    Duration limit = capped(link.settings().timeout()).plus(resultGrace);
     RunnerMessages.Validated validated;
     try {
       validated = pending.get(Math.max(1, limit.toNanos()), TimeUnit.NANOSECONDS);
@@ -369,8 +364,16 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
     return verdicts;
   }
 
+  /**
+   * The {@code run} of a job, with its deadline from the runner's execution settings (PROJ-27
+   * AC-4): {@code checkTimeout × ceil(statements / checkParallelism)} from now.
+   */
   private RunnerMessages.Run message(
-      CheckSnapshot snapshot, List<CheckTask> tasks, String jobId, String requestId) {
+      ExecutionSettings runner,
+      CheckSnapshot snapshot,
+      List<CheckTask> tasks,
+      String jobId,
+      String requestId) {
     Path root = snapshot.root().toAbsolutePath().normalize();
     List<RunnerMessages.RunStatement> statements = new ArrayList<>();
     for (CheckTask task : tasks) {
@@ -383,10 +386,36 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
               s.configuration(),
               relative(task.outputDirectory())));
     }
-    int rounds = (tasks.size() + settings.parallelism() - 1) / settings.parallelism();
-    Instant deadline = clock.instant().plus(settings.timeout().multipliedBy(Math.max(1, rounds)));
     return new RunnerMessages.Run(
-        jobId, requestId, deadline, relative(root), snapshot.files(), statements);
+        jobId,
+        requestId,
+        deadline(clock.instant(), runner, tasks.size()),
+        relative(root),
+        snapshot.files(),
+        statements);
+  }
+
+  /**
+   * A job's deadline: {@code checkTimeout × ceil(statements / checkParallelism)} after {@code now}
+   * (at least one round), at most {@link #MAX_WAIT}.
+   *
+   * @param now when the job is handed over
+   * @param runner the runner's execution settings from its {@code hello}
+   * @param statements the number of statements
+   * @return the deadline
+   */
+  static Instant deadline(Instant now, ExecutionSettings runner, int statements) {
+    int rounds = Math.max(1, (statements + runner.parallelism() - 1) / runner.parallelism());
+    Duration span =
+        MAX_WAIT.dividedBy(rounds).compareTo(runner.timeout()) < 0
+            ? MAX_WAIT
+            : runner.timeout().multipliedBy(rounds);
+    return now.plus(span);
+  }
+
+  /** A wait capped at {@link #MAX_WAIT}, so that it fits in nanoseconds. */
+  static Duration capped(Duration wait) {
+    return wait.compareTo(MAX_WAIT) > 0 ? MAX_WAIT : wait;
   }
 
   private String relative(Path path) {
@@ -506,7 +535,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
       link.expectNothing();
     }
     Duration waited = Duration.ofNanos(Math.max(0, System.nanoTime() - sent));
-    List<TimedOutcome> outcomes = outcomes(result, tasks, waited);
+    List<TimedOutcome> outcomes = outcomes(result, tasks, waited, link.settings().timeout());
     long ignored = outcomes.stream().filter(o -> o.runTime() == null).count();
     OfeEvent.RUNNER_JOB_RESULT.line().with("runTimesIgnored", ignored).log();
     for (RunnerMessages.WorkerStart start :
@@ -534,10 +563,11 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
    * @param result the runner's result
    * @param tasks the tasks sent
    * @param waited the time between sending {@code run} and receiving {@code result}
+   * @param timeout the runner's {@code checkTimeout}, the timeout of a timed-out statement
    * @return one timed outcome per task
    */
   static List<TimedOutcome> outcomes(
-      RunnerMessages.Result result, List<CheckTask> tasks, Duration waited) {
+      RunnerMessages.Result result, List<CheckTask> tasks, Duration waited, Duration timeout) {
     Map<String, RunnerMessages.ResultEntry> byId = new HashMap<>();
     for (RunnerMessages.ResultEntry entry : result.statements()) {
       byId.putIfAbsent(entry.id(), entry);
@@ -548,7 +578,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
       outcomes.add(
           entry == null
               ? TimedOutcome.untimed(new LaunchOutcome.OutputInvalid(List.of(NO_RESULT_CODE)))
-              : new TimedOutcome(outcome(entry), plausible(entry.runTimeMs(), waited)));
+              : new TimedOutcome(outcome(entry, timeout), plausible(entry.runTimeMs(), waited)));
     }
     return outcomes;
   }
@@ -585,7 +615,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
     return List.copyOf(bySource.values());
   }
 
-  private static LaunchOutcome outcome(RunnerMessages.ResultEntry entry) {
+  private static LaunchOutcome outcome(RunnerMessages.ResultEntry entry, Duration timeout) {
     if (entry.response() != null) {
       Validation<byte[]> bytes = Jcs.write(entry.response());
       if (!bytes.isValid()) {
@@ -600,7 +630,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
     }
     return switch (Objects.requireNonNull(entry.status())) {
       case RunnerProtocol.CRASHED -> new LaunchOutcome.Failed("runner: crashed");
-      case RunnerProtocol.TIMED_OUT -> new LaunchOutcome.TimedOut();
+      case RunnerProtocol.TIMED_OUT -> new LaunchOutcome.TimedOut(timeout);
       default -> new LaunchOutcome.OutputInvalid(List.of(NO_RESULT_CODE));
     };
   }
@@ -646,15 +676,26 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
       Thread.currentThread().interrupt();
       return;
     }
-    if (!theirs.equals(hello)) {
+    if (!theirs.matches(hello)) {
       mismatched = true;
       mismatch("runner", theirs, hello);
       link.close();
       pause(MISMATCH_RETRY_INTERVAL);
       return;
     }
+    ExecutionSettings runner = theirs.settings();
+    if (runner == null) {
+      // a matching hello names this protocol version, whose reader requires the settings
+      throw new IllegalStateException("a matching runner hello without execution settings");
+    }
     mismatched = false;
-    OfeEvent.RUNNER_CONNECTED.line().with("registryDigest", hello.registryDigest()).log();
+    link.settings = runner;
+    OfeEvent.RUNNER_CONNECTED
+        .line()
+        .with("registryDigest", hello.registryDigest())
+        .with("parallelism", runner.parallelism())
+        .with("timeoutSeconds", runner.timeout().toSeconds())
+        .log();
     setReady(link);
     while (!closed && link.isOpen()) {
       pause(PING_INTERVAL);
@@ -741,6 +782,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
 
     final MessageChannel channel;
     final CompletableFuture<RunnerHello> hello = new CompletableFuture<>();
+    private volatile @Nullable ExecutionSettings settings;
     volatile long lastHeard = System.nanoTime();
     private final ReentrantLock lock = new ReentrantLock();
     private final Object pongs = new Object();
@@ -757,6 +799,15 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
 
     boolean isOpen() {
       return open;
+    }
+
+    /** The execution settings of the runner's matching {@code hello} (protocol v5). */
+    ExecutionSettings settings() {
+      ExecutionSettings current = settings;
+      if (current == null) {
+        throw new IllegalStateException("the runner's hello has not matched");
+      }
+      return current;
     }
 
     /** Sends a {@code ping} and waits for a {@code ping} that arrives after it. */
@@ -843,7 +894,7 @@ public final class RemoteChecks implements CheckRunner, AutoCloseable {
           lastHeard = System.nanoTime();
           switch (RunnerMessages.type(message)) {
             case RunnerProtocol.HELLO -> {
-              if (!hello.complete(RunnerMessages.readHello(message))) {
+              if (!hello.complete(RunnerMessages.readRunnerHello(message))) {
                 throw new MessageChannel.ProtocolException("a second hello");
               }
             }

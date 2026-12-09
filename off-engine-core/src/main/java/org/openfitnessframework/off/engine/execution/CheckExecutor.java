@@ -311,6 +311,9 @@ public final class CheckExecutor {
       case LaunchOutcome.Failed failed ->
           failed(index, check, statement, definition.kind(), output, failed.cause());
       case LaunchOutcome.TimedOut timedOut -> {
+        // remote jobs time out under the runner's checkTimeout, not this process's (PROJ-27)
+        Duration remote = timedOut.timeout();
+        Duration applied = remote != null ? remote : timeout;
         OfeEvent.CHECK_TIMEOUT
             .line()
             .with("statement", index)
@@ -319,8 +322,8 @@ public final class CheckExecutor {
             .with(
                 "timeoutSeconds",
                 (check.check() instanceof ExternalCheck external
-                        ? external.effectiveTimeout(timeout)
-                        : timeout)
+                        ? external.effectiveTimeout(applied)
+                        : applied)
                     .toSeconds())
             .log();
         EvidenceFiles.cleanUp(output, Set.of());
