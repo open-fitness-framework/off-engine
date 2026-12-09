@@ -74,7 +74,7 @@ java -jar "ofe-$VERSION.jar" assess --issuer https://issuer.example.org/ofe --si
 
 ### The image: `ofe serve` with the runner
 
-The image runs `ofe serve` by default and `ofe runner` (the check runner) from the same image. When the OFE serves HTTP, check execution and all plug-in code run only in the runner: a second container without network, sharing the job volume (runner protocol v3; the `ofe` container registers plug-ins from their manifests and runs none of their code). `deploy/compose.test.yml` is a complete example with test values (a generated signing key, a test health token, a gateway that cannot be reached):
+The image runs `ofe serve` by default and `ofe runner` (the check runner) from the same image. When the OFE serves HTTP, check execution and all plug-in code run only in the runner: a second container without network, sharing the job volume (runner protocol v5, whose `hello` tells the OFE the runner's `checkParallelism` and `checkTimeout`, so the runner's values govern the job deadline; the `ofe` container registers plug-ins from their manifests and runs none of their code). `deploy/compose.test.yml` is a complete example with test values (a generated signing key, a test health token, a gateway that cannot be reached):
 
 ```
 IMAGE=ghcr.io/open-fitness-framework/off-engine:0.2.0 docker compose -f deploy/compose.test.yml up -d
