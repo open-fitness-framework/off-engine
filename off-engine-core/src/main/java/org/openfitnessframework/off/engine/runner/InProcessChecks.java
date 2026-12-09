@@ -10,6 +10,7 @@ import org.openfitnessframework.off.core.model.AssertionRecord;
 import org.openfitnessframework.off.engine.execution.CheckSnapshot;
 import org.openfitnessframework.off.engine.execution.CheckTask;
 import org.openfitnessframework.off.engine.execution.DefinitionPluginPass;
+import org.openfitnessframework.off.engine.execution.ExecutionSettings;
 import org.openfitnessframework.off.engine.execution.LocalChecks;
 import org.openfitnessframework.off.engine.registry.CheckRegistry;
 import org.openfitnessframework.off.engine.registry.RegisteredCheck;
@@ -67,6 +68,11 @@ public final class InProcessChecks implements JobChecks {
                   registry.definitionsWithPlugins(), record, context, checkId)));
     }
     return verdicts;
+  }
+
+  @Override
+  public ExecutionSettings settings() {
+    return checks.settings();
   }
 
   @Override

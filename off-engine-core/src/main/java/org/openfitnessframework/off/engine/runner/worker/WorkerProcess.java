@@ -116,7 +116,6 @@ final class WorkerProcess {
     command.add(settings.java().toString());
     command.add("-Xmx" + settings.maxHeapBytes());
     command.add("-XX:+UseSerialGC");
-    command.add("-XX:TieredStopAtLevel=1");
     command.add("-Xss1m");
     command.add("-XX:+DisableAttachMechanism");
     command.add("-XX:-UsePerfData");

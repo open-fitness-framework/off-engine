@@ -8,6 +8,7 @@ import org.openfitnessframework.off.core.definition.ReportContext;
 import org.openfitnessframework.off.core.model.AssertionRecord;
 import org.openfitnessframework.off.engine.execution.CheckSnapshot;
 import org.openfitnessframework.off.engine.execution.CheckTask;
+import org.openfitnessframework.off.engine.execution.ExecutionSettings;
 import org.openfitnessframework.off.engine.runner.internal.RunnerMessages;
 
 /**
@@ -37,6 +38,14 @@ public interface JobChecks extends AutoCloseable {
       Path privateDirectory,
       Instant deadline)
       throws IOException;
+
+  /**
+   * The execution settings this runner runs its jobs with: the {@code checkParallelism} and {@code
+   * checkTimeout} it announces in its {@code hello} (runner protocol v5, PROJ-27 AC-1).
+   *
+   * @return the settings
+   */
+  ExecutionSettings settings();
 
   /**
    * Judges the records of a {@code validate} of the last job with the plug-ins' {@code

@@ -77,8 +77,7 @@ final class RunnerFixture implements AutoCloseable {
   }
 
   RemoteChecks remote(RunnerHello ofeHello, Duration wait, Duration grace) {
-    RemoteChecks remote =
-        RemoteChecks.start(volume, ofeHello, settings, wait, Clock.systemUTC(), grace);
+    RemoteChecks remote = RemoteChecks.start(volume, ofeHello, wait, Clock.systemUTC(), grace);
     open.add(remote);
     return remote;
   }
@@ -117,6 +116,15 @@ final class RunnerFixture implements AutoCloseable {
     Validation<List<StatementResult>> result =
         new CheckExecutor(registry, settings, remote)
             .execute(snapshot(job), List.of(statements), job);
+    assertThat(result.isValid()).as("%s", result).isTrue();
+    return result.value();
+  }
+
+  /** As {@link #run(RemoteChecks, Path, CheckStatement...)}, with the OFE's own settings. */
+  List<StatementResult> run(
+      RemoteChecks remote, ExecutionSettings ofe, Path job, CheckStatement... statements) {
+    Validation<List<StatementResult>> result =
+        new CheckExecutor(registry, ofe, remote).execute(snapshot(job), List.of(statements), job);
     assertThat(result.isValid()).as("%s", result).isTrue();
     return result.value();
   }

@@ -64,6 +64,35 @@ class WorkerSettingsTest {
     assertThat(command.get(command.size() - 1)).isEqualTo("org.example.Main");
   }
 
+  /** PROJ-27 AC-12, AC-13: full tiered compilation with C2, every other option unchanged. */
+  @Test
+  void workersRunWithTheOptimizingCompilerAndTheSerialCollector() {
+    WorkerSettings settings = WorkerSettings.ofThisProcess(123456789);
+    assertThat(settings.jvmOptions()).isEmpty();
+    List<String> command = WorkerProcess.commandLine(settings, Path.of("/w/home"));
+    assertThat(command)
+        .noneMatch(o -> o.startsWith("-XX:TieredStopAtLevel"))
+        .noneMatch(o -> o.equals("-XX:-TieredCompilation"))
+        .noneMatch(o -> o.startsWith("-XX:CICompilerCount"))
+        .noneMatch(o -> o.equals("-Xint") || o.equals("-client") || o.equals("-Xcomp"))
+        .noneMatch(o -> o.contains("UseJVMCICompiler") || o.contains("EnableJVMCI"))
+        .noneMatch(o -> o.startsWith("-XX:") && o.contains("C2"));
+    List<String> jvm =
+        command.subList(command.indexOf(settings.java().toString()) + 1, command.indexOf("-cp"));
+    assertThat(jvm)
+        .containsExactly(
+            "-Xmx123456789",
+            "-XX:+UseSerialGC",
+            "-Xss1m",
+            "-XX:+DisableAttachMechanism",
+            "-XX:-UsePerfData",
+            "-XX:+ExitOnOutOfMemoryError",
+            "-Djava.io.tmpdir=/w/home",
+            "-Duser.home=/w/home",
+            "-Dslf4j.provider=org.slf4j.helpers.NOP_FallbackServiceProvider",
+            "-Dslf4j.internal.verbosity=WARN");
+  }
+
   @Test
   void invalidSettingsAreRejected() {
     WorkerSettings ok = WorkerSettings.ofThisProcess(1);

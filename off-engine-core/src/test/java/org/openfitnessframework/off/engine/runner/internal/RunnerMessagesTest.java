@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.openfitnessframework.off.core.json.JsonObject;
+import org.openfitnessframework.off.core.json.JsonString;
 import org.openfitnessframework.off.core.json.JsonValue;
 import org.openfitnessframework.off.core.json.OffJson;
 import org.openfitnessframework.off.core.model.EvidenceRole;
@@ -16,6 +17,7 @@ import org.openfitnessframework.off.core.model.Outcome;
 import org.openfitnessframework.off.core.model.ResultReason;
 import org.openfitnessframework.off.core.value.TypedValue;
 import org.openfitnessframework.off.core.value.ValueType;
+import org.openfitnessframework.off.engine.execution.ExecutionSettings;
 import org.openfitnessframework.off.engine.runner.LaunchOutcome;
 import org.openfitnessframework.off.engine.runner.RunnerHello;
 import org.openfitnessframework.off.engine.runner.RunnerProtocol;
@@ -279,8 +281,115 @@ class RunnerMessagesTest {
   }
 
   @Test
-  void theProtocolIsV4() {
-    assertThat(P).isEqualTo("https://open-fitness-framework.org/ofe/runner-protocol/v4");
+  void theProtocolIsV5() {
+    assertThat(P).isEqualTo("https://open-fitness-framework.org/ofe/runner-protocol/v5");
+  }
+
+  // ------------------------------------------------------------------- v5 runner hello (PROJ-27)
+
+  private static final ExecutionSettings RUNNER =
+      new ExecutionSettings(2, java.time.Duration.ofSeconds(90));
+
+  private static String runnerHello(String protocol, String extra) {
+    return "{\"protocol\":\""
+        + protocol
+        + "\",\"type\":\"hello\",\"registryDigest\":\"sha-256:ab\","
+        + "\"checkConfigurationDigest\":\"none\""
+        + extra
+        + "}";
+  }
+
+  @Test
+  void theRunnersHelloCarriesItsParallelismAndTimeout() throws Exception {
+    RunnerHello hello = new RunnerHello(P, "sha-256:ab", "none").withSettings(RUNNER);
+    JsonObject message = RunnerMessages.hello(hello);
+    assertThat(message.members().keySet())
+        .containsExactlyInAnyOrder(
+            "protocol",
+            "type",
+            "registryDigest",
+            "checkConfigurationDigest",
+            "checkParallelism",
+            "checkTimeout");
+    assertThat(message.members().get("checkTimeout")).isEqualTo(new JsonString("PT1M30S"));
+    RunnerHello read = RunnerMessages.readRunnerHello(message);
+    assertThat(read).isEqualTo(hello);
+    assertThat(read.settings()).isEqualTo(RUNNER);
+  }
+
+  @Test
+  void theOfesHelloKeepsTheMembersOfV4() throws Exception {
+    RunnerHello hello = new RunnerHello(P, "sha-256:ab", "none");
+    JsonObject message = RunnerMessages.hello(hello);
+    assertThat(message.members().keySet())
+        .containsExactlyInAnyOrder(
+            "protocol", "type", "registryDigest", "checkConfigurationDigest");
+    // the runner reads an OFE hello strictly: execution settings in it are unknown members
+    assertThatThrownBy(
+            () -> RunnerMessages.readHello(RunnerMessages.hello(hello.withSettings(RUNNER))))
+        .isInstanceOf(ProtocolException.class);
+  }
+
+  @Test
+  void aDifferenceInTheSettingsIsNeverAMismatch() {
+    RunnerHello ofe = new RunnerHello(P, "sha-256:ab", "none");
+    assertThat(ofe.withSettings(RUNNER).matches(ofe)).isTrue();
+    assertThat(
+            ofe.matches(ofe.withSettings(new ExecutionSettings(64, java.time.Duration.ofDays(1)))))
+        .isTrue();
+    assertThat(ofe.matches(new RunnerHello(P, "sha-256:cd", "none"))).isFalse();
+    assertThat(ofe.matches(new RunnerHello(P, "sha-256:ab", "sha-256:ef"))).isFalse();
+    assertThat(ofe.matches(new RunnerHello(P + "x", "sha-256:ab", "none"))).isFalse();
+  }
+
+  @Test
+  void aV4RunnerHelloWithoutTheSettingsIsReadAsAnotherVersion() throws Exception {
+    String v4 = "https://open-fitness-framework.org/ofe/runner-protocol/v4";
+    RunnerHello read = RunnerMessages.readRunnerHello(json(runnerHello(v4, "")));
+    assertThat(read.protocol()).isEqualTo(v4);
+    assertThat(read.settings()).isNull();
+    assertThat(read.matches(new RunnerHello(P, "sha-256:ab", "none"))).isFalse();
+  }
+
+  @Test
+  void aV5RunnerHelloWithAMissingOrBadValueNamesTheMember() {
+    String timeout = ",\"checkTimeout\":\"PT10M\"";
+    String parallelism = ",\"checkParallelism\":4";
+    java.util.Map<String, String> bad = new java.util.LinkedHashMap<>();
+    bad.put(timeout, "checkParallelism");
+    bad.put(parallelism, "checkTimeout");
+    bad.put(",\"checkParallelism\":0" + timeout, "checkParallelism");
+    bad.put(",\"checkParallelism\":-2" + timeout, "checkParallelism");
+    bad.put(",\"checkParallelism\":1.5" + timeout, "checkParallelism");
+    bad.put(",\"checkParallelism\":1025" + timeout, "checkParallelism");
+    bad.put(",\"checkParallelism\":\"4\"" + timeout, "checkParallelism");
+    bad.put(",\"checkParallelism\":99999999999999999999" + timeout, "checkParallelism");
+    bad.put(parallelism + ",\"checkTimeout\":\"PT0S\"", "checkTimeout");
+    bad.put(parallelism + ",\"checkTimeout\":\"-PT5S\"", "checkTimeout");
+    bad.put(parallelism + ",\"checkTimeout\":\"ten minutes\"", "checkTimeout");
+    bad.put(parallelism + ",\"checkTimeout\":600", "checkTimeout");
+    bad.forEach((members, name) ->
+        assertThatThrownBy(() -> RunnerMessages.readRunnerHello(json(runnerHello(P, members))))
+            .as(members)
+            .isInstanceOf(ProtocolException.class)
+            .hasMessageStartingWith(name));
+    assertThatThrownBy(() ->
+            RunnerMessages.readRunnerHello(
+                json(runnerHello(P, parallelism + timeout + ",\"extra\":1"))))
+        .isInstanceOf(ProtocolException.class)
+        .hasMessage("unknown member");
+    assertThatThrownBy(() ->
+            RunnerMessages.readRunnerHello(json("{\"protocol\":\"" + P + "\",\"type\":\"ping\"}")))
+        .isInstanceOf(ProtocolException.class);
+  }
+
+  @Test
+  void aV5RunnerHelloWithGoodValuesIsRead() throws Exception {
+    RunnerHello read =
+        RunnerMessages.readRunnerHello(
+            json(runnerHello(P, ",\"checkParallelism\":1024,\"checkTimeout\":\"PT0.5S\"")));
+    assertThat(read.settings())
+        .isEqualTo(new ExecutionSettings(1024, java.time.Duration.ofMillis(500)));
   }
 
   private static String validated(String records) {

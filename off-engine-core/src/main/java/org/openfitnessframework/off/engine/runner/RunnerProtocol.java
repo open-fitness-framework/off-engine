@@ -4,8 +4,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 
 /**
- * The runner protocol {@value #ID} (PROJ-14, v2 by PROJ-15, v3 by PROJ-19, v4 by PROJ-20) between
- * the OFE and its check runner ({@code ofe runner}).
+ * The runner protocol {@value #ID} (PROJ-14, v2 by PROJ-15, v3 by PROJ-19, v4 by PROJ-20, v5 by
+ * PROJ-27) between the OFE and its check runner ({@code ofe runner}).
  *
  * <p>One JSON object per line (UTF-8, at most {@value #MAX_MESSAGE_BYTES} bytes per line) over the
  * Unix socket {@code run/runner.sock} on the job volume. Every message has the members {@code
@@ -13,7 +13,11 @@ import java.time.Duration;
  *
  * <ul>
  *   <li>{@value #HELLO} (both ways, the OFE first): {@code registryDigest} and {@code
- *       checkConfigurationDigest}; the OFE sends no job unless all three values match its own;
+ *       checkConfigurationDigest}; the OFE sends no job unless all three values match its own.
+ *       Since v5 the runner's {@code hello} (never the OFE's) also carries {@code checkParallelism}
+ *       (a whole number from 1 to 1024) and {@code checkTimeout} (a positive ISO 8601 duration such
+ *       as {@code PT10M}): the runner's execution settings, never compared, from which the OFE
+ *       computes each job's {@code deadline} and its waits;
  *   <li>{@value #PING} (OFE to runner, every few seconds): the runner answers each ping with a
  *       ping;
  *   <li>{@value #RUN} (OFE to runner): one job, with {@code jobId}, {@code requestId} (v2, the
@@ -37,8 +41,8 @@ import java.time.Duration;
  *   <li>{@value #VALIDATED} (v3, runner to OFE): {@code jobId} and {@code records}, each {@code id}
  *       and {@code verdict} {@value #ACCEPTED}, or {@value #REJECTED} with a non-empty list of
  *       {@code violations} (off-core violation codes or {@code DEFINITION_PLUGIN_FAILED}). The OFE
- *       waits at most the check timeout plus {@link #RESULT_GRACE}; an answer that names a record
- *       it did not send, misses one or is malformed ends the connection.
+ *       waits at most the runner's check timeout plus {@link #RESULT_GRACE}; an answer that names a
+ *       record it did not send, misses one or is malformed ends the connection.
  * </ul>
  *
  * <p>The OFE tells the runner to drop a job by closing the connection.
@@ -46,7 +50,7 @@ import java.time.Duration;
 public final class RunnerProtocol {
 
   /** The protocol id and version. */
-  public static final String ID = "https://open-fitness-framework.org/ofe/runner-protocol/v4";
+  public static final String ID = "https://open-fitness-framework.org/ofe/runner-protocol/v5";
 
   /** Directory of the socket on the job volume. */
   public static final String SOCKET_DIRECTORY = "run";

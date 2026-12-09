@@ -21,6 +21,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -89,7 +90,9 @@ class ForgedRunnerTest {
 
   /** A runner that says the right hello and answers each run with {@code answer}. */
   private RemoteChecks forged(Function<RunnerMessages.Run, String> answer) throws Exception {
-    fake = new FakeRunner(RunnerProtocol.socket(volume), fixture.hello, answer);
+    fake =
+        new FakeRunner(
+            RunnerProtocol.socket(volume), fixture.hello.withSettings(fixture.settings), answer);
     RemoteChecks remote =
         fixture.remote(fixture.hello, Duration.ofSeconds(5), Duration.ofMillis(500));
     RunnerFixture.await(remote::isReady, Duration.ofSeconds(10));
@@ -261,6 +264,7 @@ class ForgedRunnerTest {
     private final ServerSocketChannel server;
     private final Thread thread;
     private final Function<RunnerMessages.Validate, String> validateAnswer;
+    private volatile @Nullable MessageChannel active;
 
     FakeRunner(Path socket, RunnerHello hello, Function<RunnerMessages.Run, String> answer)
         throws IOException {
@@ -298,6 +302,7 @@ class ForgedRunnerTest {
 
     private void serve(
         MessageChannel channel, RunnerHello hello, Function<RunnerMessages.Run, String> answer) {
+      active = channel;
       try (channel) {
         OutputStream out = Channels.newOutputStream(channel.channel());
         while (true) {
@@ -334,6 +339,10 @@ class ForgedRunnerTest {
     @Override
     public void close() throws IOException {
       server.close();
+      MessageChannel current = active;
+      if (current != null) {
+        current.close(); // a stopped runner drops its connection
+      }
       try {
         thread.join(5000);
       } catch (InterruptedException e) {

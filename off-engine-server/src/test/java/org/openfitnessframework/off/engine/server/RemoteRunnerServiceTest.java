@@ -69,8 +69,7 @@ class RemoteRunnerServiceTest {
   private AssessmentSetup start(Duration wait) {
     AssessmentSetup setup = fixture.assessmentSetup();
     RunnerHello hello = RunnerHello.of(setup.registry(), setup.checkConfiguration());
-    remote =
-        RemoteChecks.start(root.resolve("jobs"), hello, setup.execution(), wait, Clock.systemUTC());
+    remote = RemoteChecks.start(root.resolve("jobs"), hello, wait, Clock.systemUTC());
     fixture.startRemote(settings(wait), setup, remote);
     return setup;
   }

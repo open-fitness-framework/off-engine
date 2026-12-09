@@ -272,8 +272,7 @@ class PluginValidationTest {
   private OffEngine remoteEngineWith(AssessmentSetup setup, RunnerHello hello, Duration grace)
       throws InterruptedException {
     RemoteChecks remote =
-        RemoteChecks.start(
-            volume, hello, setup.execution(), Duration.ofSeconds(10), Clock.systemUTC(), grace);
+        RemoteChecks.start(volume, hello, Duration.ofSeconds(10), Clock.systemUTC(), grace);
     open.add(remote);
     RunnerFixture.await(remote::isReady, Duration.ofSeconds(10));
     return OffEngine.create(setup, remote);
@@ -358,10 +357,11 @@ class PluginValidationTest {
       throws Exception {
     CheckRegistry ofeRegistry = registry(PluginLoading.MANIFEST_ONLY);
     RunnerHello hello = RunnerHello.of(ofeRegistry, null);
+    AssessmentSetup setup = setup(ofeRegistry, extra);
     FakeRunner fake =
         new FakeRunner(
             RunnerProtocol.socket(volume),
-            hello,
+            hello.withSettings(setup.execution()),
             run -> {
               List<RunnerMessages.ResultEntry> entries = new ArrayList<>();
               for (RunnerMessages.RunStatement s : run.statements()) {
@@ -378,7 +378,7 @@ class PluginValidationTest {
             },
             answer);
     open.add(fake);
-    return remoteEngineWith(setup(ofeRegistry, extra), hello, grace);
+    return remoteEngineWith(setup, hello, grace);
   }
 
   private static String json(JsonObject message) {

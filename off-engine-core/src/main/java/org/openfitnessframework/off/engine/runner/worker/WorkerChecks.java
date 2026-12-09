@@ -149,6 +149,11 @@ public final class WorkerChecks implements JobChecks {
   }
 
   @Override
+  public ExecutionSettings settings() {
+    return execution;
+  }
+
+  @Override
   public synchronized boolean keepsJob() {
     WorkerJob job = current;
     return job != null && job.hasDefinitionPlugins();
