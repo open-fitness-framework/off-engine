@@ -347,13 +347,19 @@ public final class Publications implements AutoCloseable {
       }
     }
 
+    /**
+     * Ends the publication. The record and the counters change before the outcome becomes visible
+     * in the job resource: whoever sees the job's publication as published or failed also finds no
+     * record, the publication no longer pending and a failure counted ({@code ofc} health entry,
+     * metrics). {@code failed} grows before {@code pending} shrinks, so their sum never drops.
+     */
     private void finish(Publication.Outcome outcome) {
-      state.end(outcome);
       deleteRecord(state.reportDigest);
-      pending.decrementAndGet();
       if (outcome.status() != Publication.Status.PUBLISHED) {
         failed.incrementAndGet();
       }
+      pending.decrementAndGet();
+      state.end(outcome);
     }
   }
 }
