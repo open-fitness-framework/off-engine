@@ -357,8 +357,9 @@ Release secrets (PROJ-16, PROJ-26) as **GitHub environment secrets** of the envi
 - [x] For PROJ-16: GitHub environment `release` (required reviewer: you, tags `v*` only) with the release secrets of section 6
 - [x] For PROJ-16: Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests" (the snapshot PR after a release)
 - [x] For PROJ-16, after the first release: the GHCR package `off-engine` is public and linked to the repository
-- [ ] For PROJ-26: tag ruleset for `refs/tags/v*` with "Restrict updates" and "Restrict deletions", **no bypass** (Settings → Rules → Rulesets); without it the release's first job warns
-- [ ] For PROJ-26, optional: the organisation's GitHub App (`contents: write`, `pull-requests: write`) installed for this repository, with `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY` as organisation or repository secrets (not in `release`); then the next-snapshot pull request runs its checks on its own
+- [x] For PROJ-26: tag ruleset for `refs/tags/v*` with "Restrict updates" and "Restrict deletions", **no bypass** (Settings → Rules → Rulesets); without it the release's first job warns (ruleset `Release tags`)
+- [x] For PROJ-26, optional: the organisation's GitHub App (`contents: write`, `pull-requests: write`) installed for this repository, with `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY` as organisation or repository secrets (not in `release`); then the next-snapshot pull request runs its checks on its own (`off-release-bot`, organisation secrets)
+- [x] For PROJ-26: the environment `release` lets no administrator bypass its protection rules; rehearsal `v0.2.1-rc.1` (2026-12-09) passed with this setup
 
 ## 12. Check by the factory
 
