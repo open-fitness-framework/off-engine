@@ -19,6 +19,11 @@ While the OFF specification is a draft, versions stay at `0.x`.
 - To prepare a release, `scripts/release/prepare X.Y.Z` now turns the entries under "Unreleased" into
   the version's section itself.
 
+### Fixed
+- A job's publication to the OFC could show `published` (or `failed`) while the `ofc` entry of
+  `/health` and the metric `ofe_publications_pending` still counted it as pending. The counters and
+  the publication record now change before the job shows the outcome (PROJ-17).
+
 ## [0.2.0] - 2026-12-08
 
 ### Changed
