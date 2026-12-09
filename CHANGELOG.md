@@ -8,6 +8,26 @@ While the OFF specification is a draft, versions stay at `0.x`.
 
 ## [Unreleased]
 
+### Changed
+- **Breaking: runner protocol v5** (`…/ofe/runner-protocol/v5`): the runner's `hello` also carries
+  its `checkParallelism` and `checkTimeout`; the OFE's `hello` is unchanged apart from the protocol
+  id. Only the protocol version and the two digests are compared, so different execution settings
+  are never a mismatch. An OFE and a runner of different protocol versions do not match
+  (`RUNNER_MISMATCH`, `/readyz` 503): **update the OFE and the runner together** (same image).
+  `runner.connected` now logs the runner's `parallelism` and `timeoutSeconds` (PROJ-27).
+
+### Fixed
+- With the check runner, statements could end as `CHECK_TIMEOUT` in a signed report only because
+  of how the `ofe` and runner containers were sized: the OFE computed a job's deadline from its own
+  `checkParallelism` and `checkTimeout`, so later rounds in a runner with fewer parallel statements
+  (or a longer timeout) got less than their `checkTimeout`. The job deadline and the OFE's waits now
+  come from the runner's values; the `ofe` process's own values have no effect on remote jobs, and
+  the two services need not have equal values (#97, PROJ-27).
+- Check workers ran with the C1 compiler only (`-XX:TieredStopAtLevel=1`), so long CPU-bound
+  plug-in checks took 2.7 to 3 times as long in the runner layout as in-process. Workers now run
+  with full tiered compilation including C2; all other worker JVM options are unchanged (#98,
+  PROJ-27).
+
 ## [0.2.1] - 2026-12-09
 
 ### Changed
