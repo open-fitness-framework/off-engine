@@ -6,8 +6,8 @@
   "checks": {
     "format": "./mvnw -B -q spotless:check",
     "build": "./mvnw -B verify",
-    "delivery-config": "check-jsonschema --schemafile https://raw.githubusercontent.com/thorsten-reitz/factory-pipelines/v0.4.0/schema/delivery.schema.json .factory/delivery.json",
-    "release-config": "check-jsonschema --schemafile https://raw.githubusercontent.com/thorsten-reitz/factory-pipelines/v0.4.0/schema/release.schema.json .factory/release.json",
+    "delivery-config": "check-jsonschema --schemafile https://raw.githubusercontent.com/thorsten-reitz/factory-pipelines/v0.4.2/schema/delivery.schema.json .factory/delivery.json",
+    "release-config": "check-jsonschema --schemafile https://raw.githubusercontent.com/thorsten-reitz/factory-pipelines/v0.4.2/schema/release.schema.json .factory/release.json",
     "release-scripts": "python3 -B -m unittest discover -s scripts/release/tests -t scripts/release/tests",
     "workflows": "actionlint",
     "dockerfile": "hadolint --failure-threshold error Dockerfile",
