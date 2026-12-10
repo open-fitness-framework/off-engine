@@ -32,7 +32,7 @@ Next free ID: PROJ-28
 | PROJ-24 | External check protocol v2 with artifact access: declared artifact pointers (`artifactParameters`), verified read-only copies in the process's private directory, v1 unchanged, `ofe check-protocol --version 2` | Product | Done | [PROJ-24-external-check-protocol-v2](PROJ-24-external-check-protocol-v2/) |
 | PROJ-25 | Pinning external check directories: a digest of each external check directory in the registry digest and allowlist entries for it (how links and files outside the directory count is decided in the spec) | Product | Roadmap | – |
 | PROJ-26 | Release on the shared release component of factory-pipelines v0.4.0 (`java-release.yml`): Central from the build stage, signed after approval, rehearsal tags `vX.Y.Z-rc.N`, image SBOM per platform; only the project's own release scripts stay | Platform | Done | [PROJ-26-shared-release-component](PROJ-26-shared-release-component/) |
-| PROJ-27 | Runner layout fixes (#97, #98): job deadline from the runner's `checkParallelism` and `checkTimeout` (runner protocol v5), optimizing JIT compiler (C2) in check workers | Product | Planned | [PROJ-27-runner-deadline-worker-jit](PROJ-27-runner-deadline-worker-jit/) |
+| PROJ-27 | Runner layout fixes (#97, #98): job deadline from the runner's `checkParallelism` and `checkTimeout` (runner protocol v5), optimizing JIT compiler (C2) in check workers | Product | Done | [PROJ-27-runner-deadline-worker-jit](PROJ-27-runner-deadline-worker-jit/) |
 
 **Build order:**
 ```
