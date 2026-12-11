@@ -1,5 +1,5 @@
 {
-  "$schema": "https://raw.githubusercontent.com/thorsten-reitz/factory-pipelines/v0.4.2/schema/release.schema.json",
+  "$schema": "https://raw.githubusercontent.com/thorsten-reitz/factory-pipelines/v0.5.0/schema/release.schema.json",
   "name": "off-engine",
   "java": ["21", "25"],
   "checks": ["scripts/release/check-report-version \"$VERSION\""],
