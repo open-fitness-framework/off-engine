@@ -6,7 +6,7 @@
 # Runs on the build machine's platform (BUILDPLATFORM): the JAR does not depend on the CPU, so a
 # multi-platform build (release, PROJ-16: amd64 + arm64) puts the same JAR into every image and
 # does not run Maven under emulation.
-FROM --platform=$BUILDPLATFORM eclipse-temurin:21-jdk-noble@sha256:43151467884a80872f6b3683c08969a8d07188ce3d0c357da52bb7e931c350c1 AS build
+FROM --platform=$BUILDPLATFORM eclipse-temurin:21-jdk-noble@sha256:94b1944cddd1829ecf6adec6f7b0dd9eb8727320d91309cf053ee9429baf5630 AS build
 WORKDIR /src
 COPY .mvn/ .mvn/
 COPY mvnw pom.xml LICENSE .java-version ./
@@ -23,7 +23,7 @@ RUN --mount=type=cache,target=/root/.m2 \
     WGETRC=/src/.mvn/wgetrc ./mvnw -B -q -pl off-engine-cli -am -DskipTests package
 
 # --- Stage 2: runtime: Temurin 21 JRE + Python 3 (external checks), non-root ---
-FROM eclipse-temurin:21-jre-noble@sha256:d8c4be3c3bfbb003cf84ce7ad32dd73533cee8f21bd8a0a1f9a38eaddcdfd443
+FROM eclipse-temurin:21-jre-noble@sha256:24993b031606539deb2743c4623a63285995177fcabbf8f99378a241dddab5f7
 
 ARG GIT_COMMIT=unknown
 ARG APP_VERSION=0.0.0
