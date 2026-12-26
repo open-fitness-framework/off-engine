@@ -106,7 +106,7 @@
     <jacoco-maven-plugin.version>0.8.16</jacoco-maven-plugin.version>
 
     <!-- Release (PROJ-16, PROJ-26): profile "release" only; same versions as off-core's release -->
-    <maven-source-plugin.version>3.4.0</maven-source-plugin.version>
+    <maven-source-plugin.version>3.5.0</maven-source-plugin.version>
     <cyclonedx-maven-plugin.version>2.9.3</cyclonedx-maven-plugin.version>
     <build-helper-maven-plugin.version>3.9.0</build-helper-maven-plugin.version>
   </properties>
