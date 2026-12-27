@@ -66,7 +66,8 @@ At the load from the spec (one read at startup, unchanged number of fetches):
 - **Decision:** refuse DER | **Simpler alternative:** accept whatever the JDK reads, as `ofc.caFile` does | **Why not enough:** AC-9 refuses a file that is not PEM (2026-12-27)
 
 ## Implementation
-- Built as planned; no deviation. `ServiceSettings.Gateway` got the certificates as a new component and keeps its previous constructor for embedding code.
+- Built as planned, with one addition: `ofe serve` did not know `--help` (unknown option, exit 2). It now has the standard help options of the other commands, because AC-1 needs `ofe serve --help`.
+- `ServiceSettings.Gateway` got the certificates as a new component and keeps its previous constructor for embedding code.
 - A path that is not a valid path on the platform is reported as "cannot be read" instead of ending with a stack trace.
 - `JobApiIT` (runnable JAR as a process) now serves the gateway's JWKS over HTTPS with a CA of its own, so the job API is tested end to end with `OFE_GATEWAY_CA_FILE`. The unit tests cover the plain HTTP case.
 - All test CAs, certificates and keys are generated when the tests run.

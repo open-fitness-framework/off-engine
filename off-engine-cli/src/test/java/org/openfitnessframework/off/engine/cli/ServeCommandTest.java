@@ -438,6 +438,7 @@ class ServeCommandTest {
   void theGatewayCaFileIsAnOptionAndAnInvalidOneStopsTheStart() throws Exception {
     // PROJ-28 AC-1, AC-9
     key();
+    assertThat(run("serve", "--help")).isZero();
     assertThat(serve("serve").spec.commandLine().getUsageMessage())
         .contains("--gateway-ca-file=<file>");
     env.put("OFE_GATEWAY_ISSUER", "https://gateway.example.org");
