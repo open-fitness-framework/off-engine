@@ -62,6 +62,7 @@ import picocli.CommandLine.Spec;
  */
 @Command(
     name = "serve",
+    mixinStandardHelpOptions = true,
     description = {
       "Run the HTTP service (job API, JWKS, evidence) on $PORT (default 8080).",
       "Needs the issuer configuration with a signing key. Checks run in the check runner"

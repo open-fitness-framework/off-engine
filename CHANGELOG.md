@@ -15,6 +15,8 @@ While the OFF specification is a draft, versions stay at `0.x`.
   comes from an internal CA. Whoever controls such a CA can stand in for the gateway and have the
   OFE accept forged tokens. The file is read once at startup; an invalid one stops `ofe serve` with
   `INVALID_CONFIG` (#114, PROJ-28).
+- `ofe serve --help` prints the command's options; until now it was refused as an unknown option
+  (PROJ-28).
 
 ## [0.3.0] - 2026-12-10
 
