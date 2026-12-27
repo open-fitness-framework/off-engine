@@ -255,7 +255,7 @@ public final class WorkerMain {
               WorkerMessages.stringArray(startup, WorkerMessages.BUILT_IN_CLASSES), problems);
     }
     if (!problems.isEmpty() || checks == null) {
-      return problems;
+      return List.copyOf(problems);
     }
     Checked<CheckRegistry> loaded = CheckRegistry.load(checks, null);
     if (!loaded.isOk()) {

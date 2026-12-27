@@ -268,7 +268,7 @@ public final class PluginManifests {
         }
       }
     }
-    return entries;
+    return List.copyOf(entries);
   }
 
   private static @Nullable Entry check(JsonValue value, String pointer, List<String> problems) {

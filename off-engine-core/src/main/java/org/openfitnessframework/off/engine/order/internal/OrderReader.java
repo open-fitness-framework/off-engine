@@ -446,7 +446,7 @@ public final class OrderReader {
             new OrderStatement(id, statement.value().definition(), statement.value().parameters()));
       }
     }
-    return out;
+    return List.copyOf(out);
   }
 
   // ------------------------------------------------------------------------------ helpers

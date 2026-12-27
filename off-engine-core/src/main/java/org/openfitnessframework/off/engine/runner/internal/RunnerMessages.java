@@ -653,7 +653,7 @@ public final class RunnerMessages {
         }
       }
     }
-    return starts;
+    return List.copyOf(starts);
   }
 
   /**

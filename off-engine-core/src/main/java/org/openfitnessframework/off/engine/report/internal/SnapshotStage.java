@@ -261,7 +261,7 @@ final class SnapshotStage {
     differences
         .removed()
         .forEach(p -> out.add(difference(p, "the file of the bound manifest is missing")));
-    return out;
+    return List.copyOf(out);
   }
 
   private static EngineViolation difference(String path, String message) {
