@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While the OFF specification is a draft, versions stay at `0.x`.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-27
 
 ### Added
 - **CA file for the gateway's JWKS**: `gatewayCaFile` (`OFE_GATEWAY_CA_FILE`, `--gateway-ca-file` on
