@@ -13,6 +13,7 @@ import org.openfitnessframework.off.engine.Checked;
 import org.openfitnessframework.off.engine.Problem;
 import org.openfitnessframework.off.engine.config.ConfigKey;
 import org.openfitnessframework.off.engine.config.ConfigLoader;
+import org.openfitnessframework.off.engine.download.TestTls;
 
 @SuppressWarnings("NullAway") // the gateway is asserted to be present
 class ServiceSettingsTest {
@@ -138,6 +139,45 @@ class ServiceSettingsTest {
       options.put(ConfigKey.GATEWAY_JWKS_URL, url);
       assertThat(codes(settings(options))).as(url).containsExactly("INVALID_CONFIG");
     }
+  }
+
+  @Test
+  void theGatewayCaFileIsReadOnlyWithAGateway() {
+    // PROJ-28 AC-2, EC-1, EC-2
+    String missing = "/nonexistent/ca.pem";
+    Map<ConfigKey, String> without = local();
+    without.put(ConfigKey.GATEWAY_CA_FILE, missing);
+    assertThat(settings(without).value()).isEqualTo(ServiceSettings.localDefaults());
+
+    assertThat(settings(gateway()).value().gateway().caCertificates()).isEmpty();
+    Map<ConfigKey, String> blank = gateway();
+    blank.put(ConfigKey.GATEWAY_CA_FILE, "  ");
+    assertThat(settings(blank).value().gateway().caCertificates()).isEmpty();
+
+    Map<ConfigKey, String> valid = gateway();
+    valid.put(ConfigKey.GATEWAY_CA_FILE, TestTls.get().caPem().toString());
+    assertThat(settings(valid).value().gateway().caCertificates())
+        .containsExactly(TestTls.get().ca());
+
+    Map<ConfigKey, String> plainHttp = gateway();
+    plainHttp.put(ConfigKey.GATEWAY_JWKS_URL, "http://127.0.0.1:9000/jwks");
+    plainHttp.put(ConfigKey.GATEWAY_CA_FILE, missing);
+    assertThat(codes(settings(plainHttp))).containsExactly("INVALID_CONFIG");
+  }
+
+  @Test
+  void gatewayCaFileProblemsAreReportedWithTheOthers() {
+    // PROJ-28 AC-9
+    Map<ConfigKey, String> options = gateway();
+    options.put(ConfigKey.GATEWAY_CA_FILE, "/nonexistent/ca.pem");
+    options.remove(ConfigKey.GATEWAY_AUDIENCE);
+    options.put(ConfigKey.JOB_WORKERS, "0");
+    Checked<ServiceSettings> checked = settings(options);
+    assertThat(checked.problems())
+        .extracting(Problem::message)
+        .anyMatch(m -> m.contains("gateway CA file"))
+        .anyMatch(m -> m.contains("needed together"))
+        .anyMatch(m -> m.contains("jobWorkers"));
   }
 
   @Test

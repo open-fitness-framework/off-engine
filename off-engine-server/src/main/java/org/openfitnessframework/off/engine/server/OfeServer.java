@@ -104,7 +104,9 @@ public final class OfeServer implements AutoCloseable {
         setup,
         new EngineJobRunner(setup.engine()),
         UUID::randomUUID,
-        gateway == null ? null : GatewayJwks.http(gateway.jwksUrl(), setup.clock()));
+        gateway == null
+            ? null
+            : GatewayJwks.http(gateway.jwksUrl(), gateway.caCertificates(), setup.clock()));
   }
 
   /**

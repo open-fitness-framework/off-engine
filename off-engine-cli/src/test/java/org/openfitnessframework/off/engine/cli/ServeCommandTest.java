@@ -434,6 +434,38 @@ class ServeCommandTest {
     assertThat(logged("evidence.external")).isTrue();
   }
 
+  @Test
+  void theGatewayCaFileIsAnOptionAndAnInvalidOneStopsTheStart() throws Exception {
+    // PROJ-28 AC-1, AC-9
+    key();
+    assertThat(serve("serve").spec.commandLine().getUsageMessage())
+        .contains("--gateway-ca-file=<file>");
+    env.put("OFE_GATEWAY_ISSUER", "https://gateway.example.org");
+    env.put("OFE_GATEWAY_AUDIENCE", "https://ofe.example.org");
+    env.put("OFE_GATEWAY_JWKS_URL", "https://gateway.example.org/jwks");
+    env.put("OFE_GATEWAY_CA_FILE", dir.resolve("missing.pem").toString());
+    String ca = org.openfitnessframework.off.engine.download.TestTls.get().caPem().toString();
+    ServeCommand.Prepared prepared =
+        serve(
+                "serve",
+                "--checks-runner",
+                "local",
+                "--public-base-url",
+                "https://ofe.example.org/",
+                "--gateway-ca-file",
+                ca)
+            .prepare();
+    assertThat(prepared.setup().settings().gateway().caCertificates()).hasSize(1);
+
+    // reported together with the missing publicBaseUrl
+    assertThat(run("serve", "--checks-runner", "local")).isEqualTo(2);
+    assertThat(err)
+        .contains("INVALID_CONFIG")
+        .contains("OFE_GATEWAY_CA_FILE")
+        .contains("does not exist")
+        .contains("publicBaseUrl");
+  }
+
   private String pluginEntry() throws java.io.IOException {
     try {
       return "sha-256:"

@@ -2,6 +2,7 @@ package org.openfitnessframework.off.engine.server;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -16,6 +17,7 @@ import org.openfitnessframework.off.engine.Problem;
 import org.openfitnessframework.off.engine.config.ConfigKey;
 import org.openfitnessframework.off.engine.config.EffectiveConfig;
 import org.openfitnessframework.off.engine.config.Setting;
+import org.openfitnessframework.off.engine.server.internal.GatewayCaFile;
 
 /**
  * The settings of the HTTP service (PROJ-13): bind address, gateway, public base URL, where checks
@@ -101,17 +103,39 @@ public record ServiceSettings(
    * @param jwksUrl the URL of its JWKS
    * @param roleClaim the claim that must contain {@code roleValue} for submitting jobs
    * @param roleValue the role value that allows submitting jobs
+   * @param caCertificates extra CA certificates trusted for the JWKS fetch besides the JDK's
+   *     (PROJ-28)
    */
   public record Gateway(
-      String issuer, String audience, URI jwksUrl, String roleClaim, String roleValue) {
+      String issuer,
+      String audience,
+      URI jwksUrl,
+      String roleClaim,
+      String roleValue,
+      List<X509Certificate> caCertificates) {
 
-    /** Checks that no component is {@code null}. */
+    /** Checks that no component is {@code null} and copies the certificates. */
     public Gateway {
       Objects.requireNonNull(issuer, "issuer");
       Objects.requireNonNull(audience, "audience");
       Objects.requireNonNull(jwksUrl, "jwksUrl");
       Objects.requireNonNull(roleClaim, "roleClaim");
       Objects.requireNonNull(roleValue, "roleValue");
+      caCertificates = List.copyOf(caCertificates);
+    }
+
+    /**
+     * A gateway whose JWKS is fetched with the JDK's CAs only.
+     *
+     * @param issuer the {@code iss} its tokens carry
+     * @param audience the {@code aud} its tokens must name
+     * @param jwksUrl the URL of its JWKS
+     * @param roleClaim the claim that must contain {@code roleValue} for submitting jobs
+     * @param roleValue the role value that allows submitting jobs
+     */
+    public Gateway(
+        String issuer, String audience, URI jwksUrl, String roleClaim, String roleValue) {
+      this(issuer, audience, jwksUrl, roleClaim, roleValue, List.of());
     }
   }
 
@@ -161,9 +185,9 @@ public record ServiceSettings(
    * Reads and checks the settings.
    *
    * <p>Problems: {@link OfeCode#INVALID_CONFIG} (an incomplete gateway, a JWKS URL that is not
-   * HTTPS outside loopback, a missing or invalid {@code publicBaseUrl}, a number or duration out of
-   * range, an unknown {@code checks.runner}), {@link OfeCode#BIND_NOT_ALLOWED} (a non-loopback
-   * {@code bind} without a gateway).
+   * HTTPS outside loopback, an unusable {@code gatewayCaFile}, a missing or invalid {@code
+   * publicBaseUrl}, a number or duration out of range, an unknown {@code checks.runner}), {@link
+   * OfeCode#BIND_NOT_ALLOWED} (a non-loopback {@code bind} without a gateway).
    *
    * @param config the merged configuration
    * @return the settings, or every problem
@@ -257,6 +281,16 @@ public record ServiceSettings(
     if (issuer == null && audience == null && jwks == null) {
       return null;
     }
+    List<X509Certificate> caCertificates = List.of();
+    Setting caFile = config.get(ConfigKey.GATEWAY_CA_FILE);
+    if (caFile != null && !caFile.value().isBlank()) {
+      Checked<List<X509Certificate>> read = GatewayCaFile.read(caFile);
+      if (read.isOk()) {
+        caCertificates = read.value();
+      } else {
+        problems.addAll(read.problems());
+      }
+    }
     if (issuer == null || audience == null || jwks == null) {
       problems.add(
           new Problem(
@@ -277,7 +311,8 @@ public record ServiceSettings(
         audience,
         jwksUrl,
         claim == null ? DEFAULT_ROLE_CLAIM : claim,
-        value == null ? DEFAULT_ROLE_VALUE : value);
+        value == null ? DEFAULT_ROLE_VALUE : value,
+        caCertificates);
   }
 
   private static @Nullable URI jwksUrl(
