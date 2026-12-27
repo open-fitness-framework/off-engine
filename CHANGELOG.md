@@ -8,6 +8,14 @@ While the OFF specification is a draft, versions stay at `0.x`.
 
 ## [Unreleased]
 
+### Added
+- **CA file for the gateway's JWKS**: `gatewayCaFile` (`OFE_GATEWAY_CA_FILE`, `--gateway-ca-file` on
+  `ofe serve`) names a PEM file with extra CA certificates that are trusted, in addition to the
+  JDK's, for the gateway JWKS fetch only, so the job API works behind a gateway whose certificate
+  comes from an internal CA. Whoever controls such a CA can stand in for the gateway and have the
+  OFE accept forged tokens. The file is read once at startup; an invalid one stops `ofe serve` with
+  `INVALID_CONFIG` (#114, PROJ-28).
+
 ## [0.3.0] - 2026-12-10
 
 ### Changed
