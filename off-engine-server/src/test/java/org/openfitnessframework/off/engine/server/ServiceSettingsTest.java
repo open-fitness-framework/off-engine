@@ -181,6 +181,37 @@ class ServiceSettingsTest {
   }
 
   @Test
+  void anInvalidJwksUrlOrAnIncompleteGatewayStillCountsAsAGateway() {
+    // PROJ-28 AC-9
+    Map<ConfigKey, String> options = gateway();
+    options.put(ConfigKey.GATEWAY_CA_FILE, "/nonexistent/ca.pem");
+    options.put(ConfigKey.GATEWAY_JWKS_URL, "http://gateway.example/jwks");
+    options.put(ConfigKey.JOB_WORKERS, "0");
+    options.put(ConfigKey.BIND, "0.0.0.0");
+    options.remove(ConfigKey.PUBLIC_BASE_URL);
+    assertThat(settings(options).problems())
+        .extracting(Problem::message)
+        .satisfiesExactly(
+            m -> assertThat(m).contains("gateway CA file"),
+            m -> assertThat(m).contains("gatewayJwksUrl must be an https URL"),
+            m -> assertThat(m).contains("publicBaseUrl (OFE_PUBLIC_BASE_URL) is required"),
+            m -> assertThat(m).contains("jobWorkers"));
+
+    for (ConfigKey only :
+        List.of(ConfigKey.GATEWAY_ISSUER, ConfigKey.GATEWAY_AUDIENCE, ConfigKey.GATEWAY_JWKS_URL)) {
+      Map<ConfigKey, String> incomplete = local();
+      incomplete.put(only, "https://gw.example");
+      incomplete.put(ConfigKey.BIND, "0.0.0.0");
+      assertThat(settings(incomplete).problems())
+          .as(only.name())
+          .extracting(Problem::message)
+          .satisfiesExactly(
+              m -> assertThat(m).contains("needed together"),
+              m -> assertThat(m).contains("publicBaseUrl (OFE_PUBLIC_BASE_URL) is required"));
+    }
+  }
+
+  @Test
   void limitsAndDurationsAreChecked() {
     Map<ConfigKey, String> options = local();
     options.put(ConfigKey.JOB_QUEUE_SIZE, "5");
