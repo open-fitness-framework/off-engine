@@ -126,7 +126,7 @@ public final class LocalChecks implements CheckRunner {
       for (Future<TimedOutcome> future : futures) {
         outcomes.add(await(future));
       }
-      return outcomes;
+      return List.copyOf(outcomes);
     } finally {
       supervisors.shutdownNow();
     }

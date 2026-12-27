@@ -529,7 +529,7 @@ public final class Assessor {
       stored.add(result.evidence());
     }
     OfeEvent.EVIDENCE_STORED.line().with("files", stored.size()).with("reused", reused).log();
-    return stored;
+    return List.copyOf(stored);
   }
 
   // ------------------------------------------------------------------------------------ corrects

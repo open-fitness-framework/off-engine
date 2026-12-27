@@ -321,7 +321,7 @@ public final class Responses {
           files.add(new EvidenceFile(path, mediaType, role, description));
         }
       }
-      return files;
+      return List.copyOf(files);
     }
 
     private List<String> limitations(@Nullable JsonValue json) {
@@ -341,7 +341,7 @@ public final class Responses {
           shapes.add(ViolationCode.WRONG_JSON_TYPE, "/limitations/" + i, "must be a string");
         }
       }
-      return lines;
+      return List.copyOf(lines);
     }
   }
 }

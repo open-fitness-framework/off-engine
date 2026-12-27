@@ -303,7 +303,7 @@ public record PublishSettings(
       problems.add(
           new Problem(OfeCode.INVALID_CONFIG, source, "the OFC CA file contains no certificate"));
     }
-    return out;
+    return List.copyOf(out);
   }
 
   private static Duration retryFor(

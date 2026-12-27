@@ -267,7 +267,7 @@ public final class AssessFixture {
                   "/value",
                   "the value does not equal presentRecords / eligibleRecords"));
         }
-        return problems;
+        return List.copyOf(problems);
       }
     };
   }

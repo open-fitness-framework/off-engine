@@ -232,7 +232,7 @@ public record DownloadSettings(
                 source,
                 "the download CA file contains no X.509 certificate"));
       }
-      return out;
+      return List.copyOf(out);
     } catch (IOException e) {
       problems.add(
           new Problem(
