@@ -17,10 +17,17 @@ COPY off-engine-server/ off-engine-server/
 COPY off-engine-cli/ off-engine-cli/
 COPY off-engine-e2e/pom.xml off-engine-e2e/pom.xml
 # Tests and quality gates run in CI (ci.yml, the delivery checks); here only the JAR is built.
-# WGETRC: the wrapper downloads Maven with a single wget call; .mvn/wgetrc makes wget retry when
-# Maven Central rate-limits the build machine (HTTP 429).
+# The loop only installs Maven: Maven Central rate-limits busy shared CI addresses (HTTP 429), and the
+# wrapper gives up after 3 tries in about 3 seconds. 8 rounds with growing pauses last about 3 minutes.
 RUN --mount=type=cache,target=/root/.m2 \
-    WGETRC=/src/.mvn/wgetrc ./mvnw -B -q -pl off-engine-cli -am -DskipTests package
+    n=1; \
+    until ./mvnw --version; do \
+      [ "$n" -lt 8 ] || exit 1; \
+      echo "Maven could not be installed (round $n of 8), next try in $((n * 6)) s" >&2; \
+      sleep "$((n * 6))"; \
+      n=$((n + 1)); \
+    done; \
+    ./mvnw -B -q -pl off-engine-cli -am -DskipTests package
 
 # --- Stage 2: runtime: Temurin 21 JRE + Python 3 (external checks), non-root ---
 FROM eclipse-temurin:21-jre-noble@sha256:24993b031606539deb2743c4623a63285995177fcabbf8f99378a241dddab5f7
