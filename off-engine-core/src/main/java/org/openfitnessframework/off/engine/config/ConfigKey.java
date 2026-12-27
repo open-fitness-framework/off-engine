@@ -123,6 +123,11 @@ public enum ConfigKey {
   GATEWAY_AUDIENCE("gatewayAudience", "OFE_GATEWAY_AUDIENCE", "--gateway-audience", false),
   /** The URL of the gateway's JWKS (PROJ-13): HTTPS, plain HTTP only for a loopback host. */
   GATEWAY_JWKS_URL("gatewayJwksUrl", "OFE_GATEWAY_JWKS_URL", "--gateway-jwks-url", false),
+  /**
+   * A PEM file with extra CA certificates trusted for the gateway's JWKS (PROJ-28); none by
+   * default.
+   */
+  GATEWAY_CA_FILE("gatewayCaFile", "OFE_GATEWAY_CA_FILE", "--gateway-ca-file", true),
   /** The token claim that must contain the submit role (PROJ-13); default {@code roles}. */
   GATEWAY_ROLE_CLAIM("gatewayRoleClaim", "OFE_GATEWAY_ROLE_CLAIM", "--gateway-role-claim", false),
   /** The value of the role claim that allows submitting jobs; default {@code ofe:submit}. */
@@ -254,8 +259,8 @@ public enum ConfigKey {
    *
    * @return {@code true} for {@link #SIGNING_KEY}, {@link #KEY_HISTORY}, {@link #PLUGIN_DIRECTORY},
    *     {@link #EXTERNAL_CHECKS_DIRECTORY}, {@link #ARTIFACT_DIRECTORIES}, {@link
-   *     #CHECK_CONFIGURATION}, {@link #DOWNLOAD_CA_FILE}, {@link #HEALTH_TOKEN_FILE}, {@link
-   *     #OFC_TOKEN_FILE} and {@link #OFC_CA_FILE}
+   *     #CHECK_CONFIGURATION}, {@link #DOWNLOAD_CA_FILE}, {@link #GATEWAY_CA_FILE}, {@link
+   *     #HEALTH_TOKEN_FILE}, {@link #OFC_TOKEN_FILE} and {@link #OFC_CA_FILE}
    */
   public boolean isPath() {
     return path;

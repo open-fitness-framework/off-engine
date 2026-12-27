@@ -216,14 +216,15 @@ class GatewayJwksTest {
     server.start();
     try {
       String base = "http://127.0.0.1:" + server.getAddress().getPort();
-      GatewayJwks ok = GatewayJwks.http(URI.create(base + "/jwks"), clock);
+      GatewayJwks ok = GatewayJwks.http(URI.create(base + "/jwks"), List.of(), clock);
       ok.refreshInBackground();
       long end = System.nanoTime() + Duration.ofSeconds(10).toNanos();
       while (ok.fetchedAt() == null && System.nanoTime() < end) {
         Thread.sleep(10);
       }
       assertThat(ok.fetchedAt()).isNotNull();
-      assertThat(GatewayJwks.http(URI.create(base + "/gone"), clock).refresh()).isFalse();
+      assertThat(GatewayJwks.http(URI.create(base + "/gone"), List.of(), clock).refresh())
+          .isFalse();
     } finally {
       server.stop(0);
     }
@@ -231,7 +232,7 @@ class GatewayJwksTest {
 
   @Test
   void theHttpFetcherFailsForAnUnreachableGateway() {
-    GatewayJwks jwks = GatewayJwks.http(URI.create("http://127.0.0.1:1/jwks"), clock);
+    GatewayJwks jwks = GatewayJwks.http(URI.create("http://127.0.0.1:1/jwks"), List.of(), clock);
     assertThat(jwks.refresh()).isFalse();
     assertThat(jwks.keys()).isNull();
   }

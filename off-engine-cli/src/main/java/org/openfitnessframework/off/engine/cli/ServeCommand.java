@@ -116,6 +116,14 @@ final class ServeCommand implements Callable<Integer> {
   @Nullable String gatewayJwksUrl;
 
   @Option(
+      names = "--gateway-ca-file",
+      paramLabel = "<file>",
+      description =
+          "PEM file with extra CA certificates trusted for the gateway's JWKS (file: gatewayCaFile,"
+              + " environment: OFE_GATEWAY_CA_FILE).")
+  @Nullable String gatewayCaFile;
+
+  @Option(
       names = "--gateway-role-claim",
       paramLabel = "<claim>",
       description =
@@ -465,6 +473,7 @@ final class ServeCommand implements Callable<Integer> {
     put(ConfigKey.GATEWAY_ISSUER, gatewayIssuer);
     put(ConfigKey.GATEWAY_AUDIENCE, gatewayAudience);
     put(ConfigKey.GATEWAY_JWKS_URL, gatewayJwksUrl);
+    put(ConfigKey.GATEWAY_CA_FILE, gatewayCaFile);
     put(ConfigKey.GATEWAY_ROLE_CLAIM, gatewayRoleClaim);
     put(ConfigKey.GATEWAY_ROLE_VALUE, gatewayRoleValue);
     put(ConfigKey.PUBLIC_BASE_URL, publicBaseUrl);

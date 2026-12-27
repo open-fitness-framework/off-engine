@@ -18,7 +18,8 @@ import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
-import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsServer;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
@@ -63,11 +64,11 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * PROJ-13 AC-27: the job API end to end. The runnable JAR runs as a separate process ({@code ofe
- * serve}) behind a test gateway: the test serves the gateway's JWKS itself (over http on loopback)
- * and signs tokens with ES256 and RS256 keys generated here. The data comes from an HTTPS test
- * server whose CA is generated at test time; the OFE's signing key is generated with {@code ofe
- * keys generate}. Every response is checked against the served OpenAPI document (AC-25). No private
- * key is committed.
+ * serve}) behind a test gateway: the test serves the gateway's JWKS itself (over HTTPS with a CA of
+ * its own, named by {@code gatewayCaFile}, PROJ-28) and signs tokens with ES256 and RS256 keys
+ * generated here. The data comes from an HTTPS test server whose CA is generated at test time; the
+ * OFE's signing key is generated with {@code ofe keys generate}. Every response is checked against
+ * the served OpenAPI document (AC-25). No private key is committed.
  */
 // Nimbus's claims take java.util.Date
 @SuppressWarnings("JavaUtilDate")
@@ -87,7 +88,7 @@ class JobApiIT {
   private ECKey ec;
   private RSAKey rsa;
   private ECKey stranger;
-  private HttpServer gateway;
+  private HttpsServer gateway;
   private TestHttpsServer data;
   private final CountDownLatch slow = new CountDownLatch(1);
   private @Nullable Process ofe;
@@ -104,7 +105,10 @@ class JobApiIT {
 
     byte[] jwks =
         new JWKSet(List.<JWK>of(ec.toPublicJWK(), rsa.toPublicJWK())).toString().getBytes(UTF_8);
-    gateway = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    TestTls gatewayTls =
+        TestTls.create(Files.createDirectories(dir.resolve("gateway-tls")), "localhost");
+    gateway = HttpsServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    gateway.setHttpsConfigurator(new HttpsConfigurator(gatewayTls.trustedServer()));
     gateway.createContext(
         "/jwks",
         exchange -> {
@@ -185,12 +189,15 @@ class JobApiIT {
     env.put("OFE_PUBLIC_BASE_URL", PUBLIC_BASE_URL);
     env.put("OFE_GATEWAY_ISSUER", GATEWAY);
     env.put("OFE_GATEWAY_AUDIENCE", AUDIENCE);
-    env.put("OFE_GATEWAY_JWKS_URL", "http://127.0.0.1:" + gateway.getAddress().getPort() + "/jwks");
+    env.put(
+        "OFE_GATEWAY_JWKS_URL", "https://localhost:" + gateway.getAddress().getPort() + "/jwks");
+    env.put("OFE_GATEWAY_CA_FILE", gatewayTls.caPem().toString());
     env.put("OFE_GATEWAY_ROLE_CLAIM", "roles");
     env.put("OFE_GATEWAY_ROLE_VALUE", ROLE);
     env.put("OFE_JOB_WORKERS", "1");
     ofe = serve.start();
     awaitReady();
+    awaitGatewayKeys();
     contract =
         new ApiContract(E2EClient.JSON.readTree(send("GET", "/openapi.json", null, null).body()));
   }
@@ -502,6 +509,17 @@ class JobApiIT {
       Thread.sleep(200);
     }
     throw new AssertionError("ofe serve did not become ready: " + Files.readString(log));
+  }
+
+  /** The gateway's JWKS is fetched in the background: job requests answer 503 until it is there. */
+  private void awaitGatewayKeys() throws Exception {
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+    while (send("GET", "/v1/jobs", null, null).statusCode() == 503) {
+      if (System.nanoTime() > end) {
+        throw new AssertionError("no gateway keys: " + Files.readString(log));
+      }
+      Thread.sleep(100);
+    }
   }
 
   private static int freePort() throws IOException {

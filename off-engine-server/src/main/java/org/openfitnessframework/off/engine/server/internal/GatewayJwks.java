@@ -12,6 +12,7 @@ import java.security.AlgorithmParameters;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.PublicKey;
+import java.security.cert.X509Certificate;
 import java.security.spec.ECGenParameterSpec;
 import java.security.spec.ECParameterSpec;
 import java.security.spec.ECPoint;
@@ -134,19 +135,24 @@ public final class GatewayJwks {
 
   /**
    * The cache with an HTTP fetcher: no proxy, no redirects, 5 s connect and 10 s request timeout.
+   * Certificates and host names are always verified, against the JDK's CAs and the extra ones.
    *
    * @param url the JWKS URL
+   * @param caCertificates extra trusted CA certificates (PROJ-28); may be empty
    * @param clock the clock
    * @return the cache
    */
-  public static GatewayJwks http(URI url, Clock clock) {
-    HttpClient client =
+  public static GatewayJwks http(URI url, List<X509Certificate> caCertificates, Clock clock) {
+    HttpClient.Builder client =
         HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NEVER)
             .proxy(HttpClient.Builder.NO_PROXY)
-            .connectTimeout(Duration.ofSeconds(5))
-            .build();
-    return new GatewayJwks(url, clock, target -> fetch(client, target));
+            .connectTimeout(Duration.ofSeconds(5));
+    if (!caCertificates.isEmpty()) {
+      client.sslContext(GatewayCaFile.sslContext(caCertificates));
+    }
+    HttpClient http = client.build();
+    return new GatewayJwks(url, clock, target -> fetch(http, target));
   }
 
   /** Fetches the JWKS on a background thread, so that startup never waits for the gateway. */

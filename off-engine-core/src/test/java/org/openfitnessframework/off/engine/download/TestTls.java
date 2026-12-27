@@ -35,7 +35,7 @@ public final class TestTls {
   private final SSLContext trustedServer;
   private final SSLContext untrustedServer;
 
-  private TestTls(Path dir) throws Exception {
+  private TestTls(Path dir, String san) throws Exception {
     String password = UUID.randomUUID().toString();
     Path caStore = dir.resolve("ca.p12");
     Path serverStore = dir.resolve("server.p12");
@@ -43,10 +43,6 @@ public final class TestTls {
     caPem = dir.resolve("ca.pem");
     Path csr = dir.resolve("server.csr");
     Path serverPem = dir.resolve("server.pem");
-    String san =
-        "SAN=dns:localhost,"
-            + String.join(",", TEST_NAMES.stream().map(n -> "dns:" + n).toList())
-            + ",ip:127.0.0.1";
     keytool(
         "-genkeypair",
         "-alias",
@@ -184,13 +180,33 @@ public final class TestTls {
       try {
         Path dir = Files.createTempDirectory("ofe-test-tls-");
         dir.toFile().deleteOnExit();
-        current = new TestTls(dir);
+        current =
+            new TestTls(
+                dir,
+                "SAN=dns:localhost,"
+                    + String.join(",", TEST_NAMES.stream().map(n -> "dns:" + n).toList())
+                    + ",ip:127.0.0.1");
         instance = current;
       } catch (Exception e) {
         throw new IllegalStateException("cannot generate the test TLS material", e);
       }
     }
     return current;
+  }
+
+  /**
+   * Separate material with a CA of its own (PROJ-28).
+   *
+   * @param dir an empty directory for the files
+   * @param host the only host name in the server certificate
+   * @return the material
+   */
+  public static TestTls create(Path dir, String host) {
+    try {
+      return new TestTls(dir, "SAN=dns:" + host);
+    } catch (Exception e) {
+      throw new IllegalStateException("cannot generate the test TLS material", e);
+    }
   }
 
   /** The PEM file of the test CA (for {@code downloadCaFile}). */

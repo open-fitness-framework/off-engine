@@ -77,6 +77,26 @@ class ConfigLoaderTest {
   }
 
   @Test
+  void theGatewayCaFileFollowsThePrecedenceAndPathRules() throws IOException {
+    // PROJ-28 AC-1
+    String file = yaml("gatewayCaFile: tls/gateway-ca.pem\n").toString();
+    Map<String, String> env = Map.of("OFE_GATEWAY_CA_FILE", "/env/ca.pem");
+    Map<ConfigKey, String> option = Map.of(ConfigKey.GATEWAY_CA_FILE, "/option/ca.pem");
+    assertThat(
+            setting(ConfigLoader.load(Map.of(), file, Map.of()).value(), ConfigKey.GATEWAY_CA_FILE)
+                .value())
+        .isEqualTo(dir.toAbsolutePath().resolve("tls/gateway-ca.pem").toString());
+    assertThat(
+            setting(ConfigLoader.load(env, file, Map.of()).value(), ConfigKey.GATEWAY_CA_FILE)
+                .value())
+        .isEqualTo("/env/ca.pem");
+    assertThat(
+            setting(ConfigLoader.load(env, file, option).value(), ConfigKey.GATEWAY_CA_FILE)
+                .value())
+        .isEqualTo("/option/ca.pem");
+  }
+
+  @Test
   void theHealthTokenFileIsReadNestedDottedOrFromTheEnvironment() throws IOException {
     Path nested = yaml("health:\n  tokenFile: secrets/health-token\n");
     assertThat(

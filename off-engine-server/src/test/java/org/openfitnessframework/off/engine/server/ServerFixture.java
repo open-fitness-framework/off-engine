@@ -178,6 +178,12 @@ final class ServerFixture implements AutoCloseable {
     return server;
   }
 
+  /** Starts the service as {@code ofe serve} does, with the HTTP client for the gateway's JWKS. */
+  OfeServer startWithGatewayClient(ServiceSettings settings) {
+    server = OfeServer.start(config(), setup(settings, new ServicePaths(null, null)));
+    return server;
+  }
+
   /** The assessment setup of {@link #engine()} (registry, execution settings, …). */
   AssessmentSetup assessmentSetup() {
     return assess.setup(List.of(check()), downloadConfig());
