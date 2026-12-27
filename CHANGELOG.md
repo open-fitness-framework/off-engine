@@ -18,6 +18,11 @@ While the OFF specification is a draft, versions stay at `0.x`.
 - `ofe serve --help` prints the command's options; until now it was refused as an unknown option
   (PROJ-28).
 
+### Fixed
+- `ofe serve` reports a missing or invalid `publicBaseUrl` in the same run as an invalid
+  `gatewayJwksUrl` or an incomplete gateway, and no longer adds a misleading `BIND_NOT_ALLOWED`
+  about a missing gateway in these cases (PROJ-28).
+
 ## [0.3.0] - 2026-12-10
 
 ### Changed
