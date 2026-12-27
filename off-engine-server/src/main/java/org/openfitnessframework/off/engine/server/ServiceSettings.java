@@ -194,12 +194,15 @@ public record ServiceSettings(
    */
   public static Checked<ServiceSettings> from(EffectiveConfig config) {
     List<Problem> problems = new ArrayList<>();
-    Gateway gateway = gateway(config, problems);
+    // decided from what is set, not from what is valid: an unusable gateway setting must not hide
+    // other problems or be reported as "no gateway"
+    boolean gatewayConfigured = gatewayConfigured(config);
+    Gateway gateway = gatewayConfigured ? gateway(config, problems) : null;
 
     String bind = text(config, ConfigKey.BIND);
     if (bind == null) {
-      bind = gateway == null ? LOOPBACK_BIND : DEFAULT_BIND;
-    } else if (gateway == null && !isLoopback(bind)) {
+      bind = gatewayConfigured ? DEFAULT_BIND : LOOPBACK_BIND;
+    } else if (!gatewayConfigured && !isLoopback(bind)) {
       problems.add(
           problem(
               OfeCode.BIND_NOT_ALLOWED,
@@ -211,7 +214,7 @@ public record ServiceSettings(
                   + bind));
     }
 
-    URI publicBaseUrl = publicBaseUrl(config, gateway != null, problems);
+    URI publicBaseUrl = publicBaseUrl(config, gatewayConfigured, problems);
 
     String runner = text(config, ConfigKey.CHECKS_RUNNER);
     if (runner == null) {
@@ -274,13 +277,18 @@ public record ServiceSettings(
         || IPV4_LOOPBACK.matcher(a).matches();
   }
 
+  /** Whether any of the three settings that make up a gateway is set. */
+  private static boolean gatewayConfigured(EffectiveConfig config) {
+    return text(config, ConfigKey.GATEWAY_ISSUER) != null
+        || text(config, ConfigKey.GATEWAY_AUDIENCE) != null
+        || text(config, ConfigKey.GATEWAY_JWKS_URL) != null;
+  }
+
+  /** The configured gateway, or {@code null} after adding the problems that make it unusable. */
   private static @Nullable Gateway gateway(EffectiveConfig config, List<Problem> problems) {
     String issuer = text(config, ConfigKey.GATEWAY_ISSUER);
     String audience = text(config, ConfigKey.GATEWAY_AUDIENCE);
     String jwks = text(config, ConfigKey.GATEWAY_JWKS_URL);
-    if (issuer == null && audience == null && jwks == null) {
-      return null;
-    }
     List<X509Certificate> caCertificates = List.of();
     Setting caFile = config.get(ConfigKey.GATEWAY_CA_FILE);
     if (caFile != null && !caFile.value().isBlank()) {
